@@ -118,16 +118,80 @@ All thresholds can be changed in Settings, and every analysed frame is saved to 
 That means you can record a game and retune the thresholds offline, or later train a Core ML
 classifier on the recorded games, without recording again.
 
+## Testing the switching before the season
+
+You don't need a live game to test the switching. **DirectorLab** is a Mac command-line tool that replays video files
+through the *same* `FrameAnalyzer` and `DirectorEngine` code the app runs. It writes `switches.json`, and it can render
+the switched result as a video you can watch, with a debug overlay.
+
+```bash
+Tools/directorlab analyze ~/Movies/last-season-game.mov --render
+open ~/Movies/last-season-game-lab/program.mov
+```
+
+The first run generates the Xcode project and builds the tool, which needs XcodeGen and Xcode. Later runs reuse the build.
+
+**What footage works.** Anything shot from a fixed camera behind home plate:
+
+- **Best:** your own phone videos from past seasons, shot from behind the backstop.
+- **Good:** "full game" uploads of youth or amateur games filmed from behind the backstop.
+  For your own testing only; for example `yt-dlp -f "bv*[height<=1080]+ba" <url>`.
+- **Won't work:** TV broadcasts. They are already edited (cuts and pans look like action) and shot from center field.
+
+**Simulated zoom camera.** With only one wide video, the zoom shot is simulated by cropping the middle of the frame.
+Adjust the crop with `--fake-tele x,y,w,h` (normalised, top-left origin) until it frames the pitcher and batter:
+
+```bash
+Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-tele 0.4,0.32,0.2,0.2
+```
+
+`--start` and `--duration` let you iterate on one inning instead of the whole game.
+
+**Reading the output (`<input>-lab/`):**
+
+| File | What it's for |
+|---|---|
+| `program.mov` | The switched video. The overlay shows camera, ball-in-play state, motion, people, runners, `✂︎ CUT` and `✕ VETOED` |
+| `summary.txt` | Cut list with timecodes, so you can scrub straight to each cut and check it |
+| `switches.json` | Same format as the app writes |
+| `analysis.jsonl` | Features for every analysed frame |
+| `vetoes.json` | False alarms the director cancelled |
+| `director.json` | The exact settings used for this run |
+
+Add `--live-timing` to render what a zero-delay stream would look like: cuts at detection time, vetoes visible.
+
+**Fast tuning loop.** `retune` skips the video and re-runs only the director over a saved `analysis.jsonl`.
+Each run takes seconds:
+
+```bash
+Tools/directorlab retune game-lab/analysis.jsonl --set actionMotionRatio=3.5 --set triggerHold=0.8
+Tools/directorlab retune game-lab/analysis.jsonl --config my-director.json --render --video game.mov
+Tools/directorlab config > my-director.json     # all settings, to edit
+```
+
+It works the same on a real recording folder from the app, which uses the real `tele.mov` instead of a crop:
+`Tools/directorlab retune ~/Downloads/2026-04-12_10-03-22 --set settleHold=4 --render`.
+When you find good values, enter them in the app's Settings, or change the defaults in `DirectorConfig`.
+
+**Testing the whole app on the phone without a game.** Put the phone on its tripod in front of a TV or monitor that's
+playing behind-the-plate footage, full screen. This tests both cameras, recording, switching and the YouTube stream
+together. Set the YouTube stream to *Unlisted* or *Private* first. Screen flicker adds some motion noise, so expect
+it to trigger a little more easily than on a real field. A scrimmage or batting practice is the next step up.
+
 ## Code map
 
 ```
 BaseballCam/
   App/        BaseballCamApp, AppModel (pipeline orchestration), AppSettings (+Keychain for stream key)
   Capture/    CameraDiscovery (find wide+tele pair), FormatSelector, MultiCamController (AVCaptureMultiCamSession)
-  Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession, SwitchLog (JSON/JSONL)
+  Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
+  Shared/     CameraRole, switch-log types (shared by the app and DirectorLab)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
+Tools/
+  directorlab     build-and-run wrapper
+  DirectorLab/    Mac tool: video replay, retuning, program rendering
 ```
 
 Pipeline: every frame from both cameras and the mic arrives on one serial queue (`MultiCamController.dataQueue`).

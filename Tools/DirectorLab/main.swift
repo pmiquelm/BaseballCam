@@ -1,0 +1,279 @@
+// DirectorLab: test and tune BaseballCam's auto director on a Mac, using video files
+// instead of a live game. It runs the *same* FrameAnalyzer + DirectorEngine code as the app.
+//
+//   Tools/directorlab analyze <video | app recording folder> [--render] [options]
+//   Tools/directorlab retune  <app recording folder | analysis.jsonl> [--set key=value ...] [--render]
+//   Tools/directorlab config  > director.json
+//
+// Run `Tools/directorlab help` for all options.
+
+import AVFoundation
+import Foundation
+
+let usage = """
+DirectorLab: replay video through BaseballCam's auto director.
+
+USAGE
+  directorlab analyze <video.mov | recording-folder> [options]
+      Runs Vision + the director over the video (10 analysed frames/s, like the app).
+      Writes switches.json, analysis.jsonl and summary.txt.
+      Input can be any video shot from behind home plate (one wide camera), or a
+      recording folder from the app (wide.mov + tele.mov are picked up automatically).
+
+  directorlab retune <recording-folder | analysis.jsonl> [options]
+      Re-runs only the director over saved features. Takes seconds, no video decoding.
+      Use it to try different thresholds.
+
+  directorlab config
+      Prints the default director settings as JSON (edit it and pass it with --config).
+
+OPTIONS
+  --out <dir>             Output folder (default: <input>-lab next to the input)
+  --start <sec>           Start at this time in the video
+  --duration <sec>        Only process this many seconds
+  --config <file.json>    Director settings (from `directorlab config`)
+  --set key=value         Override one setting, repeatable, e.g. --set actionMotionRatio=3
+  --tele <file>           The real zoom-camera video (same timeline as the wide one)
+  --fake-tele x,y,w,h     Simulate the zoom camera by cropping the wide video. The rect is
+                          normalised with a top-left origin. Default 0.375,0.3,0.25,0.25
+                          (the middle quarter, slightly high: the mound seen from behind the plate)
+  --render                Also render program.mov: the switched video with a debug overlay
+  --video <file>          (retune) wide video to render from, if not in the recording folder
+  --live-timing           Render cuts at detection time (a zero-delay stream) instead of
+                          back-dated cuts (the recorded edit / delayed stream)
+  --no-overlay            Render without the debug overlay
+"""
+
+// MARK: - Argument parsing
+
+struct Arguments {
+    var command = ""
+    var input: String?
+    var options: [String: String] = [:]
+    var sets: [String] = []
+    var flags: Set<String> = []
+
+    init(_ argv: [String]) throws {
+        var args = Array(argv.dropFirst())
+        guard !args.isEmpty else { return }
+        command = args.removeFirst()
+        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video"]
+        while !args.isEmpty {
+            let a = args.removeFirst()
+            if a == "--set" {
+                guard !args.isEmpty else { throw LabError("--set needs key=value") }
+                sets.append(args.removeFirst())
+            } else if valued.contains(a) {
+                guard !args.isEmpty else { throw LabError("\(a) needs a value") }
+                options[a] = args.removeFirst()
+            } else if a.hasPrefix("--") {
+                flags.insert(a)
+            } else if input == nil {
+                input = a
+            } else {
+                throw LabError("Unexpected argument: \(a)")
+            }
+        }
+    }
+
+    func double(_ key: String) throws -> Double? {
+        guard let v = options[key] else { return nil }
+        guard let d = Double(v) else { throw LabError("\(key) expects a number") }
+        return d
+    }
+}
+
+// MARK: - Inputs
+
+struct Inputs {
+    var wide: URL?
+    var tele: URL?
+    var analysis: URL?
+    var base: URL
+}
+
+func resolveInputs(_ path: String) throws -> Inputs {
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+        throw LabError("Not found: \(url.path)")
+    }
+    if isDir.boolValue {
+        func existing(_ name: String) -> URL? {
+            let u = url.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: u.path) ? u : nil
+        }
+        return Inputs(wide: existing("wide.mov"), tele: existing("tele.mov"), analysis: existing("analysis.jsonl"), base: url)
+    }
+    if url.pathExtension == "jsonl" {
+        return Inputs(wide: nil, tele: nil, analysis: url, base: url.deletingPathExtension())
+    }
+    return Inputs(wide: url, tele: nil, analysis: nil, base: url.deletingPathExtension())
+}
+
+func loadConfig(_ args: Arguments) throws -> DirectorConfig {
+    var config = DirectorConfig()
+    if let path = args.options["--config"] {
+        let data = try Data(contentsOf: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+        config = try JSONDecoder().decode(DirectorConfig.self, from: data)
+    }
+    guard !args.sets.isEmpty else { return config }
+    var dict = try JSONSerialization.jsonObject(with: JSONEncoder().encode(config)) as! [String: Any]
+    for item in args.sets {
+        let parts = item.split(separator: "=", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { throw LabError("--set expects key=value, got \(item)") }
+        guard dict[parts[0]] != nil else {
+            throw LabError("Unknown setting \(parts[0]). Known: \(dict.keys.sorted().joined(separator: ", "))")
+        }
+        if let i = Int(parts[1]) { dict[parts[0]] = i } else if let d = Double(parts[1]) { dict[parts[0]] = d } else { dict[parts[0]] = parts[1] }
+    }
+    return try JSONDecoder().decode(DirectorConfig.self, from: JSONSerialization.data(withJSONObject: dict))
+}
+
+func outputFolder(_ args: Arguments, inputs: Inputs) throws -> URL {
+    let out = args.options["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        ?? inputs.base.deletingLastPathComponent().appendingPathComponent(inputs.base.lastPathComponent + "-lab")
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    return out
+}
+
+// MARK: - Output
+
+func write(_ result: ReplayResult, config: DirectorConfig, to folder: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(result.document).write(to: folder.appendingPathComponent("switches.json"))
+    try encoder.encode(result.vetoes).write(to: folder.appendingPathComponent("vetoes.json"))
+    try encoder.encode(config).write(to: folder.appendingPathComponent("director.json"))
+
+    let lineEncoder = JSONEncoder()
+    lineEncoder.outputFormatting = [.sortedKeys]
+    var jsonl = Data()
+    for line in result.analysis {
+        jsonl.append(try lineEncoder.encode(line))
+        jsonl.append(0x0A)
+    }
+    try jsonl.write(to: folder.appendingPathComponent("analysis.jsonl"))
+
+    let summary = summarize(result)
+    try summary.write(to: folder.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
+    print(summary)
+    print("Wrote \(folder.path)")
+}
+
+func summarize(_ result: ReplayResult) -> String {
+    let doc = result.document
+    let wideSegments = doc.segments.filter { $0.camera == .wide }
+    let wideTime = wideSegments.reduce(0) { $0 + $1.end - $1.start }
+    let lengths = wideSegments.map { $0.end - $0.start }.sorted()
+    let median = lengths.isEmpty ? 0 : lengths[lengths.count / 2]
+
+    var s = """
+    Duration      \(timecode(doc.duration))
+    Cuts          \(doc.switches.count)  (\(doc.switches.filter { $0.camera == .wide }.count) to wide)
+    Vetoed        \(result.vetoes.count) false alarms
+    Wide on air   \(String(format: "%.0f%%", doc.duration > 0 ? wideTime / doc.duration * 100 : 0)), median wide shot \(String(format: "%.1f s", median))
+
+    Cut list (t = back-dated edit cut, detected = when a live director knew):
+
+    """
+    var events: [(Double, String)] = doc.switches.map { e in
+        (e.t, String(format: "  %@  → %-5@ %-20@ detected %@  conf %.2f",
+                     timecode(e.t), e.camera.label, e.reason, timecode(e.detectedAt), e.confidence))
+    }
+    events += result.vetoes.map { e in
+        (e.t, String(format: "  %@  ✕ vetoed %@ (%@)", timecode(e.t), e.camera.label, e.reason))
+    }
+    for (_, line) in events.sorted(by: { $0.0 < $1.0 }) { s += line + "\n" }
+    return s
+}
+
+func progressBar(_ label: String) -> (Double) -> Void {
+    { fraction in
+        let pct = Int(min(1, max(0, fraction)) * 100)
+        FileHandle.standardError.write("\r\(label) \(pct)%   ".data(using: .utf8)!)
+    }
+}
+
+func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, folder: URL) async throws {
+    guard args.flags.contains("--render") else { return }
+    let wideURL = inputs.wide ?? args.options["--video"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+    guard let wideURL else { throw LabError("--render needs the wide video (pass --video <file>)") }
+
+    let tele: ProgramRenderer.TeleInput
+    if let t = args.options["--tele"] {
+        tele = .file(URL(fileURLWithPath: (t as NSString).expandingTildeInPath))
+    } else if let t = inputs.tele, args.options["--fake-tele"] == nil {
+        tele = .file(t)
+    } else {
+        tele = .fake(try args.options["--fake-tele"].map(FakeTele.init(parsing:)) ?? .default)
+    }
+
+    var options = ProgramRenderer.Options()
+    options.overlay = !args.flags.contains("--no-overlay")
+    options.liveTiming = args.flags.contains("--live-timing")
+    let out = folder.appendingPathComponent(options.liveTiming ? "program-live.mov" : "program.mov")
+    try await ProgramRenderer().render(
+        wideURL: wideURL, tele: tele, document: result.document, analysis: result.analysis, vetoes: result.vetoes,
+        start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+        to: out, options: options, progress: progressBar("Rendering"))
+    FileHandle.standardError.write("\n".data(using: .utf8)!)
+    print("Rendered \(out.path)")
+}
+
+// MARK: - Commands
+
+func run() async throws {
+    let args = try Arguments(CommandLine.arguments)
+    switch args.command {
+    case "analyze":
+        guard let input = args.input else { throw LabError("analyze needs a video or recording folder") }
+        let inputs = try resolveInputs(input)
+        guard let wideURL = inputs.wide else { throw LabError("No wide video found in \(input)") }
+        let config = try loadConfig(args)
+        let folder = try outputFolder(args, inputs: inputs)
+        let start = try args.double("--start") ?? 0
+        let length = try args.double("--duration")
+
+        let wide = try await FrameSource.open(wideURL, start: start, length: length)
+        var tele: SyncedSource?
+        if let t = args.options["--tele"].map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }) ?? inputs.tele {
+            tele = SyncedSource(try await FrameSource.open(t, start: start, length: length))
+        }
+        print("Analysing \(wideURL.lastPathComponent) (\(Int(wide.size.width))x\(Int(wide.size.height)) @ \(Int(wide.fps)) fps, \(timecode(wide.duration)))")
+        let result = Replay.analyze(wide: wide, tele: tele, config: config, progress: progressBar("Analysing"))
+        FileHandle.standardError.write("\n".data(using: .utf8)!)
+        try write(result, config: config, to: folder)
+        try await renderIfRequested(args, inputs: inputs, result: result, folder: folder)
+
+    case "retune":
+        guard let input = args.input else { throw LabError("retune needs a recording folder or analysis.jsonl") }
+        let inputs = try resolveInputs(input)
+        guard let analysisURL = inputs.analysis else { throw LabError("No analysis.jsonl found in \(input)") }
+        let config = try loadConfig(args)
+        let folder = try outputFolder(args, inputs: inputs)
+        let lines = try String(contentsOf: analysisURL, encoding: .utf8)
+            .split(separator: "\n")
+            .compactMap { try? JSONDecoder().decode(AnalysisLine.self, from: Data($0.utf8)) }
+        guard !lines.isEmpty else { throw LabError("analysis.jsonl is empty") }
+        let result = Replay.retune(lines, config: config)
+        try write(result, config: config, to: folder)
+        try await renderIfRequested(args, inputs: inputs, result: result, folder: folder)
+
+    case "config":
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        print(String(decoding: try encoder.encode(DirectorConfig()), as: UTF8.self))
+
+    default:
+        print(usage)
+    }
+}
+
+do {
+    try await run()
+} catch {
+    FileHandle.standardError.write("error: \(error.localizedDescription)\n".data(using: .utf8)!)
+    exit(1)
+}

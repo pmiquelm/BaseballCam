@@ -1,15 +1,5 @@
 import AVFoundation
 
-/// The two "shots" the app records and switches between.
-enum CameraRole: String, Codable, CaseIterable, Identifiable {
-    case wide
-    case tele
-
-    var id: String { rawValue }
-    var label: String { self == .wide ? "Wide" : "Zoom" }
-    var other: CameraRole { self == .wide ? .tele : .wide }
-}
-
 /// Which physical lens to use for the "wide" shot.
 enum WideLensPreference: String, Codable, CaseIterable, Identifiable {
     case wide       // 1x main camera
