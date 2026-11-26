@@ -50,6 +50,7 @@ OPTIONS
   --live-timing           Render cuts at detection time (a zero-delay stream) instead of
                           back-dated cuts (the recorded edit / delayed stream)
   --no-overlay            Render without the debug overlay
+  --no-radar              Don't show pitch speeds from radar.jsonl (shown by default when present)
 """
 
 // MARK: - Argument parsing
@@ -98,7 +99,16 @@ struct Inputs {
     var wide: URL?
     var tele: URL?
     var analysis: URL?
+    var radar: URL?
     var base: URL
+}
+
+func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
+    guard !args.flags.contains("--no-radar"), let url = inputs.radar,
+          let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    let readings = text.split(separator: "\n").compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
+    if !readings.isEmpty { print("Showing \(readings.count) pitch speeds from radar.jsonl") }
+    return readings
 }
 
 func resolveInputs(_ path: String) throws -> Inputs {
@@ -112,12 +122,13 @@ func resolveInputs(_ path: String) throws -> Inputs {
             let u = url.appendingPathComponent(name)
             return FileManager.default.fileExists(atPath: u.path) ? u : nil
         }
-        return Inputs(wide: existing("wide.mov"), tele: existing("tele.mov"), analysis: existing("analysis.jsonl"), base: url)
+        return Inputs(wide: existing("wide.mov"), tele: existing("tele.mov"), analysis: existing("analysis.jsonl"),
+                      radar: existing("radar.jsonl"), base: url)
     }
     if url.pathExtension == "jsonl" {
-        return Inputs(wide: nil, tele: nil, analysis: url, base: url.deletingPathExtension())
+        return Inputs(wide: nil, tele: nil, analysis: url, radar: nil, base: url.deletingPathExtension())
     }
-    return Inputs(wide: url, tele: nil, analysis: nil, base: url.deletingPathExtension())
+    return Inputs(wide: url, tele: nil, analysis: nil, radar: nil, base: url.deletingPathExtension())
 }
 
 func loadConfig(_ args: Arguments) throws -> DirectorConfig {
@@ -242,7 +253,7 @@ func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, 
     let out = folder.appendingPathComponent(options.liveTiming ? "program-live.mov" : "program.mov")
     try await ProgramRenderer().render(
         wideURL: wideURL, tele: tele, document: result.document, analysis: result.analysis, vetoes: result.vetoes,
-        start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+        radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
         to: out, options: options, progress: progressBar("Rendering"))
     FileHandle.standardError.write("\n".data(using: .utf8)!)
     print("Rendered \(out.path)")
@@ -338,7 +349,7 @@ func run() async throws {
         print("Exporting \(document.switches.count) cuts, \(timecode(document.duration)) → \(out.path)")
         try await ProgramRenderer().render(
             wideURL: wideURL, tele: tele, document: document, analysis: analysis, vetoes: [],
-            start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+            radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
             to: out, options: options, progress: progressBar("Exporting"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         print("Done: \(out.path)")

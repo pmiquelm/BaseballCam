@@ -45,6 +45,7 @@ Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
 | `switches.json` | Final switch list and segments (written when you stop) |
 | `switches.jsonl` | The same switch events, written as they happen. This survives a crash. |
 | `analysis.jsonl` | Vision and motion features for every analysed frame (≈10/s), for tuning the director offline |
+| `radar.jsonl` | Pitch speeds from the radar gun, if one is connected |
 | `session.json` | Devices, format, hardware cost, director settings |
 
 **Both videos share one timeline.** Their sessions start at the same host-clock instant, so
@@ -192,6 +193,51 @@ playing behind-the-plate footage, full screen. This tests both cameras, recordin
 together. Set the YouTube stream to *Unlisted* or *Private* first. Screen flicker adds some motion noise, so expect
 it to trigger a little more easily than on a real field. A scrimmage or batting practice is the next step up.
 
+## Pitch radar (Pocket Radar Smart Coach)
+
+The Smart Coach talks Bluetooth LE to Pocket Radar's own app, but its protocol isn't published. BaseballCam has the
+tools to work it out once. After that, a few fields in Settings are all it takes, with no code change.
+
+**1. Capture.** Force-quit the Pocket Radar app, then turn the radar on and open
+**Settings › Pitch radar › Bluetooth explorer** and scan. If iOS asks for a pairing code, enter the 3-digit code
+shown on the radar. Then:
+
+- Connect to the radar and tap *Use … as my radar*.
+- Tap **Start capture**. The app subscribes to every characteristic and logs every byte.
+- Throw balls past the radar; a wall works. After each one, type the speed the radar's screen shows and tap **Log**.
+  Ten or more different speeds work best.
+- Stop the capture and use *Share capture file* to send it to the Mac. It's also in Files › BaseballCam › BLE Logs.
+
+**2. Decode.**
+
+```bash
+python3 Tools/ble_decode.py ble-2026-03-01_14-02-11.jsonl
+```
+
+The script tries every characteristic, byte offset, number format and scale (tenths, km/h, m/s, …) against your logged
+speeds. It prints the settings to enter: speed characteristic, format, offset, scale and, if needed, a packet prefix.
+
+**3. Enter the settings** in Settings › Pitch radar and turn on **Use radar**. The explorer's
+*Decoded with current settings* box confirms it works.
+
+**If nothing changes when the radar measures,** the radar probably waits for a "start" command from its app.
+Capture the official app's traffic and copy its writes:
+
+- **iPhone:** install Apple's Bluetooth logging profile from developer.apple.com, then record with PacketLogger
+  (in *Additional Tools for Xcode*) while the Pocket Radar app connects and measures.
+- **Android:** turn on *Developer options › Bluetooth HCI snoop log*, then open the bug report's log in Wireshark
+  with the filter `btatt`.
+
+Look for ATT *Write Request* or *Write Command* packets right after it connects. Try them with the explorer's
+**Write** section. Once the radar starts sending, add them as **start-up writes** in Settings.
+
+**What you get once it's decoded:**
+
+- Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
+- The HUD shows the last pitch.
+- On a delayed live stream, a "PITCH 72 mph" graphic appears right after the pitch. It needs a stream delay > 0.
+- `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
+
 ## Code map
 
 ```
@@ -201,10 +247,12 @@ BaseballCam/
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
   Shared/     CameraRole, switch-log types (shared by the app and DirectorLab)
+  Radar/      RadarManager (CoreBluetooth: explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
 Tools/
   directorlab     build-and-run wrapper
+  ble_decode.py   finds the radar's speed encoding from a Bluetooth capture
   DirectorLab/    Mac tool: video replay, retuning, program rendering
 ```
 
