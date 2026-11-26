@@ -173,6 +173,20 @@ It works the same on a real recording folder from the app, which uses the real `
 `Tools/directorlab retune ~/Downloads/2026-04-12_10-03-22 --set settleHold=4 --render`.
 When you find good values, enter them in the app's Settings, or change the defaults in `DirectorConfig`.
 
+**Upload-quality edit for YouTube.** A live stream's saved copy is only as good as what got streamed, and YouTube
+can't replace the file of an existing video. For the good version, export the edit from the full-quality recordings
+and upload it as a new video:
+
+```bash
+Tools/directorlab export ~/Downloads/2026-04-12_10-03-22        # → program-export.mov
+```
+
+- Uses `wide.mov`, `tele.mov` and the recording's own `switches.json`, with the back-dated cuts.
+- Keeps full resolution and the original audio, encoded as HEVC at about 37 Mbps for 4K30.
+- `--switches` uses a retuned list instead, for example `<folder>-lab/switches.json`.
+- Other options: `--codec h264`, `--bitrate 50`, `--size 1920x1080`, `--overlay`.
+- If the app was killed before you stopped the recording, the export rebuilds the cuts from `switches.jsonl`.
+
 **Testing the whole app on the phone without a game.** Put the phone on its tripod in front of a TV or monitor that's
 playing behind-the-plate footage, full screen. This tests both cameras, recording, switching and the YouTube stream
 together. Set the YouTube stream to *Unlisted* or *Private* first. Screen flicker adds some motion noise, so expect
