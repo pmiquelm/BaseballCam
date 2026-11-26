@@ -1,0 +1,210 @@
+import AVFoundation
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showSettings = false
+    @State private var showRecordings = false
+    @State private var confirmStop = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if model.configuration != nil {
+                DualPreviewView(
+                    wideLayer: model.camera.widePreviewLayer,
+                    teleLayer: model.camera.telePreviewLayer,
+                    program: model.programCamera,
+                    onTapPiP: { model.forceCamera($0) }
+                )
+                .ignoresSafeArea()
+            } else if let error = model.setupError {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle").font(.largeTitle)
+                    Text(error).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white)
+                .padding()
+            } else {
+                ProgressView("Starting cameras…").tint(.white).foregroundStyle(.white)
+            }
+
+            VStack {
+                topBar
+                Spacer()
+                bottomBar
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onAppear { model.startCamera() }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
+        .sheet(isPresented: $showRecordings) { RecordingsView() }
+        .confirmationDialog("Stop recording?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Stop recording", role: .destructive) { model.stopRecording() }
+        }
+        .overlay(alignment: .center) {
+            if let message = model.lastMessage {
+                Text(message)
+                    .font(.callout)
+                    .padding(10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .onTapGesture { model.lastMessage = nil }
+                    .task(id: message) {
+                        try? await Task.sleep(nanoseconds: 4_000_000_000)
+                        if model.lastMessage == message { model.lastMessage = nil }
+                    }
+            }
+        }
+    }
+
+    // MARK: - Top
+
+    private var topBar: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                if model.isRecording {
+                    Label(timeString(model.elapsed), systemImage: "record.circle.fill")
+                        .foregroundStyle(.red)
+                        .font(.headline.monospacedDigit())
+                } else if model.isFinishing {
+                    Label("Saving…", systemImage: "hourglass")
+                }
+                streamBadge
+            }
+            .padding(8)
+            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+
+            Spacer()
+
+            Picker("Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                ForEach(DirectorMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 240)
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.programCamera.label).bold()
+                    Text(model.playState == .action ? "BALL IN PLAY" : "resting")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(model.playState == .action ? Color.orange : Color.gray.opacity(0.6), in: Capsule())
+                }
+                MotionMeter(ratio: model.motionRatio, threshold: model.settings.director.actionMotionRatio)
+                    .frame(width: 140, height: 6)
+                Text("people \(model.people) · running \(model.movers) · cuts \(model.switchCount)")
+                    .font(.caption2.monospacedDigit())
+                healthLine
+            }
+            .padding(8)
+            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var streamBadge: some View {
+        let color: Color
+        switch model.streamState {
+        case .live: color = .red
+        case .connecting, .reconnecting: color = .yellow
+        case .failed: color = .orange
+        case .idle: color = .gray
+        }
+        return Label(model.streamState.label, systemImage: "dot.radiowaves.left.and.right")
+            .font(.caption.bold())
+            .foregroundStyle(color)
+            .lineLimit(2)
+            .frame(maxWidth: 260, alignment: .leading)
+    }
+
+    private var healthLine: some View {
+        let drops = model.droppedFrames.values.reduce(0, +)
+        let warnThermal = model.thermal == .serious || model.thermal == .critical
+        return HStack(spacing: 6) {
+            if let f = model.configuration?.format { Text(f.description) }
+            Text(String(format: "%.0f GB free", model.freeSpaceGB))
+            if drops > 0 { Text("drops \(drops)").foregroundStyle(.yellow) }
+            if warnThermal { Text("HOT").foregroundStyle(.red).bold() }
+        }
+        .font(.caption2.monospacedDigit())
+    }
+
+    // MARK: - Bottom
+
+    private var bottomBar: some View {
+        HStack(spacing: 24) {
+            Button { showRecordings = true } label: {
+                Image(systemName: "folder").font(.title2)
+            }
+            .disabled(model.isRecording)
+
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape").font(.title2)
+            }
+
+            Spacer()
+
+            Button {
+                if model.isRecording { confirmStop = true } else { model.startRecording() }
+            } label: {
+                ZStack {
+                    Circle().stroke(.white, lineWidth: 4).frame(width: 68, height: 68)
+                    if model.isRecording {
+                        RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 28, height: 28)
+                    } else {
+                        Circle().fill(.red).frame(width: 56, height: 56)
+                    }
+                }
+            }
+            .disabled(model.configuration == nil || model.isFinishing)
+
+            Spacer()
+
+            Button { model.toggleStreaming() } label: {
+                Label(isStreaming ? "End stream" : "Go live", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.headline)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(isStreaming ? Color.red : Color.white.opacity(0.2), in: Capsule())
+            }
+            .disabled(model.configuration == nil)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var isStreaming: Bool {
+        switch model.streamState {
+        case .idle, .failed: return false
+        default: return true
+        }
+    }
+
+    private func timeString(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+    }
+}
+
+struct MotionMeter: View {
+    let ratio: Double
+    let threshold: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let maxRatio = threshold * 2
+            let fill = min(1, ratio / maxRatio)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.2))
+                Capsule().fill(ratio >= threshold ? Color.orange : Color.green)
+                    .frame(width: geo.size.width * fill)
+                Rectangle().fill(.white).frame(width: 2)
+                    .offset(x: geo.size.width * 0.5 - 1)
+            }
+        }
+    }
+}
