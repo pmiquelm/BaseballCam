@@ -44,10 +44,23 @@ struct SettingsView: View {
                 Text("Video bitrate: \(model.settings.stream.videoBitrateKbps) kbps")
             }
             Toggle("Auto-reconnect", isOn: $model.settings.stream.autoReconnect)
+            sliderRow("Stream delay (s)", value: $model.settings.stream.delaySeconds, range: 0...8, format: "%.1f")
+            if model.settings.stream.delaySeconds > 0 {
+                let mb = StreamDelayBuffer.estimatedMemoryMB(
+                    delay: model.settings.stream.delaySeconds,
+                    fps: model.configuration?.format.fps ?? 30,
+                    width: model.settings.stream.width, height: model.settings.stream.height)
+                LabeledContent("Delay buffer memory", value: String(format: "≈%.0f MB", mb))
+            }
+            if model.settings.stream.delaySeconds < model.requiredStreamDelay {
+                Text(String(format: "With less than %.1f s of delay, some cuts on the stream will be late and vetoed false alarms will flash on screen.", model.requiredStreamDelay))
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
         } header: {
             Text("YouTube live")
         } footer: {
-            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here. The stream sends whichever camera the director picked. Changes apply the next time you go live.")
+            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here. The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Changes apply the next time you go live.")
         }
     }
 
@@ -88,6 +101,7 @@ struct SettingsView: View {
             sliderRow("Ignore top of frame", value: $model.settings.director.ignoreTopFraction, range: 0...0.6, format: "%.2f")
             sliderRow("Runner speed (frame-widths/s)", value: $model.settings.director.moverSpeed, range: 0.03...0.4, format: "%.2f")
             Stepper("Runners to trigger: \(model.settings.director.actionMovers)", value: $model.settings.director.actionMovers, in: 1...5)
+            sliderRow("False-alarm veto window (s)", value: $model.settings.director.vetoWindow, range: 0...3, format: "%.1f")
             Button("Reset director defaults") { model.settings.director = DirectorConfig() }
         } header: {
             Text("Auto director")

@@ -38,6 +38,8 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var thermal: ProcessInfo.ThermalState = .nominal
     @Published private(set) var pressure: AVCaptureDevice.SystemPressureState.Level = .nominal
     @Published private(set) var freeSpaceGB: Double = 0
+    /// What stream viewers see right now (lags the director when the stream is delayed).
+    @Published private(set) var onAirCamera: CameraRole?
     @Published var lastMessage: String?
 
     let camera = MultiCamController()
@@ -50,6 +52,8 @@ final class AppModel: NSObject, ObservableObject {
     private let streamer = YouTubeStreamer()
     private let recording = Locked<RecordingSession?>(nil)
     private let liveProgram = Locked<CameraRole>(.tele)
+    /// Non-nil while streaming with a delay > 0.
+    private let delayBuffer = Locked<StreamDelayBuffer?>(nil)
     private var hudTimer: Timer?
     private var uiThrottle: Double = 0
 
@@ -71,7 +75,10 @@ final class AppModel: NSObject, ObservableObject {
             DispatchQueue.main.async { self?.lastMessage = "Camera error: \(error.localizedDescription)" }
         }
         analyzer.onFeatures = { [weak self] f in self?.handleFeatures(f) }
-        streamer.onStateChange = { [weak self] s in self?.streamState = s }
+        streamer.onStateChange = { [weak self] s in
+            self?.streamState = s
+            if case .failed = s { self?.delayBuffer.set(nil) }
+        }
 
         hudTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshHUD() }
     }
@@ -153,10 +160,22 @@ final class AppModel: NSObject, ObservableObject {
                 lastMessage = "Add your YouTube stream key in Settings first."
                 return
             }
-            streamer.start(settings: settings.stream, fps: configuration?.format.fps ?? 30)
+            let fps = configuration?.format.fps ?? 30
+            let stream = settings.stream
+            if stream.delaySeconds > 0 {
+                let buffer = StreamDelayBuffer(delay: stream.delaySeconds, width: stream.width, height: stream.height,
+                                               fps: fps, initialCamera: liveProgram.get())
+                let streamer = self.streamer
+                buffer.onVideo = { streamer.appendVideo($0) }
+                buffer.onAudio = { streamer.appendAudio($0, when: $1) }
+                delayBuffer.set(buffer)
+            }
+            streamer.start(settings: stream, fps: fps)
             UIApplication.shared.isIdleTimerDisabled = true
         default:
             streamer.stop()
+            delayBuffer.set(nil)
+            onAirCamera = nil
             updateIdleTimer()
         }
     }
@@ -203,10 +222,11 @@ final class AppModel: NSObject, ObservableObject {
 
     private func apply(_ decision: DirectorDecision) {
         liveProgram.set(decision.camera)
+        delayBuffer.get()?.addCut(at: decision.cutHostTime, camera: decision.camera)
         recording.get()?.record(decision)
         DispatchQueue.main.async {
             withAnimation(.easeInOut(duration: 0.2)) { self.programCamera = decision.camera }
-            if self.isRecording { self.switchCount += 1 }
+            if self.isRecording { self.switchCount += decision.isVeto ? -1 : 1 }
         }
     }
 
@@ -231,6 +251,7 @@ final class AppModel: NSObject, ObservableObject {
 
     private func refreshHUD() {
         elapsed = recording.get()?.elapsed ?? 0
+        onAirCamera = delayBuffer.get()?.onAirCamera
         droppedFrames = DropCounter.shared.snapshot()
         thermal = ProcessInfo.processInfo.thermalState
         if let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
@@ -245,6 +266,14 @@ final class AppModel: NSObject, ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = isRecording || streaming
     }
 
+    /// Seconds of hindsight the director needs for its back-dated cuts and vetoes to reach the stream.
+    var requiredStreamDelay: Double {
+        let d = settings.director
+        let ballInPlayLookback = d.triggerHold + d.cutLeadTime + d.vetoWindow
+        let deadBallLookback = 0.5 * d.settleHold
+        return max(ballInPlayLookback, deadBallLookback) + 0.3
+    }
+
     /// Rough storage use for both files, in GB per hour.
     var estimatedGBPerHour: Double {
         guard let f = configuration?.format else { return 0 }
@@ -257,13 +286,20 @@ extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
         analyzer.submit(sampleBuffer, role: role)
-        if role == liveProgram.get() {
+        if let buffer = delayBuffer.get() {
+            // Delayed stream: keep both cameras, pick with hindsight on the way out.
+            buffer.pushVideo(sampleBuffer, role: role)
+        } else if role == liveProgram.get() {
             streamer.appendVideo(sampleBuffer)
         }
     }
 
     func multiCam(_ controller: MultiCamController, didOutputAudio sampleBuffer: CMSampleBuffer) {
         recording.get()?.appendAudio(sampleBuffer)
-        streamer.appendAudio(sampleBuffer)
+        if let buffer = delayBuffer.get() {
+            buffer.pushAudio(sampleBuffer)
+        } else {
+            streamer.appendAudio(sampleBuffer)
+        }
     }
 }

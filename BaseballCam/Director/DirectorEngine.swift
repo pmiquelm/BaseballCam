@@ -36,6 +36,13 @@ struct DirectorConfig: Codable, Equatable {
     /// How far before the detected onset the recorded edit should cut to wide.
     var cutLeadTime: Double = 0.3
 
+    /// Hindsight veto: if a "ball in play" fizzles out within this many seconds of the switch
+    /// (catcher's throw back, pickoff move, a coach walking out), the switch is erased as if it
+    /// never happened. Invisible on a delayed stream and in the recorded edit. 0 = off.
+    var vetoWindow: Double = 1.5
+    /// How long it must stay calm inside the veto window to veto.
+    var vetoCalmHold: Double = 0.5
+
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
 }
@@ -71,6 +78,9 @@ struct DirectorDecision {
     let reason: String
     let confidence: Double
     let isManual: Bool
+    /// True when this decision cancels the previous auto switch. `cutHostTime` is then the
+    /// vetoed cut's time, so a delayed stream / the edit simply never cuts.
+    var isVeto: Bool = false
 }
 
 /// State machine that turns per-frame features into camera switches.
@@ -94,6 +104,11 @@ final class DirectorEngine {
     private var calmSince: Double?
     private var lastSwitch: Double = -.infinity
     private var actionStartedAt: Double = 0
+    private var actionDetectedAt: Double = 0
+    private var actionCutAt: Double = 0
+    private var actionCutEmitted = false
+    private var lastSwitchBeforeAction: Double = -.infinity
+    private var vetoCalmSince: Double?
     private var pendingCamera: CameraRole?
 
     /// Latest score for the HUD: motion / baseline.
@@ -152,14 +167,32 @@ final class DirectorEngine {
                     calmSince = nil
                     let confidence = min(1, max(ratio / (config.actionMotionRatio * 2), Double(f.movers) / Double(config.actionMovers * 2)))
                     let reason = runnersHot ? "runners" : "motion"
+                    let previousSwitch = lastSwitch
                     decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime,
                                           reason: "ballInPlay:\(reason)", confidence: confidence)
+                    actionDetectedAt = t
+                    actionCutAt = decision?.cutHostTime ?? t
+                    actionCutEmitted = decision != nil
+                    lastSwitchBeforeAction = previousSwitch
+                    vetoCalmSince = nil
                 }
             } else {
                 hotSince = nil
             }
 
         case .action:
+            // Hindsight veto: the "play" died almost immediately.
+            if config.vetoWindow > 0, t - actionDetectedAt <= config.vetoWindow {
+                if isCalm {
+                    if vetoCalmSince == nil { vetoCalmSince = t }
+                    if let since = vetoCalmSince, t - since >= config.vetoCalmHold {
+                        decision = veto(at: t)
+                        break
+                    }
+                } else {
+                    vetoCalmSince = nil
+                }
+            }
             if isCalm {
                 if calmSince == nil { calmSince = t }
                 if let since = calmSince, t - since >= config.settleHold, t - actionStartedAt >= config.minWideDuration, canSwitch {
@@ -181,6 +214,20 @@ final class DirectorEngine {
     }
 
     // MARK: - Private
+
+    private func veto(at t: Double) -> DirectorDecision? {
+        state = .resting
+        hotSince = nil
+        calmSince = nil
+        vetoCalmSince = nil
+        guard actionCutEmitted, mode == .auto, programCamera != config.restingCamera else { return nil }
+        actionCutEmitted = false
+        programCamera = config.restingCamera
+        // The vetoed switch shouldn't count against minShotDuration.
+        lastSwitch = lastSwitchBeforeAction
+        return DirectorDecision(camera: config.restingCamera, hostTime: t, cutHostTime: actionCutAt,
+                                reason: "veto", confidence: 1, isManual: false, isVeto: true)
+    }
 
     private func autoSwitch(to camera: CameraRole, at t: Double, cutAt: Double, reason: String, confidence: Double) -> DirectorDecision? {
         guard mode == .auto else { return nil }

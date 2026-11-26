@@ -12,7 +12,8 @@ struct SwitchEvent: Codable {
     var camera: CameraRole
     var reason: String
     var confidence: Double
-    /// "auto" or "manual"
+    /// "auto" or "manual". In switches.jsonl only, "veto" means the previous auto switch was
+    /// cancelled in hindsight (it never appears in switches.json).
     var source: String
 }
 
