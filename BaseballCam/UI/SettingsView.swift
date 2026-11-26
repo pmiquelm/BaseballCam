@@ -1,0 +1,141 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                streamSection
+                cameraSection
+                directorSection
+                infoSection
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    // MARK: - Stream
+
+    private var streamSection: some View {
+        Section {
+            TextField("Stream URL", text: $model.settings.stream.serverURL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            SecureField("Stream key", text: $model.settings.stream.streamKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Picker("Resolution", selection: Binding(
+                get: { model.settings.stream.height },
+                set: { h in
+                    model.settings.stream.height = h
+                    model.settings.stream.width = h * 16 / 9
+                }
+            )) {
+                Text("720p").tag(720)
+                Text("1080p").tag(1080)
+            }
+            Stepper(value: $model.settings.stream.videoBitrateKbps, in: 1500...12000, step: 500) {
+                Text("Video bitrate: \(model.settings.stream.videoBitrateKbps) kbps")
+            }
+            Toggle("Auto-reconnect", isOn: $model.settings.stream.autoReconnect)
+            sliderRow("Stream delay (s)", value: $model.settings.stream.delaySeconds, range: 0...8, format: "%.1f")
+            if model.settings.stream.delaySeconds > 0 {
+                let mb = StreamDelayBuffer.estimatedMemoryMB(
+                    delay: model.settings.stream.delaySeconds,
+                    fps: model.configuration?.format.fps ?? 30,
+                    width: model.settings.stream.width, height: model.settings.stream.height)
+                LabeledContent("Delay buffer memory", value: String(format: "≈%.0f MB", mb))
+            }
+            if model.settings.stream.delaySeconds < model.requiredStreamDelay {
+                Text(String(format: "With less than %.1f s of delay, some cuts on the stream will be late and vetoed false alarms will flash on screen.", model.requiredStreamDelay))
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("YouTube live")
+        } footer: {
+            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here. The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Changes apply the next time you go live.")
+        }
+    }
+
+    // MARK: - Camera
+
+    private var cameraSection: some View {
+        Section {
+            Picker("Wide lens", selection: $model.settings.wideLens) {
+                ForEach(WideLensPreference.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(model.isRecording)
+            Picker("Quality", selection: $model.settings.quality) {
+                ForEach(QualityPreference.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(model.isRecording)
+            sliderRow("Wide digital zoom", value: $model.settings.wideZoom, range: 1...3, format: "%.1fx")
+            sliderRow("Zoom digital zoom", value: $model.settings.teleZoom, range: 1...4, format: "%.1fx")
+        } header: {
+            Text("Cameras")
+        } footer: {
+            Text("Digital zoom is applied before recording, so it is baked into the files. Lens and quality can't be changed while recording.")
+        }
+    }
+
+    // MARK: - Director
+
+    private var directorSection: some View {
+        Section {
+            Picker("Between plays", selection: $model.settings.director.restingCamera) {
+                Text("Zoom").tag(CameraRole.tele)
+                Text("Wide").tag(CameraRole.wide)
+            }
+            sliderRow("Motion trigger (× baseline)", value: $model.settings.director.actionMotionRatio, range: 1.5...6, format: "%.1f")
+            sliderRow("Trigger hold (s)", value: $model.settings.director.triggerHold, range: 0.1...2, format: "%.1f")
+            sliderRow("Calm before zoom back (s)", value: $model.settings.director.settleHold, range: 1...10, format: "%.1f")
+            sliderRow("Min wide shot (s)", value: $model.settings.director.minWideDuration, range: 1...15, format: "%.0f")
+            sliderRow("Min shot length (s)", value: $model.settings.director.minShotDuration, range: 0.5...6, format: "%.1f")
+            sliderRow("Ignore top of frame", value: $model.settings.director.ignoreTopFraction, range: 0...0.6, format: "%.2f")
+            sliderRow("Runner speed (frame-widths/s)", value: $model.settings.director.moverSpeed, range: 0.03...0.4, format: "%.2f")
+            Stepper("Runners to trigger: \(model.settings.director.actionMovers)", value: $model.settings.director.actionMovers, in: 1...5)
+            sliderRow("False-alarm veto window (s)", value: $model.settings.director.vetoWindow, range: 0...3, format: "%.1f")
+            Button("Reset director defaults") { model.settings.director = DirectorConfig() }
+        } header: {
+            Text("Auto director")
+        } footer: {
+            Text("The director watches the wide camera. A sustained burst of motion or several people running switches to wide; after things stay calm it goes back. Every analysed frame is saved to analysis.jsonl so you can tune these values later.")
+        }
+    }
+
+    // MARK: - Info
+
+    private var infoSection: some View {
+        Section("Device") {
+            if let c = model.configuration {
+                LabeledContent("Wide camera", value: c.pair.wide.localizedName)
+                LabeledContent("Zoom camera", value: c.pair.tele.localizedName)
+                LabeledContent("Optical zoom ratio", value: String(format: "≈%.1fx", c.opticalZoomRatio))
+                LabeledContent("Format", value: c.format.description)
+                LabeledContent("Hardware cost", value: String(format: "%.2f", c.hardwareCost))
+                LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (both files)", model.estimatedGBPerHour))
+                LabeledContent("Free space", value: String(format: "%.0f GB", model.freeSpaceGB))
+            } else {
+                Text(model.setupError ?? "Cameras not configured yet")
+            }
+        }
+    }
+
+    private func sliderRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String) -> some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: format, value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range)
+        }
+    }
+}
