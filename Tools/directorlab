@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Builds (if needed) and runs DirectorLab. Usage: Tools/directorlab help
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/.build/xcode/Build/Products/Release/DirectorLab"
+
+if [ ! -d "$ROOT/BaseballCam.xcodeproj" ] || [ "$ROOT/project.yml" -nt "$ROOT/BaseballCam.xcodeproj" ]; then
+  command -v xcodegen >/dev/null || { echo "Install XcodeGen first: brew install xcodegen" >&2; exit 1; }
+  (cd "$ROOT" && xcodegen -q)
+fi
+
+echo "Building DirectorLab…" >&2
+xcodebuild -project "$ROOT/BaseballCam.xcodeproj" -scheme DirectorLab -configuration Release \
+  -derivedDataPath "$ROOT/.build/xcode" -quiet build >&2
+
+exec "$BIN" "$@"
