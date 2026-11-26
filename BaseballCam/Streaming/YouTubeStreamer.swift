@@ -15,6 +15,9 @@ struct StreamSettings: Codable, Equatable {
     var audioBitrateKbps: Int = 128
     /// Automatically reconnect if the connection drops.
     var autoReconnect: Bool = true
+    /// Live stream delay. Lets the director use hindsight: cuts land on the start of the
+    /// action and false alarms are vetoed before viewers see them. 0 = no delay.
+    var delaySeconds: Double = 3
 }
 
 /// Publishes the *program* feed (whichever camera the director picked) to YouTube over RTMP,
@@ -116,6 +119,14 @@ final class YouTubeStreamer {
         lock.unlock()
         guard let continuation, let converted = AudioBufferConverter.pcmBuffer(from: sampleBuffer) else { return }
         continuation.yield(.audio(converted.buffer, converted.when))
+    }
+
+    /// Already-converted audio (used by StreamDelayBuffer).
+    func appendAudio(_ buffer: AVAudioPCMBuffer, when: AVAudioTime) {
+        lock.lock()
+        let continuation = acceptingMedia ? self.continuation : nil
+        lock.unlock()
+        continuation?.yield(.audio(buffer, when))
     }
 
     // MARK: - Private

@@ -116,7 +116,12 @@ struct ContentView: View {
         case .failed: color = .orange
         case .idle: color = .gray
         }
-        return Label(model.streamState.label, systemImage: "dot.radiowaves.left.and.right")
+        var text = model.streamState.label
+        if model.streamState == .live, model.settings.stream.delaySeconds > 0 {
+            text += String(format: " (%.0fs delay)", model.settings.stream.delaySeconds)
+            if let onAir = model.onAirCamera { text += " · on air: \(onAir.label)" }
+        }
+        return Label(text, systemImage: "dot.radiowaves.left.and.right")
             .font(.caption.bold())
             .foregroundStyle(color)
             .lineLimit(2)

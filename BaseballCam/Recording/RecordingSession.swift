@@ -115,6 +115,18 @@ final class RecordingSession {
             return
         }
         let base = t0.seconds
+        if decision.isVeto {
+            // Hindsight: erase the false-alarm switch from the edit. The crash-safe JSONL
+            // still gets a "veto" line so readers of it can drop the preceding switch too.
+            if let last = switches.last, last.source == "auto", last.camera != decision.camera {
+                switches.removeLast()
+            }
+            let event = SwitchEvent(t: max(0, decision.cutHostTime - base), detectedAt: max(0, decision.hostTime - base),
+                                    camera: decision.camera, reason: decision.reason, confidence: 1, source: "veto")
+            lock.unlock()
+            switchLog.write(event)
+            return
+        }
         var event = SwitchEvent(
             t: max(0, decision.cutHostTime - base),
             detectedAt: max(0, decision.hostTime - base),
