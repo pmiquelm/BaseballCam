@@ -168,16 +168,14 @@ final class FrameAnalyzer {
         }
 
         if role == .tele {
-            queue.async {
-                let (motion, _) = self.teleGrid.update(with: pixelBuffer)
-                self.lock.lock(); self.latestTeleMotion = motion; self.lock.unlock()
-            }
+            queue.async { self.updateTeleMotion(pixelBuffer) }
             return
         }
 
         queue.async {
             defer { self.lock.lock(); self.busy = false; self.lock.unlock() }
-            self.analyzeWide(pixelBuffer, time: t)
+            let features = self.analyzeWideFrame(pixelBuffer, time: t)
+            self.onFeatures?(features)
         }
     }
 
@@ -189,7 +187,16 @@ final class FrameAnalyzer {
         }
     }
 
-    private func analyzeWide(_ pixelBuffer: CVPixelBuffer, time: Double) {
+    // MARK: - Synchronous API (also used by the DirectorLab Mac tool to replay video files)
+
+    /// Updates the tele motion value that the next wide analysis reports.
+    func updateTeleMotion(_ pixelBuffer: CVPixelBuffer) {
+        let (motion, _) = teleGrid.update(with: pixelBuffer)
+        lock.lock(); latestTeleMotion = motion; lock.unlock()
+    }
+
+    /// Analyses one wide frame (NV12 / 420f pixel buffer, upright) and returns its features.
+    func analyzeWideFrame(_ pixelBuffer: CVPixelBuffer, time: Double) -> FrameFeatures {
         wideGrid.ignoreTopFraction = config.ignoreTopFraction
         let (motion, active) = wideGrid.update(with: pixelBuffer)
 
@@ -223,6 +230,6 @@ final class FrameAnalyzer {
             movers: speeds.filter { $0 >= config.moverSpeed }.count,
             maxPersonSpeed: speeds.max() ?? 0
         )
-        onFeatures?(features)
+        return features
     }
 }
