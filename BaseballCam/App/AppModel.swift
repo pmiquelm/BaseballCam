@@ -1,0 +1,269 @@
+import AVFoundation
+import Combine
+import SwiftUI
+import UIKit
+
+/// Simple lock-protected box for state shared between the capture, analysis and main queues.
+final class Locked<T> {
+    private var value: T
+    private let lock = NSLock()
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ newValue: T) { lock.lock(); value = newValue; lock.unlock() }
+    @discardableResult
+    func mutate<R>(_ body: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return body(&value) }
+}
+
+/// Orchestrates capture → (recording, director, stream). UI-facing state is published on main.
+final class AppModel: NSObject, ObservableObject {
+    // MARK: Published UI state
+
+    @Published var settings: AppSettings {
+        didSet { settingsChanged(from: oldValue) }
+    }
+    @Published private(set) var setupError: String?
+    @Published private(set) var configuration: CaptureConfiguration?
+    @Published private(set) var isRecording = false
+    @Published private(set) var isFinishing = false
+    @Published private(set) var elapsed: Double = 0
+    @Published private(set) var programCamera: CameraRole = .tele
+    @Published private(set) var playState: PlayState = .resting
+    @Published private(set) var mode: DirectorMode = .auto
+    @Published private(set) var streamState: YouTubeStreamer.State = .idle
+    @Published private(set) var motionRatio: Double = 0
+    @Published private(set) var people = 0
+    @Published private(set) var movers = 0
+    @Published private(set) var switchCount = 0
+    @Published private(set) var droppedFrames: [CameraRole: Int] = [:]
+    @Published private(set) var thermal: ProcessInfo.ThermalState = .nominal
+    @Published private(set) var pressure: AVCaptureDevice.SystemPressureState.Level = .nominal
+    @Published private(set) var freeSpaceGB: Double = 0
+    @Published var lastMessage: String?
+
+    let camera = MultiCamController()
+
+    // MARK: Pipeline (non-main)
+
+    private let analyzer: FrameAnalyzer
+    private let director: DirectorEngine
+    private let directorLock = NSLock()
+    private let streamer = YouTubeStreamer()
+    private let recording = Locked<RecordingSession?>(nil)
+    private let liveProgram = Locked<CameraRole>(.tele)
+    private var hudTimer: Timer?
+    private var uiThrottle: Double = 0
+
+    override init() {
+        let settings = AppSettings.load()
+        self.settings = settings
+        analyzer = FrameAnalyzer(config: settings.director)
+        director = DirectorEngine(config: settings.director)
+        super.init()
+
+        programCamera = director.programCamera
+        liveProgram.set(director.programCamera)
+
+        camera.delegate = self
+        camera.onSystemPressureChange = { [weak self] level in
+            DispatchQueue.main.async { self?.pressure = level }
+        }
+        camera.onRuntimeError = { [weak self] error in
+            DispatchQueue.main.async { self?.lastMessage = "Camera error: \(error.localizedDescription)" }
+        }
+        analyzer.onFeatures = { [weak self] f in self?.handleFeatures(f) }
+        streamer.onStateChange = { [weak self] s in self?.streamState = s }
+
+        hudTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshHUD() }
+    }
+
+    // MARK: - Lifecycle
+
+    func startCamera() {
+        Task {
+            guard await MultiCamController.requestPermissions() else {
+                await MainActor.run { self.setupError = "Camera and microphone access are required. Enable them in Settings." }
+                return
+            }
+            configureCamera()
+        }
+    }
+
+    private func configureCamera() {
+        let wideLens = settings.wideLens
+        let quality = settings.quality
+        let wideZoom = settings.wideZoom
+        let teleZoom = settings.teleZoom
+        camera.sessionQueue.async {
+            do {
+                let config = try self.camera.configure(wideLens: wideLens, quality: quality)
+                self.camera.session.startRunning()
+                self.camera.setZoom(CGFloat(wideZoom), for: .wide)
+                self.camera.setZoom(CGFloat(teleZoom), for: .tele)
+                DispatchQueue.main.async {
+                    self.configuration = config
+                    self.setupError = nil
+                }
+            } catch {
+                DispatchQueue.main.async { self.setupError = error.localizedDescription }
+            }
+        }
+    }
+
+    // MARK: - User actions
+
+    func toggleRecording() {
+        isRecording ? stopRecording() : startRecording()
+    }
+
+    func startRecording() {
+        guard let configuration, !isRecording, !isFinishing else { return }
+        do {
+            let session = try RecordingSession(
+                configuration: configuration,
+                initialCamera: liveProgram.get(),
+                directorConfig: settings.director
+            )
+            DropCounter.shared.reset()
+            recording.set(session)
+            isRecording = true
+            switchCount = 0
+            UIApplication.shared.isIdleTimerDisabled = true
+        } catch {
+            lastMessage = "Could not start recording: \(error.localizedDescription)"
+        }
+    }
+
+    func stopRecording() {
+        guard let session = recording.get() else { return }
+        recording.set(nil)
+        isRecording = false
+        isFinishing = true
+        session.stop { [weak self] folder in
+            self?.isFinishing = false
+            self?.lastMessage = "Saved \(folder.lastPathComponent)"
+            if let error = session.writerError { self?.lastMessage = "Saved with error: \(error.localizedDescription)" }
+            self?.updateIdleTimer()
+        }
+    }
+
+    func toggleStreaming() {
+        switch streamState {
+        case .idle, .failed:
+            guard !settings.stream.streamKey.isEmpty else {
+                lastMessage = "Add your YouTube stream key in Settings first."
+                return
+            }
+            streamer.start(settings: settings.stream, fps: configuration?.format.fps ?? 30)
+            UIApplication.shared.isIdleTimerDisabled = true
+        default:
+            streamer.stop()
+            updateIdleTimer()
+        }
+    }
+
+    func setMode(_ newMode: DirectorMode) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        directorLock.lock()
+        let decision = director.setMode(newMode, at: now)
+        directorLock.unlock()
+        mode = newMode
+        if let decision { apply(decision) }
+    }
+
+    /// Tapping the picture-in-picture forces that camera (manual mode).
+    func forceCamera(_ role: CameraRole) {
+        setMode(role == .wide ? .wide : .tele)
+    }
+
+    // MARK: - Director
+
+    /// Analysis queue.
+    private func handleFeatures(_ f: FrameFeatures) {
+        directorLock.lock()
+        let decision = director.process(f)
+        let state = director.state
+        let ratio = director.lastMotionRatio
+        let program = director.programCamera
+        directorLock.unlock()
+
+        if let decision { apply(decision) }
+        recording.get()?.recordAnalysis(f, state: state.rawValue, program: program)
+
+        // HUD update at most ~4x/sec.
+        if f.hostTime - uiThrottle > 0.25 {
+            uiThrottle = f.hostTime
+            DispatchQueue.main.async {
+                self.playState = state
+                self.motionRatio = ratio
+                self.people = f.people
+                self.movers = f.movers
+            }
+        }
+    }
+
+    private func apply(_ decision: DirectorDecision) {
+        liveProgram.set(decision.camera)
+        recording.get()?.record(decision)
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.2)) { self.programCamera = decision.camera }
+            if self.isRecording { self.switchCount += 1 }
+        }
+    }
+
+    // MARK: - Settings
+
+    private func settingsChanged(from old: AppSettings) {
+        settings.save()
+        if settings.director != old.director {
+            let config = settings.director
+            analyzer.config = config
+            directorLock.lock(); director.config = config; directorLock.unlock()
+        }
+        if settings.wideZoom != old.wideZoom { camera.setZoom(CGFloat(settings.wideZoom), for: .wide) }
+        if settings.teleZoom != old.teleZoom { camera.setZoom(CGFloat(settings.teleZoom), for: .tele) }
+        if (settings.wideLens != old.wideLens || settings.quality != old.quality) && !isRecording {
+            configuration = nil
+            configureCamera()
+        }
+    }
+
+    // MARK: - HUD
+
+    private func refreshHUD() {
+        elapsed = recording.get()?.elapsed ?? 0
+        droppedFrames = DropCounter.shared.snapshot()
+        thermal = ProcessInfo.processInfo.thermalState
+        if let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let bytes = values.volumeAvailableCapacityForImportantUsage {
+            freeSpaceGB = Double(bytes) / 1_000_000_000
+        }
+    }
+
+    private func updateIdleTimer() {
+        let streaming: Bool
+        switch streamState { case .idle, .failed: streaming = false; default: streaming = true }
+        UIApplication.shared.isIdleTimerDisabled = isRecording || streaming
+    }
+
+    /// Rough storage use for both files, in GB per hour.
+    var estimatedGBPerHour: Double {
+        guard let f = configuration?.format else { return 0 }
+        let bitsPerSecondPerCamera = Double(f.width) * Double(f.height) * f.fps * 0.12
+        return 2 * bitsPerSecondPerCamera * 3600 / 8 / 1_000_000_000
+    }
+}
+
+extension AppModel: MultiCamControllerDelegate {
+    func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
+        recording.get()?.appendVideo(sampleBuffer, role: role)
+        analyzer.submit(sampleBuffer, role: role)
+        if role == liveProgram.get() {
+            streamer.appendVideo(sampleBuffer)
+        }
+    }
+
+    func multiCam(_ controller: MultiCamController, didOutputAudio sampleBuffer: CMSampleBuffer) {
+        recording.get()?.appendAudio(sampleBuffer)
+        streamer.appendAudio(sampleBuffer)
+    }
+}
