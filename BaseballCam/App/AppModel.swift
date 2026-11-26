@@ -41,8 +41,11 @@ final class AppModel: NSObject, ObservableObject {
     /// What stream viewers see right now (lags the director when the stream is delayed).
     @Published private(set) var onAirCamera: CameraRole?
     @Published var lastMessage: String?
+    /// Last pitch speed for the HUD, e.g. "72 mph".
+    @Published private(set) var lastPitch: String?
 
     let camera = MultiCamController()
+    let radar = RadarManager()
 
     // MARK: Pipeline (non-main)
 
@@ -75,6 +78,10 @@ final class AppModel: NSObject, ObservableObject {
             DispatchQueue.main.async { self?.lastMessage = "Camera error: \(error.localizedDescription)" }
         }
         analyzer.onFeatures = { [weak self] f in self?.handleFeatures(f) }
+        radar.settings = settings.radar
+        radar.onReading = { [weak self] speed, unit, host, raw in
+            self?.handleRadar(speed: speed, unit: unit, hostTime: host, raw: raw)
+        }
         streamer.onStateChange = { [weak self] s in
             self?.streamState = s
             if case .failed = s { self?.delayBuffer.set(nil) }
@@ -230,10 +237,23 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Radar
+
+    /// Main queue (CoreBluetooth delivers on main).
+    private func handleRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
+        let text = SpeedBadge.label(speed: speed, unit: unit)
+        lastPitch = text
+        recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw)
+        if settings.radar.showOnStream {
+            delayBuffer.get()?.addBadge(text, at: hostTime, duration: settings.radar.badgeSeconds)
+        }
+    }
+
     // MARK: - Settings
 
     private func settingsChanged(from old: AppSettings) {
         settings.save()
+        if settings.radar != old.radar { radar.settings = settings.radar }
         if settings.director != old.director {
             let config = settings.director
             analyzer.config = config

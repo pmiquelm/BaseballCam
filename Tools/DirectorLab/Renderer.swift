@@ -13,12 +13,14 @@ final class ProgramRenderer {
         var overlay = true
         /// Use `detectedAt` instead of the back-dated `t`: what a zero-delay live stream would show.
         var liveTiming = false
+        /// How long a pitch speed stays on screen.
+        var badgeSeconds: Double = 6
     }
 
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     func render(wideURL: URL, tele: TeleInput, document: SwitchDocument, analysis: [AnalysisLine],
-                vetoes: [SwitchEvent], start: Double, length: Double?, to outputURL: URL,
+                vetoes: [SwitchEvent], radar: [RadarReading] = [], start: Double, length: Double?, to outputURL: URL,
                 options: Options, progress: (Double) -> Void) async throws {
         let wide = try await FrameSource.open(wideURL, start: start, length: length, maxWidth: 3840)
         var teleSource: SyncedSource?
@@ -64,6 +66,8 @@ final class ProgramRenderer {
         let vetoTimes = vetoes.map { options.liveTiming ? $0.detectedAt : $0.t }
         var analysisIndex = 0
         var frameCount = 0
+        let radarReadings = radar.sorted { $0.t < $1.t }
+        var badgeCache: [String: CIImage] = [:]
 
         while let frame = wide.next() {
             try autoreleasepool {
@@ -79,6 +83,18 @@ final class ProgramRenderer {
                         image = fit(teleSource?.image(at: frame.t) ?? frame.image, to: outputSize)
                     case .fake(let fake):
                         image = fake.image(from: frame.image, outputSize: outputSize)
+                    }
+                }
+
+                // Pitch speed badge, from the radar reading until the next pitch / badgeSeconds later.
+                if let reading = radarReadings.last(where: { $0.t <= frame.t }), frame.t - reading.t < options.badgeSeconds {
+                    let label = SpeedBadge.label(speed: reading.speed, unit: reading.unit)
+                    if badgeCache[label] == nil { badgeCache[label] = SpeedBadge.image(text: label, frameHeight: Int(outputSize.height)) }
+                    if let badge = badgeCache[label] {
+                        let margin = outputSize.height * 0.04
+                        let yOffset = options.overlay ? outputSize.height * 0.06 : 0 // stay clear of the debug overlay
+                        image = badge.transformed(by: CGAffineTransform(translationX: margin, y: margin + yOffset))
+                            .composited(over: image)
                     }
                 }
 

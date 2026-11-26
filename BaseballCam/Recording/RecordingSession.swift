@@ -9,6 +9,7 @@ import Foundation
 ///   switches.json   final switch list + segments (written on stop)
 ///   switches.jsonl  switch events as they happen (crash-safe)
 ///   analysis.jsonl  per-frame vision features, for tuning the director offline
+///   radar.jsonl     pitch speeds from the radar gun (if connected)
 ///   session.json    devices, formats, director settings
 final class RecordingSession {
     let folder: URL
@@ -27,6 +28,7 @@ final class RecordingSession {
 
     private let switchLog: JSONLWriter
     private let analysisLog: JSONLWriter
+    private let radarLog: JSONLWriter
 
     static var recordingsRoot: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -56,6 +58,7 @@ final class RecordingSession {
 
         switchLog = JSONLWriter(url: folder.appendingPathComponent("switches.jsonl"))
         analysisLog = JSONLWriter(url: folder.appendingPathComponent("analysis.jsonl"))
+        radarLog = JSONLWriter(url: folder.appendingPathComponent("radar.jsonl"))
 
         writeSessionInfo(configuration: configuration, directorConfig: directorConfig)
     }
@@ -144,6 +147,11 @@ final class RecordingSession {
         switchLog.write(event)
     }
 
+    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
+        guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
+        radarLog.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
+    }
+
     func recordAnalysis(_ features: FrameFeatures, state: String, program: CameraRole) {
         guard let t = fileTime(hostSeconds: features.hostTime) else { return }
         analysisLog.write(AnalysisRecord(t: t, features: features, state: state, program: program))
@@ -175,6 +183,7 @@ final class RecordingSession {
         }
         switchLog.close()
         analysisLog.close()
+        radarLog.close()
 
         let group = DispatchGroup()
         for writer in writers.values {
