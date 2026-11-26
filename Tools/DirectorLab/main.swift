@@ -24,6 +24,14 @@ USAGE
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
 
+  directorlab export <recording-folder> [options]
+      Renders the upload-quality edit of an app recording: wide.mov + tele.mov cut
+      with the recording's own switches.json, at full resolution, with the original
+      audio and no overlay. Writes <folder>/program-export.mov. Upload that to YouTube.
+      Options: --switches <file>  (e.g. a retuned switches.json; default: the folder's)
+               --codec hevc|h264  (default hevc)   --bitrate <Mbps>   --size 1920x1080
+               --overlay          (burn in the debug overlay)   --start / --duration
+
   directorlab config
       Prints the default director settings as JSON (edit it and pass it with --config).
 
@@ -57,7 +65,8 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video"]
+        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video",
+                                   "--switches", "--codec", "--bitrate", "--size"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -189,6 +198,23 @@ func summarize(_ result: ReplayResult) -> String {
     return s
 }
 
+/// Rebuilds a SwitchDocument from switches.jsonl, applying vetoes ("veto" lines cancel the previous auto switch).
+func documentFromJSONL(_ url: URL, duration: Double, initialCamera: CameraRole) throws -> SwitchDocument {
+    var switches: [SwitchEvent] = []
+    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+        guard let e = try? JSONDecoder().decode(SwitchEvent.self, from: Data(line.utf8)) else { continue }
+        if e.source == "veto" {
+            if let last = switches.last, last.source == "auto", last.camera != e.camera { switches.removeLast() }
+        } else {
+            switches.append(e)
+        }
+    }
+    return SwitchDocument(createdAt: Date(), files: ["wide": "wide.mov", "tele": "tele.mov"],
+                          video: .init(width: 0, height: 0, fps: 0), duration: duration,
+                          initialCamera: initialCamera, switches: switches,
+                          segments: SwitchDocument.segments(initial: initialCamera, switches: switches, duration: duration))
+}
+
 func progressBar(_ label: String) -> (Double) -> Void {
     { fraction in
         let pct = Int(min(1, max(0, fraction)) * 100)
@@ -260,6 +286,62 @@ func run() async throws {
         let result = Replay.retune(lines, config: config)
         try write(result, config: config, to: folder)
         try await renderIfRequested(args, inputs: inputs, result: result, folder: folder)
+
+    case "export":
+        guard let input = args.input else { throw LabError("export needs an app recording folder") }
+        let inputs = try resolveInputs(input)
+        guard let wideURL = inputs.wide else { throw LabError("No wide.mov in \(input)") }
+        let switchesURL = args.options["--switches"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            ?? inputs.base.appendingPathComponent("switches.json")
+        let document: SwitchDocument
+        if FileManager.default.fileExists(atPath: switchesURL.path) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            document = try decoder.decode(SwitchDocument.self, from: Data(contentsOf: switchesURL))
+        } else {
+            // The app was killed before Stop: rebuild from the crash-safe switches.jsonl.
+            let jsonl = inputs.base.appendingPathComponent("switches.jsonl")
+            guard FileManager.default.fileExists(atPath: jsonl.path) else {
+                throw LabError("No switches.json or switches.jsonl in \(input)")
+            }
+            print("No switches.json (recording wasn't stopped cleanly): rebuilding from switches.jsonl.")
+            let duration = try await AVURLAsset(url: wideURL).load(.duration).seconds
+            document = try documentFromJSONL(jsonl, duration: duration, initialCamera: DirectorConfig().restingCamera)
+        }
+
+        var options = ProgramRenderer.Options()
+        options.outputSize = nil
+        options.overlay = args.flags.contains("--overlay")
+        switch args.options["--codec"]?.lowercased() ?? "hevc" {
+        case "hevc", "h265": options.codec = .hevc
+        case "h264", "avc": options.codec = .h264
+        case let other: throw LabError("Unknown codec \(other) (use hevc or h264)")
+        }
+        if let mbps = try args.double("--bitrate") { options.bitrate = Int(mbps * 1_000_000) }
+        if let size = args.options["--size"] {
+            let wh = size.lowercased().split(separator: "x").compactMap { Double($0) }
+            guard wh.count == 2 else { throw LabError("--size expects WIDTHxHEIGHT, e.g. 1920x1080") }
+            options.outputSize = CGSize(width: wh[0], height: wh[1])
+        }
+
+        let tele: ProgramRenderer.TeleInput = inputs.tele.map { .file($0) } ?? .fake(.default)
+        if inputs.tele == nil { print("No tele.mov found: simulating the zoom shot with a crop.") }
+
+        var analysis: [AnalysisLine] = []
+        if options.overlay, let a = inputs.analysis {
+            analysis = (try String(contentsOf: a, encoding: .utf8)).split(separator: "\n")
+                .compactMap { try? JSONDecoder().decode(AnalysisLine.self, from: Data($0.utf8)) }
+        }
+
+        let out = args.options["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            ?? inputs.base.appendingPathComponent("program-export.mov")
+        print("Exporting \(document.switches.count) cuts, \(timecode(document.duration)) → \(out.path)")
+        try await ProgramRenderer().render(
+            wideURL: wideURL, tele: tele, document: document, analysis: analysis, vetoes: [],
+            start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+            to: out, options: options, progress: progressBar("Exporting"))
+        FileHandle.standardError.write("\n".data(using: .utf8)!)
+        print("Done: \(out.path)")
 
     case "config":
         let encoder = JSONEncoder()
