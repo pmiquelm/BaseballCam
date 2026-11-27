@@ -63,6 +63,7 @@ final class AppModel: NSObject, ObservableObject {
     /// Non-nil while streaming with a delay > 0.
     private let delayBuffer = Locked<StreamDelayBuffer?>(nil)
     private var hudTimer: Timer?
+    private(set) lazy var scheduler = GameScheduler(model: self)
     private var uiThrottle: Double = 0
 
     override init() {
@@ -299,6 +300,7 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - HUD
 
     private func refreshHUD() {
+        scheduler.tick()
         elapsed = recording.get()?.elapsed ?? 0
         onAirCamera = delayBuffer.get()?.onAirCamera
         droppedFrames = DropCounter.shared.snapshot()
@@ -310,10 +312,13 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
-    private func updateIdleTimer() {
-        let streaming: Bool
-        switch streamState { case .idle, .failed: streaming = false; default: streaming = true }
-        UIApplication.shared.isIdleTimerDisabled = isRecording || streaming
+    var isStreaming: Bool {
+        switch streamState { case .idle, .failed: return false; default: return true }
+    }
+
+    /// Keep the screen from auto-locking while recording, streaming or waiting for a scheduled start.
+    func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isRecording || isStreaming || settings.schedule.armed
     }
 
     /// Seconds of hindsight the director needs for its back-dated cuts and vetoes to reach the stream.

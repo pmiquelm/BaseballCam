@@ -12,6 +12,7 @@ struct AppSettings: Codable, Equatable {
     var stream = StreamSettings()
     var radar = RadarSettings()
     var thermal = ThermalGovernor.Settings()
+    var schedule = ScheduleSettings()
 
     init() {}
 
@@ -31,6 +32,7 @@ struct AppSettings: Codable, Equatable {
         stream = value(.stream, d.stream)
         radar = value(.radar, d.radar)
         thermal = value(.thermal, d.thermal)
+        schedule = value(.schedule, d.schedule)
     }
 
     private static let defaults = AppSettings()
