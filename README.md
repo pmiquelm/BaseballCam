@@ -167,7 +167,11 @@ written in 10-second fragments, so a crash or dead battery loses at most the las
 `FrameAnalyzer` runs on wide-camera frames, throttled to 10 per second, off the capture thread:
 
 - **Motion:** frame-differencing on a 96×54 luma grid. The top 20% of the frame (sky, stands) is ignored.
-- **People:** Vision `VNDetectHumanRectanglesRequest`, plus a simple tracker that turns box movement into speed in frame-widths per second.
+  A change in overall brightness (auto-exposure, a cloud) is removed first. If more than half the frame changes at
+  once, it's the camera (shake, an exposure or focus jump), not a play, and the director ignores that frame.
+- **People:** Vision `VNDetectHumanRectanglesRequest`, plus a tracker that follows each person from frame to frame
+  and measures their speed over about 0.4 s, in **body heights per second** (their own box height). That means the
+  same near the plate and in the outfield: walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5. Running counts from 1.5.
 - **Tele motion:** the same differencing on the zoom camera. It's logged but not used for decisions yet.
 
 `DirectorEngine` is a two-state machine:
@@ -177,6 +181,8 @@ written in 10-second fragments, so a crash or dead battery loses at most the las
 - **action → resting (switch to Zoom):** things stay calm for 3 s, and the wide shot has lasted at least 5 s.
 - **Baseline:** the 60th percentile of motion while resting, over a rolling 45 s window, so it adapts to wind, flags and crowd movement.
 - **Anti-flicker:** there are at least 2 s between any two cuts.
+- **Dropouts:** a gap of up to 0.3 s, such as Vision losing a runner for a frame, doesn't restart the trigger or calm
+  timer. At least 60% of the frames in the streak must still count.
 - **Hindsight veto:** if a "ball in play" dies out within 1.5 s of the switch (catcher's throw back, pickoff move,
   a coach walking out), the switch is erased as if it never happened.
 
@@ -235,7 +241,7 @@ Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-te
 
 | File | What it's for |
 |---|---|
-| `program.mov` | The switched video. The overlay shows camera, ball-in-play state, motion, people, runners, `✂︎ CUT` and `✕ VETOED` |
+| `program.mov` | The switched video, with an overlay that explains every shot (see below) |
 | `summary.txt` | Cut list with timecodes, so you can scrub straight to each cut and check it |
 | `switches.json` | Same format as the app writes |
 | `analysis.jsonl` | Features for every analysed frame |
@@ -243,6 +249,24 @@ Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-te
 | `director.json` | The exact settings used for this run |
 
 Add `--live-timing` to render what a zero-delay stream would look like: cuts at detection time, vetoes visible.
+
+**The overlay explains every shot:**
+
+- **Frame border and chip:** orange = Wide, blue = Zoom.
+- **Top left, why this camera:** the reason in words, with the numbers the director saw when it decided. For example
+  *BALL IN PLAY: PLAYERS RUNNING, 3 people running faster than 1.5 body heights/s (trigger: 2) for 0.5 s*, or
+  *PLAY OVER, calm for 3.0 s… the play lasted 9 s*. Below that: how long it's been on air, how far the cut was
+  back-dated, and the confidence.
+- **Bottom, what the director sees right now:** motion against the calm and play thresholds, runners against the
+  trigger count, and the trigger or calm timer filling up. A red line says when a switch is due but held back
+  (*min wide shot 3.2 / 5.0 s*), and a yellow one when a frame is ignored for camera shake.
+- **Timeline:** 10 s either side of now, with each shot, every cut (white line), vetoed false alarms (red ✕), and
+  the play signal (orange) and calm signal (blue) for every analysed frame.
+- **Flashes:** a big *CUT TO WIDE* on every cut, and *FALSE ALARM IGNORED* when a play is vetoed.
+
+`summary.txt` gives the same reason in words under each cut. The app logs the director's reasoning in
+`analysis.jsonl`, so `export --overlay` shows it for real games too. For recordings from older versions, the
+director is replayed with the settings from `session.json`.
 
 **Fast tuning loop.** `retune` skips the video and re-runs only the director over a saved `analysis.jsonl`.
 Each run takes seconds:

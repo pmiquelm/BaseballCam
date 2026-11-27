@@ -110,14 +110,15 @@ struct SettingsView: View {
             sliderRow("Min wide shot (s)", value: $model.settings.director.minWideDuration, range: 1...15, format: "%.0f")
             sliderRow("Min shot length (s)", value: $model.settings.director.minShotDuration, range: 0.5...6, format: "%.1f")
             sliderRow("Ignore top of frame", value: $model.settings.director.ignoreTopFraction, range: 0...0.6, format: "%.2f")
-            sliderRow("Runner speed (frame-widths/s)", value: $model.settings.director.moverSpeed, range: 0.03...0.4, format: "%.2f")
+            sliderRow("Runner speed (body heights/s)", value: $model.settings.director.runnerSpeed, range: 0.5...4, format: "%.1f")
             Stepper("Runners to trigger: \(model.settings.director.actionMovers)", value: $model.settings.director.actionMovers, in: 1...5)
+            sliderRow("Ignore brief dropouts (s)", value: $model.settings.director.dropoutTolerance, range: 0...1, format: "%.1f")
             sliderRow("False-alarm veto window (s)", value: $model.settings.director.vetoWindow, range: 0...3, format: "%.1f")
             Button("Reset director defaults") { model.settings.director = DirectorConfig() }
         } header: {
             Text("Auto director")
         } footer: {
-            Text("The director watches the wide camera. A sustained burst of motion or several people running switches to wide; after things stay calm it goes back. Every analysed frame is saved to analysis.jsonl so you can tune these values later.")
+            Text("The director watches the wide camera. A sustained burst of motion or several people running switches to wide; after things stay calm it goes back. Runner speed is measured in each person's own body heights per second, so it means the same near the plate and in the outfield (walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5). Brief dropouts, such as Vision losing a runner for a frame, don't restart the trigger or calm timers. Frames where the whole picture changes (camera shake, exposure jump) are ignored. Every analysed frame is saved to analysis.jsonl so you can tune these values later.")
         }
     }
 
