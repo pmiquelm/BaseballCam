@@ -67,11 +67,16 @@ final class FrameSource {
 
     /// Next frame: presentation time (seconds, file timeline) and upright image with origin at (0,0).
     func next() -> (t: Double, image: CIImage)? {
-        guard let sample = output.copyNextSampleBuffer(), let pixelBuffer = sample.imageBuffer else { return nil }
-        var image = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
-        if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
-        image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-        return (sample.presentationTimeStamp.seconds, image)
+        // Decoding and wrapping a frame creates autoreleased objects that keep the decoded frame alive.
+        // DirectorLab's main loop never drains an outer pool, so without this pool every frame of the video
+        // stayed in memory (tens of GB for a game). The returned image keeps only the frame the caller uses.
+        autoreleasepool {
+            guard let sample = output.copyNextSampleBuffer(), let pixelBuffer = sample.imageBuffer else { return nil }
+            var image = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+            if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
+            image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+            return (sample.presentationTimeStamp.seconds, image)
+        }
     }
 }
 

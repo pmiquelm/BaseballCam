@@ -215,6 +215,37 @@ open ~/Movies/last-season-game-lab/program.mov
 
 The first run generates the Xcode project and builds the tool, which needs XcodeGen and Xcode. Later runs reuse the build.
 
+**No Xcode, or an older Mac?** Every CI run also produces a ready-made **DirectorLab-mac.zip**: GitHub › Actions ›
+the latest *Build* run › Artifacts. It runs on macOS 12 or later, on Intel and Apple Silicon. Unzip it, then:
+
+```bash
+cd ~/Downloads/DirectorLab-mac
+xattr -cr .                  # clear the "downloaded from the internet" flag so macOS lets it run
+./directorlab help
+```
+
+Use `./directorlab` wherever these docs say `Tools/directorlab`. You don't need git or the source code.
+
+**Straight from YouTube.** `analyze` also takes a YouTube link. Put it in quotes:
+
+```bash
+./directorlab analyze "https://www.youtube.com/watch?v=VIDEO_ID" --start 600 --duration 300 --render
+open ~/Movies/DirectorLab/VIDEO_ID-lab/program.mov
+```
+
+- The first run downloads the video (up to 1080p) to `~/Movies/DirectorLab/VIDEO_ID.mp4`. Later runs reuse that file.
+- It uses yt-dlp, which is included in DirectorLab-mac.zip. If you built DirectorLab yourself, install it with
+  `brew install yt-dlp`. If YouTube downloads start failing, update it: `./yt-dlp -U`.
+- With ffmpeg installed, the sound is downloaded too. Without it, the video is downloaded without sound, which the
+  analysis doesn't need.
+- If YouTube says *"Sign in to confirm you're not a bot"*, add `--cookies-from-browser safari` (or `chrome`,
+  `firefox`) to use the browser where you're signed in to YouTube. Safari may ask you to give Terminal Full Disk Access.
+- Videos that are still live don't work. Wait until the stream has ended.
+- **Don't use a stream that BaseballCam itself switched.** It cuts between the wide and zoom cameras, and the
+  director only understands the wide shot. A zoomed-in pitcher looks like a huge burst of motion. To check the
+  app's own decisions, use the recording folder from the phone instead: `analysis.jsonl` there is all `retune` needs.
+  A stream with the camera forced to **Wide** is fine.
+
 **What footage works.** Anything shot from a fixed camera behind home plate:
 
 - **Best:** your own phone videos from past seasons, shot from behind the backstop.

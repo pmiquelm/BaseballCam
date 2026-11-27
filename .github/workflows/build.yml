@@ -74,6 +74,7 @@ jobs:
           xcodebuild -project BaseballCam.xcodeproj -scheme DirectorLab \
             -configuration Release -derivedDataPath .build/xcode \
             -clonedSourcePackagesDirPath .build/spm \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             build 2>&1 | tee build-lab.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           if ! grep -q "BUILD SUCCEEDED" build-lab.log; then
             echo "::group::Error details"
@@ -84,6 +85,28 @@ jobs:
 
       - name: Smoke-test DirectorLab on a generated video
         run: Tools/ci/smoke_test.sh .build/xcode/Build/Products/Release/DirectorLab
+
+      # Ready-to-run DirectorLab for Macs that can't build it (it runs on macOS 12+, Intel or Apple Silicon).
+      # Zipped so the executable bit survives the download.
+      - name: Package DirectorLab
+        run: |
+          mkdir -p .build/lab-dist
+          cp .build/xcode/Build/Products/Release/DirectorLab .build/lab-dist/directorlab
+          cp Tools/ble_decode.py .build/lab-dist/
+          lipo -info .build/lab-dist/directorlab
+          # yt-dlp lets `directorlab analyze` take YouTube links. Standalone build: no Python needed.
+          curl -fsSL -o .build/lab-dist/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
+          chmod +x .build/lab-dist/yt-dlp
+          .build/lab-dist/yt-dlp --version
+          (cd .build/lab-dist && zip -q DirectorLab-mac.zip directorlab yt-dlp ble_decode.py)
+
+      - name: Upload DirectorLab
+        uses: actions/upload-artifact@v4
+        with:
+          name: DirectorLab-mac-${{ github.run_number }}
+          path: .build/lab-dist/DirectorLab-mac.zip
+          retention-days: 30
+          compression-level: 0
 
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
