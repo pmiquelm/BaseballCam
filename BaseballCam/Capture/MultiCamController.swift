@@ -263,7 +263,7 @@ final class MultiCamController: NSObject {
             }
             if session.hardwareCost <= 1.0 {
                 print("Selected format \(tier.width)x\(tier.height)@\(tier.fps) hardwareCost=\(session.hardwareCost) pressureCost=\(session.systemPressureCost)")
-                tiers.set([.wide: tier, .tele: tier])
+                self.tiers.set([.wide: tier, .tele: tier])
                 return FormatChoice(wideFormat: wf, teleFormat: tf, width: tier.width, height: tier.height, fps: tier.fps)
             }
         }
