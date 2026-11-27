@@ -48,7 +48,7 @@ struct ReplayResult {
 
 enum Replay {
     /// Runs the analyzer + director over a video, at the same analysis rate as the app.
-    static func analyze(wide: FrameSource, tele: SyncedSource?, config: DirectorConfig, progress: (Double) -> Void) -> ReplayResult {
+    static func analyze(wide: SegmentedSource, tele: SyncedSource?, config: DirectorConfig, progress: (Double) -> Void) -> ReplayResult {
         let analyzer = FrameAnalyzer(config: config)
         let director = DirectorEngine(config: config)
         let renderer = AnalysisRenderer()

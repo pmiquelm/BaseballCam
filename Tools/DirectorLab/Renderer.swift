@@ -19,13 +19,13 @@ final class ProgramRenderer {
 
     private let context = CIContext(options: [.cacheIntermediates: false])
 
-    func render(wideURL: URL, tele: TeleInput, document: SwitchDocument, analysis: [AnalysisLine],
+    func render(wide wideSequence: VideoSequence, tele: TeleInput, document: SwitchDocument, analysis: [AnalysisLine],
                 vetoes: [SwitchEvent], radar: [RadarReading] = [], start: Double, length: Double?, to outputURL: URL,
                 options: Options, progress: (Double) -> Void) async throws {
-        let wide = try await FrameSource.open(wideURL, start: start, length: length, maxWidth: 3840)
+        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length, maxWidth: 3840)
         var teleSource: SyncedSource?
-        if case .file(let url) = tele {
-            teleSource = SyncedSource(try await FrameSource.open(url, start: start, length: length, maxWidth: 3840))
+        if case .file(let sequence) = tele {
+            teleSource = SyncedSource(try await SegmentedSource.open(sequence, start: start, length: length, maxWidth: 3840))
         }
 
         var options = options
@@ -56,7 +56,7 @@ final class ProgramRenderer {
         writer.add(videoInput)
 
         // Audio passthrough from the wide file.
-        let audio = try await AudioPassthrough.make(url: wideURL, start: start, length: length)
+        let audio = try await AudioPassthrough.make(sequence: wideSequence, start: start, length: length)
         if let audio { writer.add(audio.input) }
 
         guard writer.startWriting() else { throw LabError("Cannot write \(outputURL.path): \(String(describing: writer.error))") }
@@ -130,7 +130,7 @@ final class ProgramRenderer {
     }
 
     enum TeleInput {
-        case file(URL)
+        case file(VideoSequence)
         case fake(FakeTele)
     }
 
@@ -187,37 +187,77 @@ func timecode(_ t: Double) -> String {
     return String(format: "%d:%02d:%02d.%d", s / 3600, (s / 60) % 60, s % 60, Int((t - Double(s)) * 10))
 }
 
-/// Copies the audio track (compressed, untouched) from a file into the writer.
+/// Copies the audio track (compressed, untouched) from a sequence of files into the writer,
+/// shifting each file's timestamps onto the shared timeline.
 final class AudioPassthrough {
     let input: AVAssetWriterInput
-    private let reader: AVAssetReader
-    private let output: AVAssetReaderTrackOutput
+    private var parts: [(output: AVAssetReaderTrackOutput, reader: AVAssetReader, offset: Double)]
+    private var index = 0
     private var pending: CMSampleBuffer?
     private var done = false
 
-    static func make(url: URL, start: Double, length: Double?) async throws -> AudioPassthrough? {
-        let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return nil }
-        let hint = try await track.load(.formatDescriptions).first
-        return try AudioPassthrough(asset: asset, track: track, hint: hint, start: start, length: length)
+    static func make(sequence: VideoSequence, start: Double, length: Double?) async throws -> AudioPassthrough? {
+        let sorted = sequence.sorted { $0.start < $1.start }
+        let end = length.map { start + $0 }
+        var parts: [(AVAssetReaderTrackOutput, AVAssetReader, Double)] = []
+        var hint: CMFormatDescription?
+        for (i, segment) in sorted.enumerated() {
+            let nextStart = i + 1 < sorted.count ? sorted[i + 1].start : Double.infinity
+            if nextStart <= start { continue }
+            if let end, segment.start >= end { break }
+            let asset = AVURLAsset(url: segment.url)
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { continue }
+            if hint == nil { hint = try await track.load(.formatDescriptions).first }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(output)
+            let localStart = max(0, start - segment.start)
+            let localEnd = min(nextStart, end ?? .infinity) - segment.start
+            reader.timeRange = CMTimeRange(
+                start: CMTime(seconds: localStart, preferredTimescale: 600),
+                duration: localEnd.isFinite ? CMTime(seconds: max(0, localEnd - localStart), preferredTimescale: 600) : .positiveInfinity)
+            reader.startReading()
+            parts.append((output, reader, segment.start))
+        }
+        guard !parts.isEmpty else { return nil }
+        return AudioPassthrough(parts: parts, hint: hint)
     }
 
-    private init(asset: AVAsset, track: AVAssetTrack, hint: CMFormatDescription?, start: Double, length: Double?) throws {
-        reader = try AVAssetReader(asset: asset)
-        output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        reader.add(output)
-        if start > 0 || length != nil {
-            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                                           duration: length.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .positiveInfinity)
-        }
+    private init(parts: [(AVAssetReaderTrackOutput, AVAssetReader, Double)], hint: CMFormatDescription?) {
+        self.parts = parts.map { (output: $0.0, reader: $0.1, offset: $0.2) }
         input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)
         input.expectsMediaDataInRealTime = false
-        reader.startReading()
+    }
+
+    private func nextSample() -> CMSampleBuffer? {
+        while index < parts.count {
+            if let sample = parts[index].output.copyNextSampleBuffer() {
+                return parts[index].offset == 0 ? sample : shifted(sample, by: parts[index].offset)
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    private func shifted(_ sample: CMSampleBuffer, by seconds: Double) -> CMSampleBuffer? {
+        let offset = CMTime(seconds: seconds, preferredTimescale: 48000)
+        var count: CMItemCount = 0
+        CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: max(count, 1))
+        CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count)
+        for i in 0..<Int(count) {
+            timing[i].presentationTimeStamp = timing[i].presentationTimeStamp + offset
+            if timing[i].decodeTimeStamp.isValid { timing[i].decodeTimeStamp = timing[i].decodeTimeStamp + offset }
+        }
+        var out: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: count,
+                                              sampleTimingArray: &timing, sampleBufferOut: &out)
+        return out
     }
 
     func append(upTo t: Double) {
         while !done {
-            if pending == nil { pending = output.copyNextSampleBuffer() }
+            if pending == nil { pending = nextSample() }
             guard let sample = pending else { done = true; return }
             guard sample.presentationTimeStamp.seconds <= t else { return }
             guard input.isReadyForMoreMediaData else { return }

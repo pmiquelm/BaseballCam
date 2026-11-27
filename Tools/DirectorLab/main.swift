@@ -96,11 +96,29 @@ struct Arguments {
 // MARK: - Inputs
 
 struct Inputs {
-    var wide: URL?
-    var tele: URL?
+    var wide: VideoSequence?
+    var tele: VideoSequence?
     var analysis: URL?
     var radar: URL?
     var base: URL
+}
+
+/// Which files make up each camera's recording: from switches.json, else the crash-safe segments.jsonl.
+func loadVideoSegments(folder: URL) -> [CameraRole: [VideoSegment]] {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    if let data = try? Data(contentsOf: folder.appendingPathComponent("switches.json")),
+       let doc = try? decoder.decode(SwitchDocument.self, from: data), let segments = doc.videoSegments {
+        var out: [CameraRole: [VideoSegment]] = [:]
+        for (key, list) in segments { if let role = CameraRole(rawValue: key) { out[role] = list } }
+        return out
+    }
+    guard let text = try? String(contentsOf: folder.appendingPathComponent("segments.jsonl"), encoding: .utf8) else { return [:] }
+    var out: [CameraRole: [VideoSegment]] = [:]
+    for line in text.split(separator: "\n") {
+        if let s = try? JSONDecoder().decode(VideoSegment.self, from: Data(line.utf8)) { out[s.camera, default: []].append(s) }
+    }
+    return out
 }
 
 func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
@@ -122,13 +140,25 @@ func resolveInputs(_ path: String) throws -> Inputs {
             let u = url.appendingPathComponent(name)
             return FileManager.default.fileExists(atPath: u.path) ? u : nil
         }
-        return Inputs(wide: existing("wide.mov"), tele: existing("tele.mov"), analysis: existing("analysis.jsonl"),
+        let segments = loadVideoSegments(folder: url)
+        func sequence(_ role: CameraRole) -> VideoSequence? {
+            if let list = segments[role], !list.isEmpty {
+                let refs = list.map { SegmentRef(url: url.appendingPathComponent($0.file), start: $0.start) }
+                    .filter { FileManager.default.fileExists(atPath: $0.url.path) }
+                if !refs.isEmpty {
+                    if refs.count > 1 { print("\(role.label): \(refs.count) files (resolution changed during the game)") }
+                    return refs
+                }
+            }
+            return existing("\(role.rawValue).mov").map(singleFile)
+        }
+        return Inputs(wide: sequence(.wide), tele: sequence(.tele), analysis: existing("analysis.jsonl"),
                       radar: existing("radar.jsonl"), base: url)
     }
     if url.pathExtension == "jsonl" {
         return Inputs(wide: nil, tele: nil, analysis: url, radar: nil, base: url.deletingPathExtension())
     }
-    return Inputs(wide: url, tele: nil, analysis: nil, radar: nil, base: url.deletingPathExtension())
+    return Inputs(wide: singleFile(url), tele: nil, analysis: nil, radar: nil, base: url.deletingPathExtension())
 }
 
 func loadConfig(_ args: Arguments) throws -> DirectorConfig {
@@ -235,12 +265,12 @@ func progressBar(_ label: String) -> (Double) -> Void {
 
 func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, folder: URL) async throws {
     guard args.flags.contains("--render") else { return }
-    let wideURL = inputs.wide ?? args.options["--video"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-    guard let wideURL else { throw LabError("--render needs the wide video (pass --video <file>)") }
+    let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }
+    guard let wideSequence else { throw LabError("--render needs the wide video (pass --video <file>)") }
 
     let tele: ProgramRenderer.TeleInput
     if let t = args.options["--tele"] {
-        tele = .file(URL(fileURLWithPath: (t as NSString).expandingTildeInPath))
+        tele = .file(singleFile(URL(fileURLWithPath: (t as NSString).expandingTildeInPath)))
     } else if let t = inputs.tele, args.options["--fake-tele"] == nil {
         tele = .file(t)
     } else {
@@ -252,7 +282,7 @@ func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, 
     options.liveTiming = args.flags.contains("--live-timing")
     let out = folder.appendingPathComponent(options.liveTiming ? "program-live.mov" : "program.mov")
     try await ProgramRenderer().render(
-        wideURL: wideURL, tele: tele, document: result.document, analysis: result.analysis, vetoes: result.vetoes,
+        wide: wideSequence, tele: tele, document: result.document, analysis: result.analysis, vetoes: result.vetoes,
         radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
         to: out, options: options, progress: progressBar("Rendering"))
     FileHandle.standardError.write("\n".data(using: .utf8)!)
@@ -267,18 +297,18 @@ func run() async throws {
     case "analyze":
         guard let input = args.input else { throw LabError("analyze needs a video or recording folder") }
         let inputs = try resolveInputs(input)
-        guard let wideURL = inputs.wide else { throw LabError("No wide video found in \(input)") }
+        guard let wideSequence = inputs.wide else { throw LabError("No wide video found in \(input)") }
         let config = try loadConfig(args)
         let folder = try outputFolder(args, inputs: inputs)
         let start = try args.double("--start") ?? 0
         let length = try args.double("--duration")
 
-        let wide = try await FrameSource.open(wideURL, start: start, length: length)
+        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length)
         var tele: SyncedSource?
-        if let t = args.options["--tele"].map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }) ?? inputs.tele {
-            tele = SyncedSource(try await FrameSource.open(t, start: start, length: length))
+        if let t = args.options["--tele"].map({ singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }) ?? inputs.tele {
+            tele = SyncedSource(try await SegmentedSource.open(t, start: start, length: length))
         }
-        print("Analysing \(wideURL.lastPathComponent) (\(Int(wide.size.width))x\(Int(wide.size.height)) @ \(Int(wide.fps)) fps, \(timecode(wide.duration)))")
+        print("Analysing \(wide.url.lastPathComponent) (\(Int(wide.size.width))x\(Int(wide.size.height)) @ \(Int(wide.fps)) fps, \(timecode(wide.duration)))")
         let result = Replay.analyze(wide: wide, tele: tele, config: config, progress: progressBar("Analysing"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         try write(result, config: config, to: folder)
@@ -301,7 +331,7 @@ func run() async throws {
     case "export":
         guard let input = args.input else { throw LabError("export needs an app recording folder") }
         let inputs = try resolveInputs(input)
-        guard let wideURL = inputs.wide else { throw LabError("No wide.mov in \(input)") }
+        guard let wideSequence = inputs.wide else { throw LabError("No wide.mov in \(input)") }
         let switchesURL = args.options["--switches"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? inputs.base.appendingPathComponent("switches.json")
         let document: SwitchDocument
@@ -316,7 +346,7 @@ func run() async throws {
                 throw LabError("No switches.json or switches.jsonl in \(input)")
             }
             print("No switches.json (recording wasn't stopped cleanly): rebuilding from switches.jsonl.")
-            let duration = try await AVURLAsset(url: wideURL).load(.duration).seconds
+            let duration = try await SegmentedSource.open(wideSequence).duration
             document = try documentFromJSONL(jsonl, duration: duration, initialCamera: DirectorConfig().restingCamera)
         }
 
@@ -348,7 +378,7 @@ func run() async throws {
             ?? inputs.base.appendingPathComponent("program-export.mov")
         print("Exporting \(document.switches.count) cuts, \(timecode(document.duration)) → \(out.path)")
         try await ProgramRenderer().render(
-            wideURL: wideURL, tele: tele, document: document, analysis: analysis, vetoes: [],
+            wide: wideSequence, tele: tele, document: document, analysis: analysis, vetoes: [],
             radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
             to: out, options: options, progress: progressBar("Exporting"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
