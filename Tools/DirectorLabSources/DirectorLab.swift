@@ -14,11 +14,16 @@ let usage = """
 DirectorLab: replay video through BaseballCam's auto director.
 
 USAGE
-  directorlab analyze <video.mov | recording-folder> [options]
+  directorlab analyze <video.mov | recording-folder | YouTube link> [options]
       Runs Vision + the director over the video (10 analysed frames/s, like the app).
       Writes switches.json, analysis.jsonl and summary.txt.
       Input can be any video shot from behind home plate (one wide camera), or a
       recording folder from the app (wide.mov + tele.mov are picked up automatically).
+      A YouTube link (put it in quotes) is downloaded once with yt-dlp, at up to 1080p,
+      into ~/Movies/DirectorLab/, and the results go to ~/Movies/DirectorLab/<id>-lab/.
+      Use a single-camera video: not a stream the app already switched between cameras.
+      If YouTube says "confirm you're not a bot", add --cookies-from-browser safari
+      (or chrome, firefox) to use the sign-in from that browser.
 
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
@@ -67,7 +72,7 @@ struct Arguments {
         guard !args.isEmpty else { return }
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video",
-                                   "--switches", "--codec", "--bitrate", "--size"]
+                                   "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -314,7 +319,10 @@ func run() async throws {
     let args = try Arguments(CommandLine.arguments)
     switch args.command {
     case "analyze":
-        guard let input = args.input else { throw LabError("analyze needs a video or recording folder") }
+        guard var input = args.input else { throw LabError("analyze needs a video or recording folder") }
+        if WebVideo.isURL(input) {
+            input = try WebVideo.download(input, cookiesFrom: args.options["--cookies-from-browser"]).path
+        }
         let inputs = try resolveInputs(input)
         guard let wideSequence = inputs.wide else { throw LabError("No wide video found in \(input)") }
         let config = try loadConfig(args)
