@@ -238,6 +238,8 @@ open ~/Movies/DirectorLab/VIDEO_ID-lab/program.mov
   `brew install yt-dlp`. If YouTube downloads start failing, update it: `./yt-dlp -U`.
 - With ffmpeg installed, the sound is downloaded too. Without it, the video is downloaded without sound, which the
   analysis doesn't need.
+- If YouTube says *"Sign in to confirm you're not a bot"*, add `--cookies-from-browser safari` (or `chrome`,
+  `firefox`) to use the browser where you're signed in to YouTube. Safari may ask you to give Terminal Full Disk Access.
 - Videos that are still live don't work. Wait until the stream has ended.
 - **Don't use a stream that BaseballCam itself switched.** It cuts between the wide and zoom cameras, and the
   director only understands the wide shot. A zoomed-in pitcher looks like a huge burst of motion. To check the
