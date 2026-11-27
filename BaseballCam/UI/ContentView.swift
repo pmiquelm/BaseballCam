@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var showSettings = false
     @State private var showRecordings = false
+    @State private var showSchedule = false
     @State private var confirmStop = false
 
     var body: some View {
@@ -37,12 +38,15 @@ struct ContentView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+
+            ScheduleOverlay(scheduler: model.scheduler)
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear { model.startCamera() }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .sheet(isPresented: $showRecordings) { RecordingsView() }
+        .sheet(isPresented: $showSchedule) { ScheduleView().environmentObject(model) }
         .confirmationDialog("Stop recording?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop recording", role: .destructive) { model.stopRecording() }
         }
@@ -158,6 +162,11 @@ struct ContentView: View {
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape").font(.title2)
             }
+
+            Button { showSchedule = true } label: {
+                Image(systemName: model.settings.schedule.armed ? "clock.badge.checkmark" : "clock").font(.title2)
+            }
+            .disabled(model.isRecording)
 
             Spacer()
 
