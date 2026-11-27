@@ -56,6 +56,13 @@ final class MultiCamController: NSObject {
 
     private(set) var configuration: CaptureConfiguration?
 
+    /// Current format of each camera. Starts equal for both; the thermal governor can lower
+    /// one camera at a time. Readable from any thread.
+    var currentTiers: [CameraRole: FormatTier] { tiers.get() }
+    private let tiers = Locked<[CameraRole: FormatTier]>([:])
+    /// Digital zoom per camera (re-applied after a format change). Session queue only.
+    private var zoomFactors: [CameraRole: CGFloat] = [:]
+
     private let wideOutput = AVCaptureVideoDataOutput()
     private let teleOutput = AVCaptureVideoDataOutput()
     private let audioOutput = AVCaptureAudioDataOutput()
@@ -146,6 +153,7 @@ final class MultiCamController: NSObject {
     func setZoom(_ factor: CGFloat, for role: CameraRole) {
         guard let device = configuration?.pair.device(for: role) else { return }
         sessionQueue.async {
+            self.zoomFactors[role] = factor
             do {
                 try device.lockForConfiguration()
                 let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 10)
@@ -154,6 +162,34 @@ final class MultiCamController: NSObject {
             } catch {
                 print("zoom failed: \(error)")
             }
+        }
+    }
+
+    /// Supported 16:9 resolutions for a camera, largest first.
+    func resolutions(for role: CameraRole) -> [(width: Int32, height: Int32)] {
+        guard let device = configuration?.pair.device(for: role) else { return [] }
+        return FormatSelector.resolutions(of: device)
+    }
+
+    /// Changes one camera's resolution / frame rate while running (and recording: the file
+    /// writers scale frames to the file's original size, so files stay continuous).
+    func setFormat(_ tier: FormatTier, for role: CameraRole, completion: @escaping (Bool) -> Void) {
+        guard let device = configuration?.pair.device(for: role) else { completion(false); return }
+        sessionQueue.async {
+            guard let format = FormatSelector.format(on: device, matching: tier) else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            self.session.beginConfiguration()
+            var ok = true
+            do { try self.apply(format, fps: tier.fps, to: device) } catch { ok = false }
+            self.session.commitConfiguration()
+            if ok {
+                self.tiers.mutate { $0[role] = tier }
+                // A new active format resets digital zoom.
+                if let zoom = self.zoomFactors[role], zoom != 1 { self.setZoom(zoom, for: role) }
+            }
+            DispatchQueue.main.async { completion(ok) }
         }
     }
 
@@ -227,6 +263,7 @@ final class MultiCamController: NSObject {
             }
             if session.hardwareCost <= 1.0 {
                 print("Selected format \(tier.width)x\(tier.height)@\(tier.fps) hardwareCost=\(session.hardwareCost) pressureCost=\(session.systemPressureCost)")
+                tiers.set([.wide: tier, .tele: tier])
                 return FormatChoice(wideFormat: wf, teleFormat: tf, width: tier.width, height: tier.height, fps: tier.fps)
             }
         }

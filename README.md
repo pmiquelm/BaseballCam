@@ -34,21 +34,59 @@ the bundle identifier if it's taken. Then build to your phone. Xcode fetches
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
+## Heat
+
+When the phone gets hot, it lowers quality automatically. It reads iOS's thermal state and the cameras'
+system-pressure level, and uses whichever is worse. At *serious*, it takes one step, waits 45 s to see whether that
+helped, then takes the next step. At *critical* it waits only 10 s. The steps, in order:
+
+1. Savings that don't affect the footage: Vision analysis at half rate, and a dimmer screen.
+2. Frame rate, **zoom camera first, then wide**: 60 → 30 → 24 fps.
+3. Resolution, zoom camera first, then wide: for example 4K → 1080p → 720p.
+
+The lowest frame rate and resolution are set in Settings. After 3 minutes at *nominal*, or 10 minutes at *fair*,
+it undoes one step at a time in reverse order. The HUD shows each camera's current format in orange while
+reduced. Every change is logged to `events.jsonl` with its time on the video timeline.
+
+**Frame-rate drops stay in the same file. A resolution drop starts a new file** for that camera, for example
+`wide.mov` (4K) and then `wide-2.mov` (1080p). The footage is stored at its real size, never upscaled, so you get the
+full heat and storage savings. All files sit on the shared timeline: file-local time 0 of `wide-2.mov` is the moment
+it started. `segments.jsonl` (crash-safe) and `switches.json` → `videoSegments` list which file covers which stretch
+of time. DirectorLab (`analyze`, `retune --render`, `export`) reads each camera's files as one continuous video. The
+upload export comes out seamless, at the size of the first file.
+
+Shade and airflow still matter most. Keep the phone out of direct sun (a white cover helps), don't use a thick
+case, and power it with a cable rather than a battery pack strapped to it.
+
+## Getting the files off the phone
+
+Everything stays inside the app. **Nothing is saved to Photos**, and the fragments every 10 s are internal to each file.
+They let a file survive a crash; they don't create separate clips. Ways to get a game off the phone:
+
+| Method | Speed | How |
+|---|---|---|
+| **Mac, USB-C cable** | Fast with a USB 3 cable (10 Gb/s). The cable that comes with the iPhone is USB 2 (≈40 MB/s, ~35 min for 80 GB) | Finder › your iPhone › **Files** tab › BaseballCam › drag the `Recordings` folder to the Mac |
+| **External SSD on the phone** | Fast, no computer needed | Plug the SSD into the iPhone. In the Files app, go to On My iPhone › BaseballCam › Recordings, long-press › Copy, then paste onto the SSD |
+| **AirDrop** | Fine for a single game, slower for many | Files app › select the folder › Share › AirDrop |
+
+USB 3 speeds need a Pro iPhone and a cable that supports them. The cable must be labelled USB 3 / 10 Gb/s or be Thunderbolt.
+
 ## Output files
 
 Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
 
 | File | Contents |
 |---|---|
-| `wide.mov` | Full-length wide camera (HEVC + mic audio) |
-| `tele.mov` | Full-length zoom camera (HEVC + mic audio) |
+| `wide.mov` | Full-length wide camera (HEVC + mic audio). Followed by `wide-2.mov`… if the phone got hot and its resolution dropped |
+| `tele.mov` | Full-length zoom camera (HEVC + mic audio). Followed by `tele-2.mov`… likewise |
+| `segments.jsonl` | Which file covers which part of the timeline (crash-safe) |
 | `switches.json` | Final switch list and segments (written when you stop) |
 | `switches.jsonl` | The same switch events, written as they happen. This survives a crash. |
 | `analysis.jsonl` | Vision and motion features for every analysed frame (≈10/s), for tuning the director offline |
 | `radar.jsonl` | Pitch speeds from the radar gun, if one is connected |
 | `session.json` | Devices, format, hardware cost, director settings |
 
-**Both videos share one timeline.** Their sessions start at the same host-clock instant, so
+**All video files share one timeline.** Their sessions start at the same host-clock instant, so
 `t = 12.5 s` in `wide.mov` is the same moment as `t = 12.5 s` in `tele.mov`. The files are
 written in 10-second fragments, so a crash or dead battery loses at most the last few seconds.
 
@@ -235,7 +273,7 @@ Look for ATT *Write Request* or *Write Command* packets right after it connects.
 
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
-- On a delayed live stream, a "PITCH 72 mph" graphic appears right after the pitch. It needs a stream delay > 0.
+- On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
 - `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
 
 ## Code map

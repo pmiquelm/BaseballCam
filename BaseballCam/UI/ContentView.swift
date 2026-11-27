@@ -135,7 +135,10 @@ struct ContentView: View {
         let drops = model.droppedFrames.values.reduce(0, +)
         let warnThermal = model.thermal == .serious || model.thermal == .critical
         return HStack(spacing: 6) {
-            if let f = model.configuration?.format { Text(f.description) }
+            if let w = model.cameraTiers[.wide], let z = model.cameraTiers[.tele] {
+                Text(w == z ? w.shortLabel : "W \(w.shortLabel) · Z \(z.shortLabel)")
+                    .foregroundStyle(model.thermalSteps.contains { $0.contains("→") } ? .orange : .white)
+            }
             Text(String(format: "%.0f GB free", model.freeSpaceGB))
             if drops > 0 { Text("drops \(drops)").foregroundStyle(.yellow) }
             if warnThermal { Text("HOT").foregroundStyle(.red).bold() }

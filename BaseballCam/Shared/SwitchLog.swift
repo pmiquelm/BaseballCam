@@ -17,6 +17,19 @@ struct SwitchEvent: Codable {
     var source: String
 }
 
+/// One file of a camera's recording. A camera normally has a single file; a new one starts
+/// when its resolution changes (thermal step-down / recovery). `start`/`end` are on the shared
+/// timeline: file-local time 0 = timeline time `start`.
+struct VideoSegment: Codable {
+    var camera: CameraRole
+    var file: String
+    var start: Double
+    /// nil while still recording (or if the app was killed).
+    var end: Double?
+    var width: Int32
+    var height: Int32
+}
+
 struct SwitchSegment: Codable {
     var start: Double
     var end: Double
@@ -40,6 +53,9 @@ struct SwitchDocument: Codable {
     var initialCamera: CameraRole
     var switches: [SwitchEvent]
     var segments: [SwitchSegment]
+    /// Every video file per camera, in order. Absent in recordings from older versions
+    /// (then `files` names the one file per camera).
+    var videoSegments: [String: [VideoSegment]]? = nil
 
     static func segments(initial: CameraRole, switches: [SwitchEvent], duration: Double) -> [SwitchSegment] {
         var result: [SwitchSegment] = []
