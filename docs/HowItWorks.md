@@ -311,7 +311,9 @@ struct FrameFeatures: Codable {
     var teleMotion: Double          // same as wideMotion, for the zoom camera (logged, not used yet)
     var people: Int                 // people Vision found in the wide frame
     var movers: Int                 // of those, how many are running
-    var maxPersonSpeed: Double      // fastest person, in frame-widths per second
+    var maxPersonSpeed: Double      // fastest person, in body heights per second
+    var brightnessShift: Double?    // overall brightness change removed before measuring motion
+    var globalChange: Bool?         // most of the picture changed at once: ignore this frame
 }
 ```
 
@@ -363,20 +365,22 @@ current[r * columns + c] = UInt8((a + b + d + e) / 4)
 ```
 
 That's 5,184 cells × 4 reads, about 20,000 memory reads per frame, which is trivial. Then, for each cell, it takes
-the absolute difference from the same cell in the previous analysed frame (0.1 s earlier), and produces two
-numbers:
+the signed difference from the same cell in the previous analysed frame (0.1 s earlier).
+
+Before measuring, it removes any change of **overall brightness**. When auto-exposure adjusts, or a cloud covers
+the sun, every cell gets brighter or darker by about the same amount. A play only changes a minority of cells, so
+the **median** signed difference is that shift, and it's subtracted from every cell:
 
 ```swift
-for r in firstRow..<rows {             // skip the top 20%: sky, stands, backstop netting
-    for c in 0..<columns {
-        let diff = abs(Int(current[i]) - Int(previous[i]))
-        sum += diff
-        if diff > cellThreshold { active += 1 }   // cellThreshold = 14 out of 255
-        count += 1
-    }
+let shift = diffs.sorted()[diffs.count / 2]     // the change most of the picture shares
+for d in diffs {
+    let diff = abs(d - shift)
+    sum += diff
+    if diff > cellThreshold { active += 1 }     // cellThreshold = 14 out of 255
 }
-return (Double(sum) / Double(count) / 255.0,    // wideMotion: mean change, 0...1
-        Double(active) / Double(count))          // wideActiveFraction: share of cells that changed
+return Result(motion: Double(sum) / count / 255.0,          // wideMotion: mean change, 0...1
+              activeFraction: Double(active) / count,       // wideActiveFraction: share of cells that changed
+              brightnessShift: Double(shift) / 255.0)
 ```
 
 Why two numbers? They catch different things:
@@ -390,6 +394,10 @@ Why two numbers? They catch different things:
 The top 20% of the frame (`ignoreTopFraction`) is ignored, because from behind home plate that's mostly sky,
 stands and the backstop net: things that move without meaning anything.
 
+If more than half the cells changed even after that (`globalChangeFraction`, 0.5), it isn't a play: no play changes
+most of the picture at once. It's the camera itself: the tripod shaking, a focus or exposure jump. The frame is
+marked `globalChange`, and the director ignores it (4.6).
+
 The zoom camera gets the same treatment on a coarser 48 × 27 grid (`teleMotion`). It's logged but the director
 doesn't use it yet. It's there for future tuning (for example, "the batter swung").
 
@@ -400,30 +408,36 @@ Motion alone can't tell a sprinting runner from a flag in the wind. So the analy
 coordinates (0…1 across and up the frame). Boxes with confidence below 0.3, or whose centre is in the ignored top
 band, are dropped.
 
-Boxes don't come with identities: Vision doesn't say "this is the same person as last frame". The tiny
-`PersonTracker` approximates that with **nearest neighbour** matching: for each box now, find the closest box
-centre in the previous analysed frame, and treat the distance moved as that person's movement.
+Boxes don't come with identities: Vision doesn't say "this is the same person as last frame". `PersonTracker`
+keeps a short **track** per person and matches boxes to tracks one to one, closest pairs first:
 
 ```swift
-let best = lastCenters.map { p -> Double in
-    let dx = Double(c.x - p.x)
-    let dy = Double(c.y - p.y) / aspect   // normalised y is shorter in real terms: convert to width units
-    return (dx * dx + dy * dy).squareRoot()
-}.min() ?? .infinity
-let maxJump = max(box.width, box.height) * 1.5
-if best <= Double(maxJump) { speeds.append(best / dt) }   // ignore matches that jump too far
+// every (track, box) pair that could be the same person, closest first
+pairs.sort { $0.distance < $1.distance }
+for p in pairs where !trackTaken.contains(p.track) && !boxTaken.contains(p.box) {
+    // this box continues this track; each track and each box is used once
+}
 ```
 
-Speed is measured in **frame-widths per second**. A person crossing the whole picture in 10 seconds moves at 0.1,
-which is exactly the default `moverSpeed`: anyone at least that fast counts as a **mover**. From behind home plate,
-a batter running to first or a fielder charging a ball easily exceeds that, while players standing or shuffling
-between pitches don't.
+A pair is only allowed if the box is a similar size (within a factor of 2) and no further away than the person
+could have run since the track was last seen. A box with no match starts a new track. A track with no box survives
+0.4 s, so Vision missing someone for a frame or two doesn't lose them.
 
-The `aspect` correction matters: in normalised coordinates, moving 0.1 vertically is a shorter real distance than
-moving 0.1 horizontally on a 16:9 frame, so `dy` is divided by 16/9 to put both in "widths".
+**Speed is measured in body heights per second**, using the person's own box height:
 
-The "jump" filter throws away matches where the nearest previous box is more than 1.5 box-sizes away; that's almost
-certainly a *different* person, and counting it would invent a sprinter.
+```swift
+// positions and heights are all in frame-height units
+return hypot(last.x - first.x, last.y - first.y) / (last.t - first.t) / meanHeight
+```
+
+Why not frame-widths? Perspective. From behind home plate, an outfielder is tiny and a runner near the plate is
+big. A sprinting outfielder crosses only a sliver of the frame per second, while a catcher standing up moves a lot
+of pixels. Dividing by the person's own height cancels that out: walking is about 0.8, jogging about 1.7,
+sprinting about 4.5, near or far. Anyone at **1.5** or more (`runnerSpeed`) counts as a **mover**.
+
+Speed is measured over the track's last **0.4 s**, not from one frame to the next, and only once a track has at
+least 0.25 s of history. Vision's boxes jitter by a few pixels from frame to frame. On a small, distant player,
+that jitter alone used to look like running. Over 0.4 s it averages out.
 
 ### 4.4 Never slowing down the cameras: throttling
 
@@ -501,6 +515,9 @@ let isHot  = motionHot || runnersHot
 let isCalm = ratio <= config.calmMotionRatio && f.movers == 0 // ≤ 1.5 × baseline and nobody running
 ```
 
+A frame marked `globalChange` (camera shake, exposure jump, 4.2) is neither hot nor calm, and isn't used to learn
+the baseline.
+
 Two things to notice:
 
 1. **Two independent ways to be hot.** Motion catches plays where Vision misses the players (far away, small,
@@ -519,28 +536,34 @@ Here is the core of `DirectorEngine.process(_:)`, slightly trimmed. It runs once
 
 ```swift
 case .resting:
-    if !isHot { addBaselineSample(f.wideMotion, at: t) }   // learn "calm" only from non-hot frames
+    if !isHot && !ignored { addBaselineSample(f.wideMotion, at: t) }   // learn "calm" only from quiet frames
 
-    if isHot {
-        if hotSince == nil { hotSince = t }                // first hot frame: start the stopwatch
-        if let since = hotSince, t - since >= config.triggerHold, canSwitch {
+    hot.update(on: isHot, at: t, tolerance: config.dropoutTolerance)  // the stopwatch (below)
+    if let since = hot.since, isHot, t - since >= config.triggerHold, hot.isSolid {
+        if !canSwitch { trace.blocker = "min shot length …" }       // due, but too soon after the last cut
+        else {
             state = .action
             actionStartedAt = since
             decision = autoSwitch(to: actionCamera, at: t,
                                   cutAt: since - config.cutLeadTime,      // ← back-dated cut (4.9)
                                   reason: "ballInPlay:\(runnersHot ? "runners" : "motion")",
                                   confidence: confidence)
-            actionDetectedAt = t
             ...
         }
-    } else {
-        hotSince = nil                                     // one non-hot frame resets the stopwatch
     }
 ```
 
-The stopwatch idea: being hot once isn't enough. It has to stay hot **continuously** for `triggerHold` (0.5 s).
-Any non-hot frame in between resets it. This filters out single-frame glitches: a bird, a camera bump, a
-compression artefact.
+The stopwatch idea: being hot once isn't enough. It has to stay hot for `triggerHold` (0.5 s). But Vision drops a
+runner for a frame now and then, and one missed frame shouldn't restart the clock. So the stopwatch is a
+**`Streak`** that tolerates short gaps:
+
+- A gap of up to `dropoutTolerance` (0.3 s, three analysed frames) doesn't reset it. A longer one does.
+- At least **60%** of the frames since it started must be hot (`isSolid`), so a flicker of hot frames with gaps
+  in between doesn't count.
+- The current frame must be hot, so a cut never fires in the middle of a gap.
+
+This still filters out short glitches (a bird, a camera bump, a compression artefact) without making real plays
+start late.
 
 **Action → resting (cut back to zoom):**
 
@@ -563,7 +586,8 @@ case .action:
     }
 ```
 
-Leaving the action state is deliberately slower than entering it. A play has pauses: the ball is fielded, there's
+The calm timer is the same kind of `Streak`, so one jittery box or one noisy frame doesn't keep the camera on wide
+for another 3 seconds. Leaving the action state is deliberately slower than entering it. A play has pauses: the ball is fielded, there's
 a beat, then a throw to first. 3 seconds of calm means the play is really over. `minWideDuration` (5 s) guarantees
 the viewer has time to take in the wide shot even after a short play.
 
@@ -1148,7 +1172,12 @@ runs on the phone.
 - **`retune`** skips the video entirely and replays a saved `analysis.jsonl` through a new `DirectorEngine` with
   different settings. A whole game takes seconds, which is what makes tuning thresholds practical.
 - **`--render` / `export`** build the switched video from the full-quality files and the switch list: a debug
-  version with an overlay (`program.mov`), or an upload-quality edit (`program-export.mov`). `--live-timing` uses
+  version with an overlay (`program.mov`), or an upload-quality edit (`program-export.mov`).
+  The overlay (`Overlay.swift`) says why each camera is on air. After every frame, `DirectorEngine` stores a
+  `DirectorTrace`: the ratio and baseline, which conditions are on, how long the trigger or calm timer has run,
+  and a `blocker` if a switch is due but held back. The app logs it in `analysis.jsonl` as `why`. The overlay turns
+  the trace at each cut's `detectedAt` into a sentence with numbers, draws live gauges from the current trace, and
+  shows a ±10 s timeline of shots, cuts, vetoes and signals. `--live-timing` uses
   `detectedAt` instead of `t`, to show what a zero-delay stream would have looked like.
 - After a crash, `export` rebuilds the cuts from `switches.jsonl`, applying the `"veto"` lines.
 
@@ -1181,9 +1210,10 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `baselineFloor` | 0.004 | lowest allowed baseline |
 | `actionMotionRatio` | 2.5 | motion must be ≥ this × baseline to be hot… |
 | `actionActiveFraction` | 0.03 | …and at least this share of the picture must be changing |
-| `moverSpeed` | 0.10 | frame-widths per second for a person to count as running |
+| `runnerSpeed` | 1.5 | body heights per second for a person to count as running (walk ≈ 0.8, sprint ≈ 4.5) |
 | `actionMovers` | 2 | this many runners alone is hot |
-| `triggerHold` | 0.5 s | hot this long, without a break, before cutting to wide |
+| `triggerHold` | 0.5 s | hot this long before cutting to wide |
+| `dropoutTolerance` | 0.3 s | a gap this short doesn't restart the trigger or calm timer |
 | `calmMotionRatio` | 1.5 | motion ≤ this × baseline, with nobody running, is calm |
 | `settleHold` | 3 s | calm this long before cutting back to zoom |
 | `minWideDuration` | 5 s | the wide shot stays up at least this long |
@@ -1191,14 +1221,15 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `cutLeadTime` | 0.3 s | extra back-dating of a cut to wide, before the first hot frame |
 | `vetoWindow` | 1.5 s | how long after a cut to wide a veto is still possible (0 = off) |
 | `vetoCalmHold` | 0.5 s | calm this long inside the window to veto |
+| `globalChangeFraction` | 0.5 | more than this share of the picture changing at once is the camera, not a play: frame ignored (1 = off) |
 | `restingCamera` | tele | the shot between plays |
 
 Rules of thumb for tuning:
 
 - **Too many false cuts to wide:** raise `actionMotionRatio` or `triggerHold`. With a stream delay, raising
   `triggerHold` doesn't make cuts later, as long as the delay still covers it (6.5).
-- **Missed plays:** lower `actionMotionRatio` or `actionMovers`, or lower `moverSpeed` if Vision sees the runners
-  but they're far away.
+- **Missed plays:** lower `actionMotionRatio` or `actionMovers`, or lower `runnerSpeed` if Vision sees the runners
+  but they don't count as running.
 - **Cutting back too early in plays with pauses:** raise `settleHold`.
 - **Lingering on wide after the play:** lower `settleHold` or `minWideDuration`.
 
