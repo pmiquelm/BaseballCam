@@ -113,18 +113,33 @@ func loadVideoSegments(folder: URL) -> [CameraRole: [VideoSegment]] {
         for (key, list) in segments { if let role = CameraRole(rawValue: key) { out[role] = list } }
         return out
     }
-    guard let text = try? String(contentsOf: folder.appendingPathComponent("segments.jsonl"), encoding: .utf8) else { return [:] }
     var out: [CameraRole: [VideoSegment]] = [:]
-    for line in text.split(separator: "\n") {
-        if let s = try? JSONDecoder().decode(VideoSegment.self, from: Data(line.utf8)) { out[s.camera, default: []].append(s) }
+    for line in jsonlLines(folder.appendingPathComponent("segments.jsonl")) {
+        guard let s = try? JSONDecoder().decode(VideoSegment.self, from: Data(line.utf8)) else { continue }
+        if out[s.camera]?.contains(where: { $0.file == s.file }) != true { out[s.camera, default: []].append(s) }
     }
-    return out
+    return out.mapValues { $0.sorted { $0.start < $1.start } }
+}
+
+/// Lines of a JSONL log plus its "-continued" counterpart (written to the iPhone after the
+/// external drive was unplugged mid-game, then moved back next to the original).
+func jsonlLines(_ url: URL) -> [Substring] {
+    let name = url.deletingPathExtension().lastPathComponent
+    let base = name.hasSuffix("-continued") ? String(name.dropLast("-continued".count)) : name
+    let dir = url.deletingLastPathComponent()
+    var lines: [Substring] = []
+    for candidate in ["\(base).jsonl", "\(base)-continued.jsonl"] {
+        if let text = try? String(contentsOf: dir.appendingPathComponent(candidate), encoding: .utf8) {
+            lines += text.split(separator: "\n")
+        }
+    }
+    return lines
 }
 
 func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
-    guard !args.flags.contains("--no-radar"), let url = inputs.radar,
-          let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-    let readings = text.split(separator: "\n").compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
+    guard !args.flags.contains("--no-radar"), let url = inputs.radar else { return [] }
+    let readings = jsonlLines(url).compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
+        .sorted { $0.t < $1.t }
     if !readings.isEmpty { print("Showing \(readings.count) pitch speeds from radar.jsonl") }
     return readings
 }
@@ -152,8 +167,9 @@ func resolveInputs(_ path: String) throws -> Inputs {
             }
             return existing("\(role.rawValue).mov").map(singleFile)
         }
-        return Inputs(wide: sequence(.wide), tele: sequence(.tele), analysis: existing("analysis.jsonl"),
-                      radar: existing("radar.jsonl"), base: url)
+        return Inputs(wide: sequence(.wide), tele: sequence(.tele),
+                      analysis: existing("analysis.jsonl") ?? existing("analysis-continued.jsonl"),
+                      radar: existing("radar.jsonl") ?? existing("radar-continued.jsonl"), base: url)
     }
     if url.pathExtension == "jsonl" {
         return Inputs(wide: nil, tele: nil, analysis: url, radar: nil, base: url.deletingPathExtension())
@@ -242,8 +258,11 @@ func summarize(_ result: ReplayResult) -> String {
 /// Rebuilds a SwitchDocument from switches.jsonl, applying vetoes ("veto" lines cancel the previous auto switch).
 func documentFromJSONL(_ url: URL, duration: Double, initialCamera: CameraRole) throws -> SwitchDocument {
     var switches: [SwitchEvent] = []
-    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+    var seen = Set<String>()
+    for line in jsonlLines(url) {
         guard let e = try? JSONDecoder().decode(SwitchEvent.self, from: Data(line.utf8)) else { continue }
+        // The "-continued" log repeats the switches from before the drive was unplugged.
+        guard seen.insert("\(e.t)|\(e.camera.rawValue)|\(e.source)").inserted else { continue }
         if e.source == "veto" {
             if let last = switches.last, last.source == "auto", last.camera != e.camera { switches.removeLast() }
         } else {
@@ -320,9 +339,9 @@ func run() async throws {
         guard let analysisURL = inputs.analysis else { throw LabError("No analysis.jsonl found in \(input)") }
         let config = try loadConfig(args)
         let folder = try outputFolder(args, inputs: inputs)
-        let lines = try String(contentsOf: analysisURL, encoding: .utf8)
-            .split(separator: "\n")
+        let lines = jsonlLines(analysisURL)
             .compactMap { try? JSONDecoder().decode(AnalysisLine.self, from: Data($0.utf8)) }
+            .sorted { $0.t < $1.t }
         guard !lines.isEmpty else { throw LabError("analysis.jsonl is empty") }
         let result = Replay.retune(lines, config: config)
         try write(result, config: config, to: folder)
@@ -342,7 +361,7 @@ func run() async throws {
         } else {
             // The app was killed before Stop: rebuild from the crash-safe switches.jsonl.
             let jsonl = inputs.base.appendingPathComponent("switches.jsonl")
-            guard FileManager.default.fileExists(atPath: jsonl.path) else {
+            guard !jsonlLines(jsonl).isEmpty else {
                 throw LabError("No switches.json or switches.jsonl in \(input)")
             }
             print("No switches.json (recording wasn't stopped cleanly): rebuilding from switches.jsonl.")
@@ -370,8 +389,9 @@ func run() async throws {
 
         var analysis: [AnalysisLine] = []
         if options.overlay, let a = inputs.analysis {
-            analysis = (try String(contentsOf: a, encoding: .utf8)).split(separator: "\n")
+            analysis = jsonlLines(a)
                 .compactMap { try? JSONDecoder().decode(AnalysisLine.self, from: Data($0.utf8)) }
+                .sorted { $0.t < $1.t }
         }
 
         let out = args.options["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }

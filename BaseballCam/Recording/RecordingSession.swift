@@ -3,7 +3,8 @@ import Foundation
 
 /// One recording of a game: two full-length camera files plus the switch data.
 ///
-/// Folder layout (Documents/Recordings/<timestamp>/, visible in the Files app):
+/// Folder layout (Documents/Recordings/<timestamp>/ on the iPhone, visible in the Files app, or
+/// <chosen drive folder>/BaseballCam Recordings/<timestamp>/ on an external drive):
 ///   wide.mov        full-length wide camera (wide-2.mov, wide-3.mov… if its resolution changed when hot)
 ///   tele.mov        full-length zoom camera (tele-2.mov…)
 ///   segments.jsonl  which file covers which part of the timeline (crash-safe)
@@ -13,9 +14,30 @@ import Foundation
 ///   radar.jsonl     pitch speeds from the radar gun (if connected)
 ///   events.jsonl    thermal quality changes etc.
 ///   session.json    devices, formats, director settings
+///
+/// If the external drive is unplugged mid-game, recording continues on the iPhone in
+/// Documents/Recordings/<timestamp>-continued/: new video files (numbered on from the drive's),
+/// logs named *-continued.jsonl, and the final switches.json. Moving that folder's files into the
+/// drive folder (Recordings › Move to drive) puts the whole game back in one place.
 final class RecordingSession {
-    let folder: URL
+    static let continuedSuffix = "-continued"
+
+    /// The folder the recording started in.
+    let primaryFolder: URL
+    let startedOnDrive: Bool
     let startedAt = Date()
+    /// Called (on main) when the drive disappeared and recording moved to the iPhone.
+    var onFailover: (() -> Void)?
+
+    /// Where files are being written now (changes on failover). Guarded by `lock`.
+    private var currentFolder: URL
+    private let fallbackRoot: URL
+    private var failedOver = false
+    private var failoverRequested = false
+    /// Writers on the unplugged drive: never finished (their files keep everything up to the last
+    /// 10-second fragment), only kept alive so they aren't torn down mid-write.
+    private var abandoned: [CameraFileWriter] = []
+    private var sessionInfo: Data?
 
     /// Current writer per camera (replaced when the camera's resolution changes). Guarded by `lock`.
     private var writers: [CameraRole: CameraFileWriter]
@@ -24,7 +46,7 @@ final class RecordingSession {
     private let audioSettings: [String: Any]?
     /// Writers being finished after a resolution change.
     private let finishing = DispatchGroup()
-    private let segmentLog: JSONLWriter
+    private var segmentLog: JSONLWriter
 
     // State touched from the data queue (video/audio) and the analysis queue (decisions).
     private let lock = NSLock()
@@ -34,21 +56,36 @@ final class RecordingSession {
     private var switches: [SwitchEvent] = []
     private var stopped = false
 
-    private let switchLog: JSONLWriter
-    private let analysisLog: JSONLWriter
-    private let radarLog: JSONLWriter
-    private let eventLog: JSONLWriter
+    private var switchLog: JSONLWriter
+    private var analysisLog: JSONLWriter
+    private var radarLog: JSONLWriter
+    private var eventLog: JSONLWriter
 
-    static var recordingsRoot: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return docs.appendingPathComponent("Recordings", isDirectory: true)
+    static var recordingsRoot: URL { StorageLocation.internalRoot }
+
+    /// The folder files are being written to right now.
+    var folder: URL {
+        lock.lock(); defer { lock.unlock() }
+        return currentFolder
     }
 
-    init(configuration: CaptureConfiguration, initialCamera: CameraRole, directorConfig: DirectorConfig) throws {
+    /// True while writing to the external drive (false after a failover to the iPhone).
+    var isWritingToDrive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return startedOnDrive && !failedOver
+    }
+
+    init(configuration: CaptureConfiguration, initialCamera: CameraRole, directorConfig: DirectorConfig,
+         root: URL = StorageLocation.internalRoot, onDrive: Bool = false,
+         fallbackRoot: URL = StorageLocation.internalRoot) throws {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        folder = Self.recordingsRoot.appendingPathComponent(formatter.string(from: startedAt), isDirectory: true)
+        let folder = root.appendingPathComponent(formatter.string(from: startedAt), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        primaryFolder = folder
+        currentFolder = folder
+        startedOnDrive = onDrive
+        self.fallbackRoot = fallbackRoot
 
         format = configuration.format
         audioSettings = configuration.audioRecordingSettings
@@ -115,6 +152,11 @@ final class RecordingSession {
         guard let t0, pts >= t0 else { lock.unlock(); return }
         if lastPTS == nil || pts > lastPTS! { lastPTS = pts }
 
+        // The drive was unplugged (noticed by the app, or a write failed): continue on the iPhone.
+        if startedOnDrive && !failedOver && (failoverRequested || writers.values.contains { $0.isFailed }) {
+            performFailover(at: pts, t0: t0)
+        }
+
         // Resolution changed (thermal step-down or recovery): finish this camera's file and start
         // a new one at the real size, instead of scaling frames back to the old size.
         if let image = sampleBuffer.imageBuffer, let current = writers[role] {
@@ -130,23 +172,27 @@ final class RecordingSession {
 
     /// Caller holds `lock`.
     private func startNewSegment(role: CameraRole, width: Int32, height: Int32, at pts: CMTime, t0: CMTime,
-                                 sampleBuffer: CMSampleBuffer) {
+                                 sampleBuffer: CMSampleBuffer?, finishOld: Bool = true) {
         let index = (videoSegments[role]?.count ?? 0) + 1
         let name = "\(role.rawValue)-\(index).mov"
-        let duration = sampleBuffer.duration
+        let duration = sampleBuffer?.duration ?? .invalid
         let fps = duration.isValid && duration.seconds > 0 ? (1 / duration.seconds).rounded() : format.fps
         let writer: CameraFileWriter
         do {
             // nil recommended settings: the writer derives HEVC settings for the new size.
-            writer = try CameraFileWriter(role: role, url: folder.appendingPathComponent(name), width: width, height: height,
+            writer = try CameraFileWriter(role: role, url: currentFolder.appendingPathComponent(name), width: width, height: height,
                                           fps: fps, recommendedVideoSettings: nil, audioSettings: audioSettings)
         } catch {
             print("[\(role)] could not start \(name): \(error)") // keep writing the old file rather than lose footage
             return
         }
         if let old = writers[role] {
-            finishing.enter()
-            old.finish(at: pts) { self.finishing.leave() }
+            if finishOld {
+                finishing.enter()
+                old.finish(at: pts) { self.finishing.leave() }
+            } else {
+                abandoned.append(old)
+            }
         }
         writer.start(at: pts) // file-local time 0 = this frame
         writers[role] = writer
@@ -159,6 +205,46 @@ final class RecordingSession {
         let segment = VideoSegment(camera: role, file: name, start: t, end: nil, width: width, height: height)
         videoSegments[role, default: []].append(segment)
         segmentLog.write(segment)
+    }
+
+    /// Ask to move to the iPhone (the app noticed the drive folder disappeared). Happens on the next frame.
+    func requestFailover() {
+        lock.lock(); failoverRequested = true; lock.unlock()
+    }
+
+    /// Caller holds `lock`.
+    private func performFailover(at pts: CMTime, t0: CMTime) {
+        failedOver = true
+        failoverRequested = false
+        let continued = fallbackRoot.appendingPathComponent(primaryFolder.lastPathComponent + Self.continuedSuffix,
+                                                            isDirectory: true)
+        try? FileManager.default.createDirectory(at: continued, withIntermediateDirectories: true)
+        currentFolder = continued
+
+        // Fresh logs on the iPhone, named so they don't clash with the drive's when the folders are merged.
+        func log(_ base: String) -> JSONLWriter {
+            JSONLWriter(url: continued.appendingPathComponent("\(base)\(Self.continuedSuffix).jsonl"))
+        }
+        switchLog = log("switches")
+        analysisLog = log("analysis")
+        radarLog = log("radar")
+        eventLog = log("events")
+        segmentLog = log("segments")
+        // The iPhone folder should stand alone too: repeat what happened so far.
+        switches.forEach { switchLog.write($0) }
+        if let sessionInfo { try? sessionInfo.write(to: continued.appendingPathComponent("session.json")) }
+
+        // New files for both cameras, same size as their current ones.
+        for role in CameraRole.allCases {
+            let last = videoSegments[role]?.last
+            startNewSegment(role: role, width: last?.width ?? format.width, height: last?.height ?? format.height,
+                            at: pts, t0: t0, sampleBuffer: nil, finishOld: false)
+        }
+        eventLog.write(SessionEvent(t: (pts - t0).seconds, kind: "storage",
+                                    message: "External drive disconnected: recording continued on the iPhone",
+                                    wide: nil, tele: nil))
+        let callback = onFailover
+        DispatchQueue.main.async { callback?() }
     }
 
     func appendAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -197,8 +283,9 @@ final class RecordingSession {
             }
             let event = SwitchEvent(t: max(0, decision.cutHostTime - base), detectedAt: max(0, decision.hostTime - base),
                                     camera: decision.camera, reason: decision.reason, confidence: 1, source: "veto")
+            let log = switchLog
             lock.unlock()
-            switchLog.write(event)
+            log.write(event)
             return
         }
         var event = SwitchEvent(
@@ -214,25 +301,31 @@ final class RecordingSession {
             event.t = min(previous.t + 0.05, event.detectedAt)
         }
         switches.append(event)
+        let log = switchLog
         lock.unlock()
-        switchLog.write(event)
+        log.write(event)
     }
 
     func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
         guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
-        radarLog.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
+        currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
     }
 
     /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.
     func recordEvent(kind: String, message: String, tiers: [CameraRole: FormatTier]) {
         let t = fileTime(hostSeconds: CMClockGetTime(CMClockGetHostTimeClock()).seconds) ?? 0
-        eventLog.write(SessionEvent(t: max(0, t), kind: kind, message: message,
+        currentLogs().event.write(SessionEvent(t: max(0, t), kind: kind, message: message,
                                     wide: tiers[.wide]?.shortLabel, tele: tiers[.tele]?.shortLabel))
     }
 
     func recordAnalysis(_ features: FrameFeatures, state: String, program: CameraRole) {
         guard let t = fileTime(hostSeconds: features.hostTime) else { return }
-        analysisLog.write(AnalysisRecord(t: t, features: features, state: state, program: program))
+        currentLogs().analysis.write(AnalysisRecord(t: t, features: features, state: state, program: program))
+    }
+
+    private func currentLogs() -> (analysis: JSONLWriter, radar: JSONLWriter, event: JSONLWriter) {
+        lock.lock(); defer { lock.unlock() }
+        return (analysisLog, radarLog, eventLog)
     }
 
     // MARK: - Stop
@@ -260,19 +353,22 @@ final class RecordingSession {
             segments: SwitchDocument.segments(initial: initialCamera, switches: switches, duration: duration)
         )
         doc.videoSegments = Dictionary(uniqueKeysWithValues: videoSegments.map { ($0.key.rawValue, $0.value) })
+        let finalFolder = currentFolder
+        let logs = [switchLog, analysisLog, radarLog, eventLog, segmentLog]
+        let wroteToBothPlaces = failedOver
         lock.unlock()
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(doc) {
-            try? data.write(to: folder.appendingPathComponent("switches.json"))
+            try? data.write(to: finalFolder.appendingPathComponent("switches.json"))
+            // After a failover, also leave a copy on the drive if it's back.
+            if wroteToBothPlaces && StorageLocation.isReachable(primaryFolder) {
+                try? data.write(to: primaryFolder.appendingPathComponent("switches.json"))
+            }
         }
-        switchLog.close()
-        analysisLog.close()
-        radarLog.close()
-        eventLog.close()
-        segmentLog.close()
+        logs.forEach { $0.close() }
 
         let group = DispatchGroup()
         for writer in currentWriters {
@@ -281,7 +377,7 @@ final class RecordingSession {
         }
         group.enter()
         finishing.notify(queue: .global()) { group.leave() } // files closed after a resolution change
-        group.notify(queue: .main) { completion(self.folder) }
+        group.notify(queue: .main) { completion(finalFolder) }
     }
 
     private func writeSessionInfo(configuration: CaptureConfiguration, directorConfig: DirectorConfig) {
@@ -296,7 +392,8 @@ final class RecordingSession {
             "director": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(directorConfig))) ?? [:],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: folder.appendingPathComponent("session.json"))
+            sessionInfo = data
+            try? data.write(to: primaryFolder.appendingPathComponent("session.json"))
         }
     }
 }
