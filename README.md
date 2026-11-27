@@ -5,6 +5,11 @@ tripod behind home plate. It records the **wide** and **zoom (telephoto)** camer
 the same time, uses on-device Vision to decide which shot is live, saves both
 full-length videos plus the switch data, and can stream the auto-switched feed to YouTube.
 
+## Install without a Mac (free)
+
+Every CI run produces **BaseballCam.ipa**. Install it with SideStore and a free Apple ID. A computer is needed only
+once, for the SideStore setup. See **[docs/SideStore.md](docs/SideStore.md)**.
+
 ## Build (on a Mac)
 
 Requirements: Xcode 26+, an iPhone with a telephoto lens (designed for iPhone 17 Pro / Pro Max),
