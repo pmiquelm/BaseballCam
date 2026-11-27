@@ -1,0 +1,1224 @@
+# How BaseballCam works
+
+This document explains the whole app, from "what is a video frame" up to the exact rules that decide when the
+live shot cuts from the zoom camera to the wide camera and back. It assumes you are comfortable with logic and
+a bit of code, but not that you know iOS, AVFoundation or video engineering.
+
+Read it top to bottom the first time. Each part builds on the one before. The longest part is
+[Part 4: the auto director](#part-4-the-auto-director-auto-switching), because that's where the interesting decisions live.
+
+**Contents**
+
+- [Part 0: What problem are we solving?](#part-0-what-problem-are-we-solving)
+- [Part 1: Fundamentals](#part-1-fundamentals)
+- [Part 2: The big picture](#part-2-the-big-picture)
+- [Part 3: Getting frames out of two cameras](#part-3-getting-frames-out-of-two-cameras)
+- [Part 4: The auto director (auto-switching)](#part-4-the-auto-director-auto-switching)
+- [Part 5: Recording to disk](#part-5-recording-to-disk)
+- [Part 6: The delayed live stream (hindsight switching)](#part-6-the-delayed-live-stream-hindsight-switching)
+- [Part 7: Sending the stream to YouTube](#part-7-sending-the-stream-to-youtube)
+- [Part 8: Staying cool: the thermal governor](#part-8-staying-cool-the-thermal-governor)
+- [Part 9: External drive and failover](#part-9-external-drive-and-failover)
+- [Part 10: Scheduled start](#part-10-scheduled-start)
+- [Part 11: Pitch radar](#part-11-pitch-radar)
+- [Part 12: Settings](#part-12-settings)
+- [Part 13: DirectorLab: the same brain, offline](#part-13-directorlab-the-same-brain-offline)
+- [Appendix A: Threads and locks](#appendix-a-threads-and-locks)
+- [Appendix B: Every director setting](#appendix-b-every-director-setting)
+- [Appendix C: Glossary](#appendix-c-glossary)
+
+---
+
+## Part 0: What problem are we solving?
+
+Picture a youth or amateur baseball game. A parent puts an iPhone on a tripod behind home plate and wants two things:
+
+1. **A recording of the whole game**, good enough to cut highlights from later.
+2. **A live stream on YouTube** that's pleasant to watch.
+
+A single fixed shot is a poor fit for both. Zoomed in on pitcher and batter, you see each pitch well, but when the
+ball is hit you lose the play. Zoomed out on the whole field, you see every play, but the pitcher and batter are
+tiny for the 90% of the game that is "between plays".
+
+TV solves this with a human director who cuts between cameras: tight shot during the pitch, wide shot when the ball
+is in play, back to tight once the play is over. BaseballCam does the same thing automatically, using two of the
+iPhone's back cameras at once:
+
+| Shot | Lens | When it's "live" |
+|---|---|---|
+| **Zoom** (called `tele` in code) | the telephoto lens (e.g. 4×) | between plays: pitcher and batter |
+| **Wide** | the 1× main lens (or 0.5× ultra wide) | while the ball is in play |
+
+The phone records **both** cameras in full, all game, and separately decides which one is "on air". The decision
+is saved as a list of cuts, so the edit can be redone later with different rules, without re-recording.
+
+---
+
+## Part 1: Fundamentals
+
+Skip any of these you already know.
+
+### 1.1 A video is a sequence of still images
+
+A camera produces a still image (a **frame**) many times per second: 30 or 60 **fps** (frames per second). Each
+frame comes with a **timestamp**: the instant it was captured. Playback shows the frames at their timestamps.
+
+### 1.2 Pixels, luma and NV12
+
+A frame is a grid of pixels: 3840 × 2160 for 4K, 1920 × 1080 for 1080p. Cameras don't deliver red/green/blue.
+They deliver **YUV**: one brightness value per pixel (**luma**, "Y") plus colour information (**chroma**, "UV")
+stored at lower resolution, because the eye is much more sensitive to brightness than to colour.
+
+The format the app asks for is called **NV12** (`420YpCbCr8BiPlanar` in Apple's names). It has two "planes":
+
+```
+plane 0: Y  (one byte per pixel, 0 = black, 255 = white)   ← the motion detector reads only this
+plane 1: UV (interleaved, half width and half height)
+```
+
+This matters because the motion detector only needs brightness. Reading plane 0 directly is very cheap: no colour
+conversion, just bytes.
+
+On Apple platforms a frame in memory is a `CVPixelBuffer`. A frame together with its timestamp and format
+description is a `CMSampleBuffer`. You'll see both names in the code. Audio also arrives as `CMSampleBuffer`s,
+each holding a few milliseconds of samples.
+
+### 1.3 One clock for everything
+
+Every timestamp in the app, from both cameras, the microphone and the radar, is on the same clock: the **host
+clock** (`CMClockGetHostTimeClock()`), a monotonic clock that counts seconds since the phone booted. That's what
+makes everything line up. A wide frame stamped `12345.600` and a tele frame stamped `12345.600` were captured at
+the same instant.
+
+When the app writes files, it converts host time to **file time** by subtracting `t0`, the timestamp of the first
+recorded frame. So `t = 0` is the start of the recording, and `t = 61.8` means 61.8 seconds in, in *every* file.
+
+### 1.4 Encoding and containers
+
+A raw 4K frame is about 12 MB. At 30 fps that's 360 MB per second, per camera, which is far too much to store. So
+frames go through an **encoder** (a dedicated chip on the iPhone) that compresses them:
+
+- **HEVC** (H.265) for recordings: better quality per bit.
+- **H.264** for the live stream: what YouTube ingests most reliably.
+
+Encoded video is put into a **container** file, here `.mov`, together with the encoded audio track.
+`AVAssetWriter` is Apple's class that does "encode + write into a container".
+
+Encoders compress by describing most frames as "the previous frame, plus these changes". Every so often they emit a
+**keyframe**, a frame that stands on its own. You can only start decoding at a keyframe, which is why streams need
+one every couple of seconds.
+
+### 1.5 Live streaming with RTMP
+
+YouTube Live accepts a stream over **RTMP**, a long-lived TCP connection to which you push encoded video and audio.
+You get a server URL and a secret **stream key** from YouTube Studio. The app uses the open-source library
+[HaishinKit](https://github.com/HaishinKit/HaishinKit.swift) for the RTMP part.
+
+### 1.6 Queues (threads)
+
+A phone has several CPU cores. iOS code runs work on **dispatch queues**. A **serial** queue runs one job at a time,
+in order. The app uses a few of them so that slow work (Vision, disk) never holds up time-critical work (receiving
+camera frames). If a frame isn't taken from the camera in time, it's dropped. Appendix A lists every queue.
+
+### 1.7 Computer vision, the light version
+
+"Is the ball in play?" sounds like a hard AI problem. The app does it with two cheap signals instead of a trained
+model:
+
+1. **Motion**: how much of the picture changed since a moment ago.
+2. **People running**: Apple's Vision framework finds rectangles around people; tracking how fast those rectangles
+   move tells you who is running.
+
+Between pitches, a baseball field is remarkably still: players stand, the pitcher sets. When the ball is hit,
+suddenly several people sprint at once. That contrast is what the director exploits.
+
+---
+
+## Part 2: The big picture
+
+```
+                    ┌──────────────────────── AVCaptureMultiCamSession ────────────────────────┐
+                    │  wide lens ──► wide frames ─┐                                             │
+                    │  tele lens ──► tele frames ─┼──►  dataQueue (one serial queue)            │
+                    │  microphone ─► audio ───────┘                                             │
+                    └───────────────────────────────────────────┬──────────────────────────────┘
+                                                                │  AppModel (delegate)
+                ┌───────────────────────────────┬───────────────┼──────────────────────────────────┐
+                ▼                               ▼                                                  ▼
+       RecordingSession                  FrameAnalyzer                                   StreamDelayBuffer
+       wide.mov + tele.mov               (analysis queue, ~10/s)                         (both cameras, held ~3 s)
+       + logs (.jsonl)                         │ FrameFeatures                                     │
+                ▲                              ▼                                                  │ program frames
+                │                        DirectorEngine ── DirectorDecision ──► addCut ──────────►│
+                └──── record(decision) ◄───────┘                                                  ▼
+                                                                                          YouTubeStreamer
+                                                                                          (HaishinKit → RTMP)
+```
+
+In words:
+
+1. The camera session delivers every frame from both cameras, plus audio, on **one serial queue**.
+2. `AppModel` hands each frame to three consumers:
+   - the **recorder**, which writes every frame of both cameras to disk;
+   - the **analyzer**, which looks at about 10 wide frames per second;
+   - the **stream buffer**, which holds both cameras for a few seconds.
+3. The analyzer turns a frame into a few numbers (`FrameFeatures`) and gives them to the **director**.
+4. When the director decides to cut, it emits a `DirectorDecision`. That decision goes to the recorder (saved as a
+   switch) and to the stream buffer (which uses it to pick which camera's frames to send).
+5. On the side: the **thermal governor** lowers quality when the phone gets hot, the **scheduler** starts
+   everything at a set time, and the **radar** adds pitch speeds.
+
+Where the code lives:
+
+```
+BaseballCam/
+  App/        BaseballCamApp, AppModel (the wiring), AppSettings, ThermalGovernor, GameScheduler
+  Capture/    CameraDiscovery, FormatSelector, MultiCamController
+  Director/   FrameAnalyzer (motion + Vision), DirectorEngine (the decision rules)
+  Recording/  CameraFileWriter, RecordingSession, StorageLocation
+  Streaming/  StreamDelayBuffer, YouTubeStreamer
+  Radar/      RadarManager
+  Shared/     CameraRole, SwitchLog (file formats), Radar, SpeedBadge
+  UI/         SwiftUI screens
+Tools/
+  DirectorLabSources/  Mac tool that runs the same analyzer + director over video files
+```
+
+---
+
+## Part 3: Getting frames out of two cameras
+
+### 3.1 Two cameras at once: `AVCaptureMultiCamSession`
+
+Normally an iOS app uses one camera at a time. Since iPhone XS, `AVCaptureMultiCamSession` can run several cameras
+together, but only certain *combinations*, and only within a hardware budget (bandwidth from the sensors, image
+signal processor time, power).
+
+### 3.2 Finding a pair (`CameraDiscovery.swift`)
+
+The app asks iOS for all back cameras, and also for `supportedMultiCamDeviceSets`, the list of camera combinations
+that are allowed to run together. Then it tries pairs in order of preference:
+
+```swift
+var candidates: [(AVCaptureDevice?, AVCaptureDevice?)] = [
+    (preferredWide, tele),   // e.g. 1x main + 4x telephoto
+    (otherWide, tele),       // 0.5x ultra wide + telephoto
+    (ultra, main),           // no telephoto: 0.5x as "wide", 1x as "zoom"
+]
+...
+if let w, let t, canRunTogether(w, t) { return CameraPair(wide: w, tele: t) }
+```
+
+The pair also computes how much more the tele lens magnifies than the wide one, from the two fields of view:
+`tan(fovWide/2) / tan(fovTele/2)`. It's saved in `session.json` for reference.
+
+### 3.3 Picking a resolution and frame rate (`FormatSelector.swift`)
+
+Each camera offers dozens of **formats** (resolution × max frame rate × pixel format). The app:
+
+1. Lists every 16:9, 8-bit, multi-cam-capable format up to 4K on each camera, as **tiers** like 4K60, 4K30,
+   1080p60…
+2. Keeps the tiers *both* cameras support, at 30 fps or more, sorted by pixels per second (`width × height × fps`).
+3. Tries them best first. For each, it applies the format to both cameras and reads `session.hardwareCost`, iOS's
+   estimate of how much of the multi-cam budget is used (1.0 = all of it). It keeps the **first tier whose cost is
+   ≤ 1.0**.
+
+```swift
+for tier in tiers {
+    guard let wf = FormatSelector.format(on: pair.wide, matching: tier),
+          let tf = FormatSelector.format(on: pair.tele, matching: tier) else { continue }
+    try apply(wf, fps: tier.fps, to: pair.wide)
+    try apply(tf, fps: tier.fps, to: pair.tele)
+    if session.hardwareCost <= 1.0 { return FormatChoice(...) }   // the best one that fits
+}
+throw CaptureError.noFormatFits
+```
+
+When several formats match a tier, it prefers full-range colour, then **binned** formats (the sensor combines
+neighbouring pixels, which is cheaper), then the format with the lowest max fps (usually cheaper too).
+
+Both cameras start at the same tier so their files line up frame for frame. (The thermal governor can later change
+them independently: see Part 8.)
+
+### 3.4 Wiring the session (`MultiCamController.swift`)
+
+A normal capture session connects inputs to outputs automatically. A multi-cam session needs **manual
+connections**, because iOS can't guess which camera should feed which output. For each camera the app creates:
+
+- an input (the lens),
+- a **video data output**, which hands every frame to our code,
+- a **preview layer**, which draws the live picture on screen,
+
+and connects them explicitly:
+
+```swift
+session.addInputWithNoConnections(input)
+output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+output.alwaysDiscardsLateVideoFrames = true        // drop a late frame rather than build a backlog
+output.setSampleBufferDelegate(self, queue: dataQueue)
+session.addOutputWithNoConnections(output)
+
+let connection = AVCaptureConnection(inputPorts: [port], output: output)
+session.addConnection(connection)
+connection.preferredVideoStabilizationMode = .off  // on a tripod, stabilisation only crops and adds latency
+```
+
+The microphone is wired the same way, preferring the back-facing mic beam (pointing at the field).
+
+**The key design choice:** both video outputs and the audio output deliver to the **same serial queue,
+`dataQueue`**. Every piece of media arrives one at a time, in order, on one thread. The recorder therefore never
+needs to synchronise between cameras.
+
+Autofocus and auto exposure stay continuous. Dropped frames are counted per camera (`DropCounter`) and shown in
+the HUD.
+
+### 3.5 The fan-out (`AppModel`)
+
+`AppModel` is the delegate that receives every frame. This is the heart of the pipeline, and it's short:
+
+```swift
+func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
+    recording.get()?.appendVideo(sampleBuffer, role: role)   // 1. every frame to disk
+    analyzer.submit(sampleBuffer, role: role)                 // 2. maybe analysed (throttled, never blocks)
+    if let buffer = delayBuffer.get() {
+        buffer.pushVideo(sampleBuffer, role: role)            // 3a. stream: keep both cameras, pick later
+    } else if role == liveProgram.get() {
+        streamer.appendVideo(sampleBuffer)                    // 3b. fallback: send the program camera directly
+    }
+}
+```
+
+Each consumer must return quickly, because the next frame is already on its way. That's why the analyzer only
+*schedules* its work on another queue.
+
+---
+
+## Part 4: The auto director (auto-switching)
+
+This is the part that replaces the human director. It's split into two classes with a clean boundary:
+
+- **`FrameAnalyzer`** looks at pixels and produces numbers. It knows nothing about baseball.
+- **`DirectorEngine`** looks at numbers and decides cuts. It never sees a pixel.
+
+The boundary is the `FrameFeatures` struct. Because features are logged to `analysis.jsonl`, you can re-run the
+director over a recorded game with different settings in seconds (Part 13).
+
+```swift
+struct FrameFeatures: Codable {
+    var hostTime: Double            // when the frame was captured
+    var wideMotion: Double          // average brightness change, 0...1
+    var wideActiveFraction: Double  // fraction of the picture that changed noticeably, 0...1
+    var teleMotion: Double          // same as wideMotion, for the zoom camera (logged, not used yet)
+    var people: Int                 // people Vision found in the wide frame
+    var movers: Int                 // of those, how many are running
+    var maxPersonSpeed: Double      // fastest person, in frame-widths per second
+}
+```
+
+### 4.1 The idea in one picture
+
+The director is a **state machine** with just two states:
+
+```
+              sustained burst of motion, or ≥ 2 people running, for 0.5 s
+          ┌──────────────────────────────────────────────────────────────────┐
+          │                                                                  ▼
+   ┌─────────────┐                                                   ┌──────────────┐
+   │   RESTING   │                                                   │    ACTION    │
+   │  zoom shot  │                                                   │  wide shot   │
+   └─────────────┘                                                   └──────────────┘
+          ▲                                                                  │
+          └──────────────────────────────────────────────────────────────────┘
+              calm for 3 s, and the wide shot has lasted ≥ 5 s
+              (or: calm again within 1.5 s of the switch → VETO, as if it never happened)
+```
+
+Everything else is detail: how "motion", "running" and "calm" are measured, and timing rules that stop the shot
+from flickering.
+
+### 4.2 Measuring motion: `MotionGrid`
+
+The simplest way to detect motion is **frame differencing**: compare this frame to the previous one, pixel by
+pixel. Where nothing moved, the difference is near zero. Where something moved, it's large.
+
+Comparing 8 million pixels ten times a second would be wasteful, so the frame is first shrunk to a **96 × 54
+grid** of cells (16:9, like the video). Each cell's brightness is the average of 4 sample points from the luma
+plane:
+
+```
+one cell (e.g. 40 × 40 pixels of a 4K frame)
+┌───────────────┐
+│   a       b   │     a, b, d, e sit at 1/4 and 3/4 of the cell's width and height
+│               │     cell value = (a + b + d + e) / 4
+│   d       e   │
+└───────────────┘
+```
+
+```swift
+let a = Int(ptr[(y0 + cellH / 4) * stride + x0 + cellW / 4])
+let b = Int(ptr[(y0 + cellH / 4) * stride + x0 + 3 * cellW / 4])
+let d = Int(ptr[(y0 + 3 * cellH / 4) * stride + x0 + cellW / 4])
+let e = Int(ptr[(y0 + 3 * cellH / 4) * stride + x0 + 3 * cellW / 4])
+current[r * columns + c] = UInt8((a + b + d + e) / 4)
+```
+
+That's 5,184 cells × 4 reads, about 20,000 memory reads per frame, which is trivial. Then, for each cell, it takes
+the absolute difference from the same cell in the previous analysed frame (0.1 s earlier), and produces two
+numbers:
+
+```swift
+for r in firstRow..<rows {             // skip the top 20%: sky, stands, backstop netting
+    for c in 0..<columns {
+        let diff = abs(Int(current[i]) - Int(previous[i]))
+        sum += diff
+        if diff > cellThreshold { active += 1 }   // cellThreshold = 14 out of 255
+        count += 1
+    }
+}
+return (Double(sum) / Double(count) / 255.0,    // wideMotion: mean change, 0...1
+        Double(active) / Double(count))          // wideActiveFraction: share of cells that changed
+```
+
+Why two numbers? They catch different things:
+
+- **`wideMotion`** (the mean) goes up when *anything* changes, a little or a lot. It's sensitive, but a camera
+  shake or a cloud passing over the sun also raises it.
+- **`wideActiveFraction`** counts only cells that changed by more than 14/255. Sensor noise and gentle lighting
+  changes stay under that, while a running player clears it easily. It answers "is a real chunk of the picture
+  changing?"
+
+The top 20% of the frame (`ignoreTopFraction`) is ignored, because from behind home plate that's mostly sky,
+stands and the backstop net: things that move without meaning anything.
+
+The zoom camera gets the same treatment on a coarser 48 × 27 grid (`teleMotion`). It's logged but the director
+doesn't use it yet. It's there for future tuning (for example, "the batter swung").
+
+### 4.3 Finding people who run: Vision + `PersonTracker`
+
+Motion alone can't tell a sprinting runner from a flag in the wind. So the analyzer also runs Apple's
+`VNDetectHumanRectanglesRequest` on the wide frame. It returns a **bounding box** for each person, in normalised
+coordinates (0…1 across and up the frame). Boxes with confidence below 0.3, or whose centre is in the ignored top
+band, are dropped.
+
+Boxes don't come with identities: Vision doesn't say "this is the same person as last frame". The tiny
+`PersonTracker` approximates that with **nearest neighbour** matching: for each box now, find the closest box
+centre in the previous analysed frame, and treat the distance moved as that person's movement.
+
+```swift
+let best = lastCenters.map { p -> Double in
+    let dx = Double(c.x - p.x)
+    let dy = Double(c.y - p.y) / aspect   // normalised y is shorter in real terms: convert to width units
+    return (dx * dx + dy * dy).squareRoot()
+}.min() ?? .infinity
+let maxJump = max(box.width, box.height) * 1.5
+if best <= Double(maxJump) { speeds.append(best / dt) }   // ignore matches that jump too far
+```
+
+Speed is measured in **frame-widths per second**. A person crossing the whole picture in 10 seconds moves at 0.1,
+which is exactly the default `moverSpeed`: anyone at least that fast counts as a **mover**. From behind home plate,
+a batter running to first or a fielder charging a ball easily exceeds that, while players standing or shuffling
+between pitches don't.
+
+The `aspect` correction matters: in normalised coordinates, moving 0.1 vertically is a shorter real distance than
+moving 0.1 horizontally on a 16:9 frame, so `dy` is divided by 16/9 to put both in "widths".
+
+The "jump" filter throws away matches where the nearest previous box is more than 1.5 box-sizes away; that's almost
+certainly a *different* person, and counting it would invent a sprinter.
+
+### 4.4 Never slowing down the cameras: throttling
+
+The analyzer is called for every frame (60 per second per camera at 60 fps), but analyses only about 10 wide
+frames per second (`analysisFPS`), and **never queues up work**:
+
+```swift
+func submit(_ sampleBuffer: CMSampleBuffer, role: CameraRole) {
+    let t = sampleBuffer.presentationTimeStamp.seconds
+    let interval = 1.0 / config.analysisFPS
+    lock.lock()
+    switch role {
+    case .wide:
+        guard !busy, t - lastWideAnalysis >= interval else { lock.unlock(); return }   // skip
+        busy = true
+        lastWideAnalysis = t
+    ...
+    }
+    lock.unlock()
+    queue.async {                                  // the work happens on the analysis queue
+        defer { self.lock.lock(); self.busy = false; self.lock.unlock() }
+        let features = self.analyzeWideFrame(pixelBuffer, time: t)
+        self.onFeatures?(features)                 // → AppModel.handleFeatures → DirectorEngine.process
+    }
+}
+```
+
+If Vision is still busy with the previous frame, the new one is simply skipped. The worst case is that the
+director sees fewer frames per second; the cameras and the recording are never held up. When the phone gets hot,
+the thermal governor halves `analysisFPS` (Part 8).
+
+Important consequence for the director: **frames arrive at irregular intervals**. That's why every rule below is
+written in *seconds* (`t - since >= 0.5`), never in "number of frames".
+
+### 4.5 What counts as "normal": the adaptive baseline
+
+How much motion is "a lot"? It depends completely on the day. On a still day with an empty field, `wideMotion`
+might be 0.003 between plays. On a windy day with trees, flags and a busy crowd, it might be 0.012. A fixed
+threshold would either never trigger on the first day or always trigger on the second.
+
+So the director learns what "calm" looks like, continuously. While it's resting (and the current frame isn't hot),
+it adds `wideMotion` to a rolling list covering the last 45 seconds (`baselineWindow`). The baseline is the **60th
+percentile** of that list:
+
+```swift
+private func currentBaseline(at t: Double) -> Double {
+    guard baselineSamples.count >= 10 else { return max(config.baselineFloor, 0.01) }  // not enough data yet
+    let sorted = baselineSamples.map { $0.v }.sorted()
+    let p = sorted[Int(Double(sorted.count - 1) * 0.6)]
+    return max(config.baselineFloor, p)
+}
+```
+
+Why these choices?
+
+- **Only while resting.** If the baseline also learned during plays, a long rally would raise "normal" until plays
+  no longer looked unusual.
+- **Percentile, not average.** A single gust or a camera bump makes a huge spike. The average would jump; the 60th
+  percentile barely moves.
+- **A floor (`baselineFloor` = 0.004).** In a perfectly still scene the baseline could approach zero, and dividing
+  by it would make sensor noise look like a huge ratio.
+
+Everything is then expressed as a **ratio**: `ratio = wideMotion / baseline`. A ratio of 1 means "as busy as a
+normal calm moment". A ratio of 3 means "three times busier than usual".
+
+### 4.6 Hot, calm, and the gap in between
+
+With the ratio in hand, each analysed frame is classified:
+
+```swift
+let motionHot  = ratio >= config.actionMotionRatio            // ≥ 2.5 × baseline
+              && f.wideActiveFraction >= config.actionActiveFraction   // and ≥ 3% of the picture changing
+let runnersHot = f.movers >= config.actionMovers              // or ≥ 2 people running
+let isHot  = motionHot || runnersHot
+let isCalm = ratio <= config.calmMotionRatio && f.movers == 0 // ≤ 1.5 × baseline and nobody running
+```
+
+Two things to notice:
+
+1. **Two independent ways to be hot.** Motion catches plays where Vision misses the players (far away, small,
+   partly hidden). Runners catch plays where overall motion is modest but people are clearly sprinting.
+   `motionHot` also requires the active fraction, so a uniform brightness change (the sun coming out) doesn't
+   count.
+2. **Hot and calm don't touch.** A frame with ratio 2.0 is *neither* hot nor calm. This gap is **hysteresis**, the
+   same trick a thermostat uses: switch the heating on at 19 °C, off at 21 °C, so it doesn't click on and off at
+   20 °C. Without it, a motion level hovering near a single threshold would make the shot cut back and forth.
+
+### 4.7 The transitions, in code
+
+Here is the core of `DirectorEngine.process(_:)`, slightly trimmed. It runs once per analysed frame.
+
+**Resting → action (cut to wide):**
+
+```swift
+case .resting:
+    if !isHot { addBaselineSample(f.wideMotion, at: t) }   // learn "calm" only from non-hot frames
+
+    if isHot {
+        if hotSince == nil { hotSince = t }                // first hot frame: start the stopwatch
+        if let since = hotSince, t - since >= config.triggerHold, canSwitch {
+            state = .action
+            actionStartedAt = since
+            decision = autoSwitch(to: actionCamera, at: t,
+                                  cutAt: since - config.cutLeadTime,      // ← back-dated cut (4.9)
+                                  reason: "ballInPlay:\(runnersHot ? "runners" : "motion")",
+                                  confidence: confidence)
+            actionDetectedAt = t
+            ...
+        }
+    } else {
+        hotSince = nil                                     // one non-hot frame resets the stopwatch
+    }
+```
+
+The stopwatch idea: being hot once isn't enough. It has to stay hot **continuously** for `triggerHold` (0.5 s).
+Any non-hot frame in between resets it. This filters out single-frame glitches: a bird, a camera bump, a
+compression artefact.
+
+**Action → resting (cut back to zoom):**
+
+```swift
+case .action:
+    // (veto check first, see 4.10)
+    if isCalm {
+        if calmSince == nil { calmSince = t }
+        if let since = calmSince,
+           t - since >= config.settleHold,                 // calm for 3 s…
+           t - actionStartedAt >= config.minWideDuration,  // …and the wide shot has been up ≥ 5 s…
+           canSwitch {                                     // …and the last cut was ≥ 2 s ago
+            state = .resting
+            decision = autoSwitch(to: config.restingCamera, at: t,
+                                  cutAt: since + 0.5 * config.settleHold,  // back-dated to mid-calm
+                                  reason: "deadBall", confidence: ...)
+        }
+    } else {
+        calmSince = nil
+    }
+```
+
+Leaving the action state is deliberately slower than entering it. A play has pauses: the ball is fielded, there's
+a beat, then a throw to first. 3 seconds of calm means the play is really over. `minWideDuration` (5 s) guarantees
+the viewer has time to take in the wide shot even after a short play.
+
+### 4.8 Anti-flicker
+
+One more global rule, `canSwitch`:
+
+```swift
+let canSwitch = t - lastSwitch >= config.minShotDuration   // 2 s
+```
+
+No two automatic cuts less than 2 seconds apart, whatever the other rules say. Cutting faster than that looks
+broken to a viewer.
+
+### 4.9 Back-dating: cutting where the action *started*
+
+Here's a subtle problem. The director becomes sure the ball is in play only after it has stayed hot for 0.5 s.
+By the time it decides, the play started at least half a second ago, more if you count the moment before motion
+became strong. If the video cut at the moment of the decision, every cut to wide would come late: you'd miss the
+swing and contact.
+
+So each decision carries **two times**:
+
+```swift
+struct DirectorDecision {
+    let camera: CameraRole
+    let hostTime: Double      // when the director decided ("detectedAt")
+    let cutHostTime: Double   // where the edit should cut ("t"), possibly in the past
+    ...
+}
+```
+
+For a cut to wide, `cutHostTime = hotSince - cutLeadTime`: the first hot frame, minus another 0.3 s for good
+measure. With the defaults, the cut lands about **0.8 s before** the decision.
+
+For a cut back to zoom, `cutHostTime = calmSince + 0.5 × settleHold`: halfway through the calm period, about 1.5 s
+before the decision. It's not back-dated all the way to `calmSince` because you want the end of the play (the
+throw arriving, the runner reaching the base) to stay on screen.
+
+Two safety rules in `autoSwitch` keep back-dated cuts sane:
+
+```swift
+let cut = max(cutAt, lastSwitch + 0.05)   // never before the previous cut
+return switchTo(camera, at: t, cutAt: min(cut, t), ...)   // never in the future
+```
+
+A recording can obviously use a time in the past: the edit is applied afterwards. A *live* stream can only use
+it if the stream is delayed. That's exactly what the delay buffer does (Part 6).
+
+### 4.10 The hindsight veto
+
+The most common false alarm: the pitch is caught, the catcher throws the ball back to the pitcher, and maybe the
+catcher stands up and takes a step. For half a second that looks like a play. Others: a pickoff throw, a coach
+jogging out to the mound, an umpire walking.
+
+What these have in common: the activity **dies out almost immediately**. A real ball in play keeps going for
+several seconds. So, right after a cut to wide, the director watches a short **veto window**:
+
+```swift
+case .action:
+    if config.vetoWindow > 0, t - actionDetectedAt <= config.vetoWindow {   // within 1.5 s of the decision
+        if isCalm {
+            if vetoCalmSince == nil { vetoCalmSince = t }
+            if let since = vetoCalmSince, t - since >= config.vetoCalmHold {  // calm for 0.5 s
+                decision = veto(at: t)
+                break
+            }
+        } else {
+            vetoCalmSince = nil
+        }
+    }
+```
+
+A veto returns to resting and produces a special decision:
+
+```swift
+private func veto(at t: Double) -> DirectorDecision? {
+    state = .resting
+    ...
+    programCamera = config.restingCamera
+    lastSwitch = lastSwitchBeforeAction   // the false cut doesn't count against minShotDuration
+    return DirectorDecision(camera: config.restingCamera, hostTime: t,
+                            cutHostTime: actionCutAt,       // ← the time of the cut being cancelled
+                            reason: "veto", confidence: 1, isManual: false, isVeto: true)
+}
+```
+
+The trick is `cutHostTime: actionCutAt`. The veto says "switch back to zoom, starting at the exact moment of the
+false cut". In any timeline, a cut to zoom at the same moment as the cut to wide cancels it: the wide shot lasts
+zero seconds. Each consumer handles this naturally:
+
+- **The recording** removes the false switch from the list (Part 5.4).
+- **The delayed stream** erases the cut from its timeline before any viewer sees it (Part 6.3).
+
+### 4.11 Manual control and settings changes
+
+The user can override the director with the **Auto / Wide / Zoom** picker, or by tapping the small preview.
+
+```swift
+func setMode(_ newMode: DirectorMode, at time: Double) -> DirectorDecision? {
+    mode = newMode
+    switch newMode {
+    case .auto:
+        hotSince = nil; calmSince = nil
+        let target = state == .action ? actionCamera : config.restingCamera
+        return switchTo(target, at: time, cutAt: time, reason: "auto-resume", confidence: 1, manual: true)
+    case .wide: return switchTo(.wide, at: time, cutAt: time, reason: "manual", ...)
+    case .tele: return switchTo(.tele, at: time, cutAt: time, reason: "manual", ...)
+    }
+}
+```
+
+Manual cuts are never back-dated: you cut when you tap. While in manual mode, the state machine **keeps
+running** (it keeps tracking resting/action and learning the baseline), but `autoSwitch` returns nil, so it
+doesn't cut. When you return to Auto, it jumps straight to whichever shot matches the current state.
+
+If you change which shot is the resting shot in Settings while resting, the change is stored in `pendingCamera`
+and applied on the next analysed frame, as a "settings" cut.
+
+### 4.12 A worked example
+
+Defaults: `triggerHold` 0.5, `cutLeadTime` 0.3, `settleHold` 3, `minWideDuration` 5, `vetoWindow` 1.5,
+`vetoCalmHold` 0.5. Analysed frames every 0.1 s.
+
+**A ground ball to short.**
+
+| Time (s) | What happens on the field | Director |
+|---|---|---|
+| 99.9 | Pitch arrives, batter swings | resting; ratio 1.8: neither hot nor calm |
+| 100.1 | Contact; batter starts running; fielders move | ratio 3.4 and 6% active → **hot**, `hotSince = 100.1` |
+| 100.2–100.5 | Batter running, short charging | still hot; `movers` = 2 |
+| 100.6 | | hot for 0.5 s → **cut to wide**. `detectedAt = 100.6`, `t = 100.1 − 0.3 = 99.8` |
+| 101.6 | Short fields the ball (pause) | not hot, not calm (ratio 2.1): veto window passes without a veto |
+| 102.4 | Throw to first, batter out | movers again |
+| 104.0 | Players walk back | **calm**, `calmSince = 104.0` |
+| 107.0 | | calm 3 s, wide shot up 6.9 s ≥ 5 → **cut to zoom**. `detectedAt = 107.0`, `t = 104 + 1.5 = 105.5` |
+
+In the recorded edit (and on a delayed stream), the wide shot runs from 99.8 to 105.5: from just before contact
+until shortly after the out.
+
+**A catcher's throw back to the pitcher.**
+
+| Time (s) | What happens on the field | Director |
+|---|---|---|
+| 200.0 | Catcher stands and throws | hot (motion), `hotSince = 200.0` |
+| 200.5 | Ball arrives at the pitcher | hot 0.5 s → cut to wide, `t = 199.7`, `detectedAt = 200.5` |
+| 200.8 | Everyone still | calm, `vetoCalmSince = 200.8` |
+| 201.3 | | calm 0.5 s, only 0.8 s since the decision (≤ 1.5) → **veto**, `cutHostTime = 199.7` |
+
+The recording ends up with no switch at all. The 3-second-delayed stream never shows it either: at 201.3, viewers
+are watching 198.3, and the cut at 199.7 is erased before it's reached.
+
+### 4.13 From decision to everything else
+
+When `process` returns a decision, `AppModel.apply` sends it everywhere at once:
+
+```swift
+private func apply(_ decision: DirectorDecision) {
+    liveProgram.set(decision.camera)                                          // zero-delay stream fallback
+    delayBuffer.get()?.addCut(at: decision.cutHostTime, camera: decision.camera)  // delayed stream
+    recording.get()?.record(decision)                                         // switches.json(l)
+    DispatchQueue.main.async {
+        self.programCamera = decision.camera                                  // on-screen preview swaps
+        if self.isRecording { self.switchCount += decision.isVeto ? -1 : 1 }
+    }
+}
+```
+
+The on-screen preview (`DualPreviewView`) shows the program camera full screen and the other as a small
+picture-in-picture. Swapping is just exchanging the two preview layers' frames, animated over 0.2 s. The preview is
+always real time, so it shows false alarms before they're vetoed; the HUD separately shows what's on air on the
+delayed stream.
+
+Every analysed frame is also written to `analysis.jsonl` with the director's state and program camera, which is
+what makes offline retuning possible.
+
+### 4.14 Known weaknesses
+
+This is a rule-based director, not a trained model. Expect:
+
+- **False triggers** that last longer than the veto window: a coach walking slowly to the mound, warm-up throws
+  between innings, players jogging on and off the field.
+- **Late cuts back** after long plays with lots of walking at the end.
+- **Missed plays** where little moves: a bunt, or a pop-up caught by the catcher.
+
+The tools to improve it are already in place: every game logs its features, DirectorLab can retune and re-render in
+seconds, and the same logs could train a classifier later.
+
+---
+
+## Part 5: Recording to disk
+
+### 5.1 One writer per camera (`CameraFileWriter.swift`)
+
+Each camera gets an `AVAssetWriter` producing a `.mov` with one HEVC video track and one AAC audio track. Two
+settings matter:
+
+```swift
+writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
+videoInput.expectsMediaDataInRealTime = true
+```
+
+A normal `.mov` is only playable once the writer finishes and writes its index at the end. If the app crashes or
+the battery dies in the 7th inning, the whole file is lost. **Fragmented** writing adds a small index every 10
+seconds, so a killed recording is playable up to its last fragment.
+
+The encoder settings come from iOS (`recommendedVideoSettings`), which are tuned for the selected format. When a
+new file is started at a different size (Part 8), the app computes its own: HEVC at about 0.12 bits per pixel,
+a keyframe at least every 2 s.
+
+If the encoder isn't ready for a frame, the frame is counted as skipped rather than waited for.
+
+### 5.2 A shared time zero
+
+The first video frame from *either* camera defines `t0`, and both writers start their session at that same instant:
+
+```swift
+if t0 == nil {
+    t0 = pts
+    writers.values.forEach { $0.start(at: pts) }   // startSession(atSourceTime: t0) on both
+}
+```
+
+Since both cameras use the host clock, a frame at host time `T` lands at file time `T − t0` in its file. So
+`t = 12.5 s` in `wide.mov` is the same moment as `t = 12.5 s` in `tele.mov`. An editor can stack the two files and
+they're in sync without any alignment work.
+
+The microphone audio goes into **both** files, so each file stands on its own.
+
+### 5.3 Crash-safe logs
+
+Alongside the videos, `RecordingSession` writes several **JSON Lines** files: one JSON object per line, appended
+as things happen.
+
+| File | One line per… |
+|---|---|
+| `switches.jsonl` | director decision (including vetoes) |
+| `analysis.jsonl` | analysed frame (features + director state) |
+| `segments.jsonl` | video file started |
+| `radar.jsonl` | pitch speed |
+| `events.jsonl` | thermal step, storage failover… |
+
+Each line is written immediately (on a small background queue), so even if the app is killed, everything up to
+that moment is on disk. On stop, the app also writes `switches.json`, the final, clean summary.
+
+### 5.4 Turning decisions into switch events
+
+`RecordingSession.record(_:)` converts host times to file times and appends a `SwitchEvent`:
+
+```swift
+var event = SwitchEvent(
+    t: max(0, decision.cutHostTime - base),          // where the edit cuts
+    detectedAt: max(0, decision.hostTime - base),    // when the director decided
+    camera: decision.camera, reason: decision.reason, confidence: decision.confidence,
+    source: decision.isManual ? "manual" : "auto")
+if let previous = switches.last, event.t <= previous.t {
+    event.t = min(previous.t + 0.05, event.detectedAt)   // keep cuts in order
+}
+switches.append(event)
+```
+
+A veto removes the previous switch if it was an automatic cut to the other camera, and logs a `"veto"` line to
+`switches.jsonl` so that anyone rebuilding from the crash-safe log (like `directorlab export` after a crash) can
+undo it too:
+
+```swift
+if decision.isVeto {
+    if let last = switches.last, last.source == "auto", last.camera != decision.camera {
+        switches.removeLast()
+    }
+    log.write(SwitchEvent(..., source: "veto"))
+    return
+}
+```
+
+### 5.5 From switches to an edit decision list
+
+On stop, the switches are turned into **segments**: "from 0 to 61.82 use tele, from 61.82 to 75.10 use wide…".
+That's an edit decision list (EDL) any tool can follow:
+
+```swift
+static func segments(initial: CameraRole, switches: [SwitchEvent], duration: Double) -> [SwitchSegment] {
+    var current = initial, start = 0.0
+    for s in switches.sorted(by: { $0.t < $1.t }) {
+        let t = min(max(s.t, 0), duration)
+        if s.camera == current { continue }
+        if t > start { result.append(SwitchSegment(start: start, end: t, camera: current)) }
+        current = s.camera; start = t
+    }
+    if duration > start { result.append(SwitchSegment(start: start, end: duration, camera: current)) }
+    return result
+}
+```
+
+---
+
+## Part 6: The delayed live stream (hindsight switching)
+
+### 6.1 The problem
+
+A recording can use back-dated cuts and vetoes because the edit is applied afterwards. A live stream seemingly
+can't: by the time the director decides "cut to wide, starting 0.8 s ago", those 0.8 s have already been sent.
+
+### 6.2 The solution: hold both cameras for a few seconds
+
+`StreamDelayBuffer` keeps the last few seconds (3 by default) of **both** cameras in memory, and decides which
+camera to send only when a frame is *released* from the buffer. By then, the director has had 3 seconds of
+hindsight.
+
+```
+  capture time ─────────────────────────────────────────────────────────────►
+                                          now − 3 s                         now
+  wide  frames  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+  tele  frames  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+                    already sent            │◄────── held in buffer ──────►│
+                                            ▲
+                          release point: look up "which camera at this time?"
+                          in the cut timeline, send that camera's frame,
+                          throw away the other camera's frame
+```
+
+Each incoming frame is copied, scaled to the stream size (1080p by default), into the buffer's own memory pool.
+Copying means the camera's capture buffers are released immediately (capture has a small, fixed number of them),
+and scaling means both cameras arrive at the encoder at the same size even if the thermal governor has put them at
+different resolutions.
+
+### 6.3 The cut timeline
+
+The buffer keeps a small sorted list of cuts plus a `baseCamera` (the camera before the first cut):
+
+```swift
+func addCut(at t: Double, camera: CameraRole) {
+    timelineLock.lock()
+    cuts.removeAll { $0.t >= t }                          // a cut earlier than existing ones replaces them
+    let previous = cuts.last?.camera ?? baseCamera
+    if previous != camera { cuts.append(Cut(t: t, camera: camera)) }
+    timelineLock.unlock()
+}
+
+private func camera(at t: Double) -> CameraRole {
+    var cam = baseCamera
+    for cut in cuts { if cut.t <= t { cam = cut.camera } else { break } }
+    return cam
+}
+```
+
+That first line, "a later-arriving cut at an earlier time wins", is all it takes to make **vetoes** work. Walk
+through the catcher's-throw example:
+
+1. Decision at 200.5: `addCut(at: 199.7, camera: .wide)`. Timeline: `[tele …, 199.7 → wide]`.
+2. Veto at 201.3: `addCut(at: 199.7, camera: .tele)`. `removeAll { t >= 199.7 }` deletes the wide cut. The
+   previous camera is now tele, the same as the new cut, so nothing is appended. Timeline: `[tele …]`.
+3. At 202.7, frames from 199.7 reach the release point. The timeline says tele. Viewers never saw the false cut.
+
+### 6.4 Releasing frames
+
+Every time a new frame arrives, `drain` releases everything older than `now − delay`:
+
+```swift
+private func drain(now: Double) {
+    let cutoff = now - delay
+    // collect frames of both cameras with pts <= cutoff, sorted by time
+    ...
+    timelineLock.lock()
+    let picks = released.map { camera(at: $0.pts) }
+    if let last = released.last { _onAirCamera = camera(at: last.pts) }   // for the HUD
+    pruneTimeline(before: cutoff)                                         // fold past cuts into baseCamera
+    timelineLock.unlock()
+
+    for (frame, pick) in zip(released, picks) where frame.role == pick {
+        // draw the pitch-speed badge if one is active (Part 11)
+        onVideo?(frame.sb)                                                // → YouTubeStreamer
+    }
+    // audio older than cutoff goes out too, so sound stays in sync with the delayed picture
+}
+```
+
+Frames of the camera that isn't on air at their time are simply dropped. Audio is delayed by the same amount.
+
+### 6.5 How long does the delay need to be?
+
+The delay must cover the furthest back any decision can reach. `AppModel` computes it:
+
+```swift
+var requiredStreamDelay: Double {
+    let d = settings.director
+    let ballInPlayLookback = d.triggerHold + d.cutLeadTime + d.vetoWindow   // 0.5 + 0.3 + 1.5 = 2.3
+    let deadBallLookback = 0.5 * d.settleHold                               // 1.5
+    return max(ballInPlayLookback, deadBallLookback) + 0.3                  // 2.6 s with the defaults
+}
+```
+
+A veto can arrive as late as `vetoWindow` after the decision, and it reaches back to a cut that was itself
+`triggerHold + cutLeadTime` before the decision. Settings warns if the stream delay is shorter.
+
+**If the delay is too short, it degrades gracefully.** Cuts already folded into `baseCamera` can't be undone, so a
+late cut simply takes effect at the release point (a slightly late cut), and a late veto becomes a quick cut back
+(the false alarm flashes on screen briefly). With a delay of **0**, the stream cuts exactly when the director
+decides, like a live TV director with slow reflexes.
+
+### 6.6 Memory
+
+Holding frames costs RAM: delay × fps × 2 cameras, at stream size. At 1080p NV12 a frame is
+1920 × 1080 × 1.5 bytes ≈ 3.1 MB, so 3 s at 30 fps is about 180 frames, about **560 MB**. The pool has an
+allocation cap (`kCVPixelBufferPoolAllocationThresholdKey`); if it's full, new frames are dropped instead of
+growing memory without bound.
+
+---
+
+## Part 7: Sending the stream to YouTube
+
+`YouTubeStreamer` wraps HaishinKit's `RTMPConnection` and `RTMPStream`. HaishinKit normally runs its own camera
+capture, but that can't share our multi-cam session, so the app feeds it frames itself.
+
+- **Encoder:** H.264 High profile, 1080p by default, 6 Mbps, a keyframe at least every 2 s (YouTube wants one every
+  2–4 s), AAC audio at 128 kbps.
+- **Hand-off:** frames are pushed into an `AsyncStream` with room for 90 items (`bufferingNewest(90)`). A single
+  consumer task appends them to HaishinKit in order. If the network is slow and the queue fills, the oldest frames
+  are dropped, so the capture side is never blocked by the network.
+- **Monotonic timestamps:** encoders require timestamps to increase. Right after a camera switch, the new camera's
+  first frame can be a few milliseconds older than the last frame sent, so it's skipped:
+
+  ```swift
+  guard acceptingMedia, pts > lastVideoPTS else { lock.unlock(); return }
+  ```
+
+- **Reconnect:** a watcher task listens for the connection closing. The run loop then reconnects, waiting 2, 4,
+  6… up to 10 seconds between attempts. Recording is completely independent: a dropped stream never affects it.
+- **Audio** is converted from capture buffers into `AVAudioPCMBuffer` + `AVAudioTime` (what HaishinKit's AAC
+  encoder takes), keeping the host-clock timestamp so it stays in sync with video.
+
+---
+
+## Part 8: Staying cool: the thermal governor
+
+Two cameras, two HEVC encoders, an H.264 encoder and Vision, for three hours, possibly in the sun: the phone *will*
+get hot. If it gets too hot, iOS throttles it hard or shuts the camera down. `ThermalGovernor` steps quality down
+before that happens.
+
+### 8.1 Signals
+
+Two sources, and the worse one wins:
+
+- `ProcessInfo.thermalState`: the whole phone (nominal / fair / serious / critical).
+- Each camera's `systemPressureState`: the camera system's own view, which can be worse than the phone's.
+
+The governor re-evaluates every 5 seconds and whenever the pressure changes.
+
+### 8.2 Steps, cheapest first
+
+```swift
+private func nextStep() -> Step? {
+    if !applied.contains(.reduceAnalysis) { return .reduceAnalysis }   // 1. Vision at half rate
+    if !applied.contains(.dimScreen) { return .dimScreen }             // 2. screen brightness ≤ 30%
+    // 3. frame rate, the camera with the higher fps first (zoom on ties): 60 → 30 → 24
+    // 4. resolution, the camera with more pixels first (zoom on ties): e.g. 4K → 1080p → 720p
+}
+```
+
+The order reflects cost to the footage: first things viewers never see, then frame rate (motion is less smooth),
+then resolution (less detail). The zoom camera goes first on ties because the wide shot matters most during plays.
+The minimums (24 fps, 720p by default) are set in Settings.
+
+### 8.3 Timing
+
+- At **serious**: take one step, then wait 45 s to see whether it helped before taking the next.
+- At **critical**: wait only 10 s between steps.
+- **Recovery**: after 3 minutes at nominal (or 10 at fair), undo the most recent step, then wait again. Steps are
+  undone in reverse order.
+
+### 8.4 What a format change does to the files
+
+Changing a camera's format happens live (`MultiCamController.setFormat`), inside a session configuration block.
+Frame-rate changes keep the same file. A **resolution** change starts a new file for that camera, because the
+writer is set up for a fixed frame size and upscaling would waste the savings:
+
+```swift
+let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image))
+if w != current.width || h != current.height {
+    startNewSegment(role: role, width: w, height: h, at: pts, t0: t0, sampleBuffer: sampleBuffer)
+}
+```
+
+The new file (`wide-2.mov`, …) starts its session at that frame's timestamp, so its local time 0 is the moment it
+started. `segments.jsonl` and `switches.json → videoSegments` record which file covers which stretch of the
+shared timeline, and DirectorLab reads a camera's files as one continuous video. Every step is logged to
+`events.jsonl`.
+
+---
+
+## Part 9: External drive and failover
+
+Pro iPhones can write directly to a USB-C SSD.
+
+- **Choosing the folder.** The Files picker returns a *security-scoped URL*: permission to write there that lasts
+  only for that session. The app saves a **bookmark** for it, which can be turned back into a URL (and the
+  permission) after a relaunch, as long as the same drive is plugged in (`StorageLocation`).
+- **Starting.** If the drive is chosen but not available, recording goes to the iPhone with a warning.
+- **Unplugged mid-game.** Two ways to notice: the HUD timer checks every 0.5 s that the recording folder still
+  exists, or a writer fails. Either way, on the next frame `performFailover` runs on the data queue:
+  - new writers for both cameras in `Recordings/<date>-continued/` on the iPhone, continuing the numbering and the
+    timeline (`wide-2.mov`, …);
+  - new logs named `*-continued.jsonl`, with the switches so far repeated so the folder stands alone;
+  - the old writers on the drive are **abandoned, not finished**: finishing would try to write to a missing disk.
+    Their files are still good up to the last 10-second fragment.
+- **Afterwards.** *Recordings › Move to drive* copies the continued files into the drive folder, so DirectorLab
+  sees one game.
+
+---
+
+## Part 10: Scheduled start
+
+iOS only lets an app use the camera while it's on screen. So a scheduled start means "the app sits open on the
+tripod and starts by itself". `GameScheduler.tick()` runs every 0.5 s and moves through phases:
+
+```
+idle ──arm──► standby ──(start − warm-up)──► warmingUp ──(start time)──► fire ──► running/idle
+              cameras off, screen at 5%        cameras on, focus settles   record and/or stream
+```
+
+- Standby turns the cameras off, which saves battery and heat while waiting.
+- Warm-up (3 minutes by default) gives autofocus and exposure time to settle, and the motion baseline time to learn.
+- If the app isn't open at the start time, notifications ask you to open it; it still starts if you're within 15
+  minutes.
+- An optional auto-stop ends recording and streaming after a set number of hours.
+
+---
+
+## Part 11: Pitch radar
+
+The Pocket Radar Smart Coach talks Bluetooth LE but its protocol isn't published. `RadarManager` is both the
+reader and a tool for working the protocol out:
+
+- **Explorer.** Connect to any device, subscribe to every notifying characteristic, read every readable one, and
+  log every byte with host-clock timestamps.
+- **Markers.** While capturing, you type in the speed the radar displayed. `Tools/ble_decode.py` then searches every
+  characteristic, byte offset, number format and scale for the one that matches your markers.
+- **Decoding.** The result is entered in Settings as a `RadarDecoderConfig` (format, offset, scale, prefix, unit,
+  valid range), and `decode(_:)` applies it to each packet. No code change needed.
+- **De-duplication.** Radars repeat a reading in several packets; the same speed within 2 s is ignored.
+
+Each reading is logged to `radar.jsonl` on the shared timeline. On the stream, `addBadge` schedules a "PITCH 72 mph"
+graphic from the reading's host time. Because the badge is drawn when frames are released from the delay buffer,
+it appears at the right moment in the delayed picture. It's drawn only into the buffer's own copy of the frame,
+never into the camera's buffer, so recordings stay clean.
+
+---
+
+## Part 12: Settings
+
+`AppSettings` is one `Codable` struct saved as JSON in `UserDefaults`. Two details:
+
+- **The stream key goes into the Keychain**, not `UserDefaults`, and is blanked out of the JSON copy.
+- **Tolerant decoding.** Each section is decoded separately and falls back to its defaults if missing or changed.
+  A new version that adds a field doesn't wipe your saved settings.
+
+When settings change, `AppModel.settingsChanged` pushes only what changed: director thresholds to the analyzer and
+director (live, mid-game), zoom to the cameras, thermal limits to the governor. Lens or quality changes rebuild the
+camera session, but only when not recording.
+
+---
+
+## Part 13: DirectorLab: the same brain, offline
+
+`Tools/DirectorLabSources` is a Mac command-line tool built from the app's own `BaseballCam/Director` and
+`BaseballCam/Shared` folders (see `project.yml`). It's the same code, not a copy, so what you tune on the Mac is what
+runs on the phone.
+
+- **`analyze`** decodes a video, feeds wide frames to the analyzer at the app's analysis rate, feeds features to
+  the director, and collects decisions exactly as `RecordingSession` does:
+
+  ```swift
+  while let frame = wide.next() {
+      guard frame.t - lastAnalysis >= interval - 0.001 else { continue }
+      lastAnalysis = frame.t
+      let features = analyzer.analyzeWideFrame(pb, time: frame.t)
+      if let d = director.process(features) { collector.add(d) }
+  }
+  ```
+
+  With only a single video, the zoom shot is simulated by cropping (`--fake-tele`).
+- **`retune`** skips the video entirely and replays a saved `analysis.jsonl` through a new `DirectorEngine` with
+  different settings. A whole game takes seconds, which is what makes tuning thresholds practical.
+- **`--render` / `export`** build the switched video from the full-quality files and the switch list: a debug
+  version with an overlay (`program.mov`), or an upload-quality edit (`program-export.mov`). `--live-timing` uses
+  `detectedAt` instead of `t`, to show what a zero-delay stream would have looked like.
+- After a crash, `export` rebuilds the cuts from `switches.jsonl`, applying the `"veto"` lines.
+
+---
+
+## Appendix A: Threads and locks
+
+| Queue | What runs there | Rule |
+|---|---|---|
+| `baseballcam.session` | configuring, starting and stopping the camera session, format and zoom changes | slow calls allowed |
+| `baseballcam.data` | every video and audio frame: recorder, analyzer submit, delay buffer push and drain | must return fast |
+| `baseballcam.analysis` | motion grid, Vision, tracker, `DirectorEngine.process` | may be slow; frames are skipped while busy |
+| main | UI, HUD timer (0.5 s), thermal governor, scheduler, Bluetooth | UI state lives here |
+| per-file JSONL queues | appending log lines | fire and forget |
+| HaishinKit task | encoding and sending | fed through an `AsyncStream` |
+
+Shared state is protected by small locks: `Locked<T>` boxes in `AppModel` (current recording, live program
+camera, delay buffer), `directorLock` around the director (decisions on the analysis queue, manual mode changes
+on main), and `timelineLock` in the delay buffer (cuts added from the analysis queue, read on the data queue).
+
+## Appendix B: Every director setting
+
+All are in `DirectorConfig` and can be changed in Settings or with `directorlab retune --set name=value`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `analysisFPS` | 10 | wide frames analysed per second |
+| `ignoreTopFraction` | 0.2 | top share of the frame ignored (sky, stands, net) |
+| `baselineWindow` | 45 s | how far back the calm baseline looks |
+| `baselineFloor` | 0.004 | lowest allowed baseline |
+| `actionMotionRatio` | 2.5 | motion must be ≥ this × baseline to be hot… |
+| `actionActiveFraction` | 0.03 | …and at least this share of the picture must be changing |
+| `moverSpeed` | 0.10 | frame-widths per second for a person to count as running |
+| `actionMovers` | 2 | this many runners alone is hot |
+| `triggerHold` | 0.5 s | hot this long, without a break, before cutting to wide |
+| `calmMotionRatio` | 1.5 | motion ≤ this × baseline, with nobody running, is calm |
+| `settleHold` | 3 s | calm this long before cutting back to zoom |
+| `minWideDuration` | 5 s | the wide shot stays up at least this long |
+| `minShotDuration` | 2 s | no two automatic cuts closer than this |
+| `cutLeadTime` | 0.3 s | extra back-dating of a cut to wide, before the first hot frame |
+| `vetoWindow` | 1.5 s | how long after a cut to wide a veto is still possible (0 = off) |
+| `vetoCalmHold` | 0.5 s | calm this long inside the window to veto |
+| `restingCamera` | tele | the shot between plays |
+
+Rules of thumb for tuning:
+
+- **Too many false cuts to wide:** raise `actionMotionRatio` or `triggerHold`. With a stream delay, raising
+  `triggerHold` doesn't make cuts later, as long as the delay still covers it (6.5).
+- **Missed plays:** lower `actionMotionRatio` or `actionMovers`, or lower `moverSpeed` if Vision sees the runners
+  but they're far away.
+- **Cutting back too early in plays with pauses:** raise `settleHold`.
+- **Lingering on wide after the play:** lower `settleHold` or `minWideDuration`.
+
+## Appendix C: Glossary
+
+| Term | Meaning |
+|---|---|
+| **Program** | the shot that's "on air" (TV term) |
+| **Wide / tele (zoom)** | the two shots, `CameraRole.wide` and `.tele` |
+| **Resting / action** | the director's two states: between plays, ball in play |
+| **Host clock** | the phone's monotonic clock; every timestamp in the app uses it |
+| **File time, `t0`** | seconds since the first recorded frame (`host − t0`) |
+| **`t` vs `detectedAt`** | where the edit cuts (back-dated) vs when the director decided |
+| **Baseline** | 60th percentile of recent calm motion; "normal" for today's conditions |
+| **Hysteresis** | separate thresholds for entering and leaving a state, to avoid flicker |
+| **Veto** | cancelling a cut to wide that turned out to be a false alarm |
+| **Hardware cost** | iOS's estimate of the multi-cam budget used (≤ 1.0 required) |
+| **Tier** | a resolution × frame-rate combination, e.g. 4K30 |
+| **Segment** | one video file of a camera's recording (new file after a resolution change) |
+| **Fragment** | a 10-second piece inside a `.mov`, so a crashed file stays playable |
+| **EDL** | edit decision list: which camera to use for which stretch of time |
+| **RTMP** | the protocol used to push a live stream to YouTube |
+| **NV12 / luma** | the camera's pixel format; the brightness plane the motion detector reads |
