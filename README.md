@@ -21,7 +21,9 @@ In Xcode, open **BaseballCam target › Signing & Capabilities**, choose your Te
 the bundle identifier if it's taken. Then build to your phone. Xcode fetches
 [HaishinKit](https://github.com/HaishinKit/HaishinKit.swift) (RTMP streaming) via Swift Package Manager.
 
-> This code was written without access to a Mac, so expect a few small compile fixes on the first build.
+**CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app (unsigned) and DirectorLab on every push and
+pull request on a macOS runner. It also runs DirectorLab end to end on a generated test video and tests
+`ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
 
 ## Using it
 
@@ -309,7 +311,7 @@ BaseballCam/
 Tools/
   directorlab     build-and-run wrapper
   ble_decode.py   finds the radar's speed encoding from a Bluetooth capture
-  DirectorLab/    Mac tool: video replay, retuning, program rendering
+  DirectorLabSources/  Mac tool: video replay, retuning, program rendering
 ```
 
 Pipeline: every frame from both cameras and the mic arrives on one serial queue (`MultiCamController.dataQueue`).
