@@ -75,14 +75,79 @@ final class FrameSource {
     }
 }
 
+/// One file of a camera's recording and where it sits on the shared timeline.
+struct SegmentRef {
+    var url: URL
+    /// Timeline time of the file's local time 0.
+    var start: Double
+}
+
+/// A camera's recording as a list of files (a new file starts whenever the app changed the
+/// camera's resolution because the phone got hot). A plain video is a one-file sequence.
+typealias VideoSequence = [SegmentRef]
+
+func singleFile(_ url: URL) -> VideoSequence { [SegmentRef(url: url, start: 0)] }
+
+/// Reads a VideoSequence as one continuous video on the shared timeline.
+final class SegmentedSource {
+    let url: URL
+    let fps: Double
+    let duration: Double
+    /// Size of the first file's frames (later files may be smaller; consumers scale per frame).
+    let size: CGSize
+
+    private var sources: [(source: FrameSource, offset: Double)]
+    private var index = 0
+
+    static func open(_ sequence: VideoSequence, start: Double = 0, length: Double? = nil,
+                     maxWidth: CGFloat = 1920) async throws -> SegmentedSource {
+        guard !sequence.isEmpty else { throw LabError("empty video sequence") }
+        let sorted = sequence.sorted { $0.start < $1.start }
+        let end = length.map { start + $0 }
+        var sources: [(FrameSource, Double)] = []
+        var totalDuration = 0.0
+        for (i, segment) in sorted.enumerated() {
+            let nextStart = i + 1 < sorted.count ? sorted[i + 1].start : Double.infinity
+            // Skip files entirely outside the requested range.
+            if nextStart <= start { continue }
+            if let end, segment.start >= end { break }
+            let localStart = max(0, start - segment.start)
+            let localLength = end.map { max(0, $0 - segment.start - localStart) }
+            let source = try await FrameSource.open(segment.url, start: localStart, length: localLength, maxWidth: maxWidth)
+            sources.append((source, segment.start))
+            totalDuration = max(totalDuration, segment.start + source.duration)
+        }
+        guard let first = sources.first?.0 else { throw LabError("nothing to read in the requested time range") }
+        return SegmentedSource(url: sorted[0].url, fps: first.fps, duration: totalDuration, size: first.size, sources: sources)
+    }
+
+    private init(url: URL, fps: Double, duration: Double, size: CGSize, sources: [(FrameSource, Double)]) {
+        self.url = url
+        self.fps = fps
+        self.duration = duration
+        self.size = size
+        self.sources = sources.map { (source: $0.0, offset: $0.1) }
+    }
+
+    func next() -> (t: Double, image: CIImage)? {
+        while index < sources.count {
+            if let frame = sources[index].source.next() {
+                return (frame.t + sources[index].offset, frame.image)
+            }
+            index += 1
+        }
+        return nil
+    }
+}
+
 /// Keeps a second video (the real tele file) in step with the wide timeline.
 final class SyncedSource {
-    private let source: FrameSource
+    private let source: SegmentedSource
     private var current: (t: Double, image: CIImage)?
     private var upcoming: (t: Double, image: CIImage)?
     private var finished = false
 
-    init(_ source: FrameSource) { self.source = source }
+    init(_ source: SegmentedSource) { self.source = source }
 
     /// Latest frame at or before `t`.
     func image(at t: Double) -> CIImage? {

@@ -46,6 +46,11 @@ final class AppModel: NSObject, ObservableObject {
 
     let camera = MultiCamController()
     let radar = RadarManager()
+    private(set) lazy var governor = ThermalGovernor(camera: camera)
+    /// Current format per camera, e.g. [.wide: 4K30, .tele: 1080p30] (changes when hot).
+    @Published private(set) var cameraTiers: [CameraRole: FormatTier] = [:]
+    @Published private(set) var thermalSteps: [String] = []
+    private var analysisReduced = false
 
     // MARK: Pipeline (non-main)
 
@@ -72,7 +77,22 @@ final class AppModel: NSObject, ObservableObject {
 
         camera.delegate = self
         camera.onSystemPressureChange = { [weak self] level in
-            DispatchQueue.main.async { self?.pressure = level }
+            DispatchQueue.main.async {
+                self?.pressure = level
+                self?.governor.updatePressure(level)
+            }
+        }
+        governor.settings = settings.thermal
+        governor.setReducedAnalysis = { [weak self] reduced in
+            self?.analysisReduced = reduced
+            self?.applyAnalyzerConfig()
+        }
+        governor.onChange = { [weak self] message, steps in
+            guard let self else { return }
+            self.lastMessage = message
+            self.thermalSteps = steps.map(\.description)
+            self.cameraTiers = self.camera.currentTiers
+            self.recording.get()?.recordEvent(kind: "thermal", message: message, tiers: self.camera.currentTiers)
         }
         camera.onRuntimeError = { [weak self] error in
             DispatchQueue.main.async { self?.lastMessage = "Camera error: \(error.localizedDescription)" }
@@ -107,6 +127,7 @@ final class AppModel: NSObject, ObservableObject {
         let quality = settings.quality
         let wideZoom = settings.wideZoom
         let teleZoom = settings.teleZoom
+        DispatchQueue.main.async { self.governor.reset() } // touches UIScreen: main thread only
         camera.sessionQueue.async {
             do {
                 let config = try self.camera.configure(wideLens: wideLens, quality: quality)
@@ -169,14 +190,15 @@ final class AppModel: NSObject, ObservableObject {
             }
             let fps = configuration?.format.fps ?? 30
             let stream = settings.stream
-            if stream.delaySeconds > 0 {
-                let buffer = StreamDelayBuffer(delay: stream.delaySeconds, width: stream.width, height: stream.height,
-                                               fps: fps, initialCamera: liveProgram.get())
-                let streamer = self.streamer
-                buffer.onVideo = { streamer.appendVideo($0) }
-                buffer.onAudio = { streamer.appendAudio($0, when: $1) }
-                delayBuffer.set(buffer)
-            }
+            // Always go through the buffer (even with 0 s delay): it scales both cameras to the
+            // stream size, so the encoder never sees a size change, e.g. after a thermal step-down
+            // leaves the two cameras at different resolutions.
+            let buffer = StreamDelayBuffer(delay: max(0, stream.delaySeconds), width: stream.width, height: stream.height,
+                                           fps: fps, initialCamera: liveProgram.get())
+            let streamer = self.streamer
+            buffer.onVideo = { streamer.appendVideo($0) }
+            buffer.onAudio = { streamer.appendAudio($0, when: $1) }
+            delayBuffer.set(buffer)
             streamer.start(settings: stream, fps: fps)
             UIApplication.shared.isIdleTimerDisabled = true
         default:
@@ -255,16 +277,23 @@ final class AppModel: NSObject, ObservableObject {
         settings.save()
         if settings.radar != old.radar { radar.settings = settings.radar }
         if settings.director != old.director {
-            let config = settings.director
-            analyzer.config = config
-            directorLock.lock(); director.config = config; directorLock.unlock()
+            applyAnalyzerConfig()
+            directorLock.lock(); director.config = settings.director; directorLock.unlock()
         }
+        if settings.thermal != old.thermal { governor.settings = settings.thermal }
         if settings.wideZoom != old.wideZoom { camera.setZoom(CGFloat(settings.wideZoom), for: .wide) }
         if settings.teleZoom != old.teleZoom { camera.setZoom(CGFloat(settings.teleZoom), for: .tele) }
         if (settings.wideLens != old.wideLens || settings.quality != old.quality) && !isRecording {
             configuration = nil
             configureCamera()
         }
+    }
+
+    /// The analyzer uses the director settings, at half rate while the phone is hot.
+    private func applyAnalyzerConfig() {
+        var config = settings.director
+        if analysisReduced { config.analysisFPS = max(2, config.analysisFPS / 2) }
+        analyzer.config = config
     }
 
     // MARK: - HUD
@@ -274,6 +303,7 @@ final class AppModel: NSObject, ObservableObject {
         onAirCamera = delayBuffer.get()?.onAirCamera
         droppedFrames = DropCounter.shared.snapshot()
         thermal = ProcessInfo.processInfo.thermalState
+        cameraTiers = camera.currentTiers
         if let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
            let bytes = values.volumeAvailableCapacityForImportantUsage {
             freeSpaceGB = Double(bytes) / 1_000_000_000
