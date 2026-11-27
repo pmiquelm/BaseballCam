@@ -48,11 +48,12 @@ The lowest frame rate and resolution are set in Settings. After 3 minutes at *no
 it undoes one step at a time in reverse order. The HUD shows each camera's current format in orange while
 reduced. Every change is logged to `events.jsonl` with its time on the video timeline.
 
-**Each camera still records one continuous file.** When a camera's resolution drops, its frames are scaled back up
-to the file's original size. Lowering the frame rate saves heat in the camera, the encoder and the analysis.
-Lowering the resolution saves heat in the camera sensor and image processing, but the file encoder keeps running
-at the original size. *Test this on the phone:* if mid-file scaling fails on some iPhone, the alternative is to
-start a new file at each resolution change.
+**Frame-rate drops stay in the same file. A resolution drop starts a new file** for that camera, for example
+`wide.mov` (4K) and then `wide-2.mov` (1080p). The footage is stored at its real size, never upscaled, so you get the
+full heat and storage savings. All files sit on the shared timeline: file-local time 0 of `wide-2.mov` is the moment
+it started. `segments.jsonl` (crash-safe) and `switches.json` → `videoSegments` list which file covers which stretch
+of time. DirectorLab (`analyze`, `retune --render`, `export`) reads each camera's files as one continuous video. The
+upload export comes out seamless, at the size of the first file.
 
 Shade and airflow still matter most. Keep the phone out of direct sun (a white cover helps), don't use a thick
 case, and power it with a cable rather than a battery pack strapped to it.
@@ -76,15 +77,16 @@ Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
 
 | File | Contents |
 |---|---|
-| `wide.mov` | Full-length wide camera (HEVC + mic audio) |
-| `tele.mov` | Full-length zoom camera (HEVC + mic audio) |
+| `wide.mov` | Full-length wide camera (HEVC + mic audio). Followed by `wide-2.mov`… if the phone got hot and its resolution dropped |
+| `tele.mov` | Full-length zoom camera (HEVC + mic audio). Followed by `tele-2.mov`… likewise |
+| `segments.jsonl` | Which file covers which part of the timeline (crash-safe) |
 | `switches.json` | Final switch list and segments (written when you stop) |
 | `switches.jsonl` | The same switch events, written as they happen. This survives a crash. |
 | `analysis.jsonl` | Vision and motion features for every analysed frame (≈10/s), for tuning the director offline |
 | `radar.jsonl` | Pitch speeds from the radar gun, if one is connected |
 | `session.json` | Devices, format, hardware cost, director settings |
 
-**Both videos share one timeline.** Their sessions start at the same host-clock instant, so
+**All video files share one timeline.** Their sessions start at the same host-clock instant, so
 `t = 12.5 s` in `wide.mov` is the same moment as `t = 12.5 s` in `tele.mov`. The files are
 written in 10-second fragments, so a crash or dead battery loses at most the last few seconds.
 

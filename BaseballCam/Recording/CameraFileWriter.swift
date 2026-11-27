@@ -9,6 +9,9 @@ import VideoToolbox
 final class CameraFileWriter {
     let role: CameraRole
     let url: URL
+    /// The file's frame size. Frames of another size need a new file (see RecordingSession).
+    let width: Int32
+    let height: Int32
 
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
@@ -24,6 +27,8 @@ final class CameraFileWriter {
          recommendedVideoSettings: [String: Any]?, audioSettings: [String: Any]?) throws {
         self.role = role
         self.url = url
+        self.width = width
+        self.height = height
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         // Fragmented writing: if the app crashes or the phone dies in the 7th inning,
         // everything up to the last fragment is still playable.
@@ -45,9 +50,6 @@ final class CameraFileWriter {
                 ] as [String: Any],
             ]
         }
-        // If the thermal governor lowers this camera's resolution mid-game, frames are scaled
-        // back to the file's size so the recording stays one continuous file.
-        settings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
         videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
