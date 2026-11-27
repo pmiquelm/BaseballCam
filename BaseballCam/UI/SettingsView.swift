@@ -9,6 +9,7 @@ struct SettingsView: View {
             Form {
                 streamSection
                 cameraSection
+                StorageSettingsSection(storage: model.storage)
                 directorSection
                 RadarSettingsSection()
                 infoSection

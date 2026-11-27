@@ -13,6 +13,8 @@ struct AppSettings: Codable, Equatable {
     var radar = RadarSettings()
     var thermal = ThermalGovernor.Settings()
     var schedule = ScheduleSettings()
+    /// Record to the external drive folder chosen in Settings (falls back to the iPhone if it's not plugged in).
+    var recordToDrive = false
 
     init() {}
 
@@ -33,6 +35,7 @@ struct AppSettings: Codable, Equatable {
         radar = value(.radar, d.radar)
         thermal = value(.thermal, d.thermal)
         schedule = value(.schedule, d.schedule)
+        recordToDrive = value(.recordToDrive, d.recordToDrive)
     }
 
     private static let defaults = AppSettings()

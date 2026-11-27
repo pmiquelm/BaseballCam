@@ -89,10 +89,12 @@ final class JSONLWriter {
     }
 
     func write<T: Encodable>(_ value: T) {
-        guard let data = try? encoder.encode(value) else { return }
+        guard var data = try? encoder.encode(value) else { return }
+        data.append(0x0A)
         queue.async { [handle] in
-            handle?.write(data)
-            handle?.write(Data([0x0A]))
+            // The throwing API: the old write(_:) raises an Objective-C exception (a crash)
+            // when the file's drive has been unplugged.
+            try? handle?.write(contentsOf: data)
         }
     }
 
