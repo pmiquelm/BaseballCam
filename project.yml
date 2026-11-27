@@ -46,7 +46,7 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
-      - path: Tools/DirectorLab
+      - path: Tools/DirectorLabSources
       - path: BaseballCam/Director
       - path: BaseballCam/Shared
     settings:

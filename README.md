@@ -309,7 +309,7 @@ BaseballCam/
 Tools/
   directorlab     build-and-run wrapper
   ble_decode.py   finds the radar's speed encoding from a Bluetooth capture
-  DirectorLab/    Mac tool: video replay, retuning, program rendering
+  DirectorLabSources/  Mac tool: video replay, retuning, program rendering
 ```
 
 Pipeline: every frame from both cameras and the mic arrives on one serial queue (`MultiCamController.dataQueue`).
