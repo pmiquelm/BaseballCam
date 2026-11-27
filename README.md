@@ -167,6 +167,29 @@ written in 10-second fragments, so a crash or dead battery loses at most the las
 
 ## How the auto director works
 
+### Who is who (no setup)
+
+The analyzer also works out who each person is, with nothing to mark by hand (`RoleClassifier`):
+
+1. **It learns the field.** Between plays, when nobody is running, the biggest person standing still is in the group
+   at home plate (the catcher, umpire and batter are the people nearest the camera), so their feet are home plate.
+   The biggest other person standing still further up the frame, roughly in line with the plate, is the pitcher,
+   and their feet are the mound. Both are running averages over about 30 still frames, a few seconds of a game,
+   and keep adapting slowly.
+2. **It assigns roles.** At the plate: the crouched person nearest the plate is the catcher, the biggest one right
+   behind the catcher is the umpire, and the one standing beside the plate is the batter (hands held up together
+   helps). The person on the mound is the pitcher. Everyone else is a runner while running, otherwise a fielder.
+   *Crouched* and *hands up* come from Vision's body-pose detection (the knee angle and the wrists); without a
+   visible leg, a box about as wide as it is tall counts as crouched.
+3. **Roles stick to the person.** The tracker keeps an id per person, and the role stays with that id, so the batter
+   is still the batter while running to first. It moves to someone else only after about a second of consistent
+   disagreement, for example when the next batter steps in.
+
+Roles are logged with every frame (`scene` in `analysis.jsonl`: plate, mound, who's there, the batter's speed).
+**The director doesn't use them to switch yet.** The next step is to try the batter running as a ball-in-play
+trigger, and to ignore the pitcher, catcher and umpire's movement between pitches. Turn it off in Settings
+(*Identify players*) to skip the body-pose analysis.
+
 `FrameAnalyzer` runs on wide-camera frames, throttled to 10 per second, off the capture thread:
 
 - **Motion:** frame-differencing on a 96×54 luma grid. The top 20% of the frame (sky, stands) is ignored.
@@ -301,6 +324,9 @@ looks at. Which camera is on air is drawn on top of it:
 - **People:** a box around everyone Vision finds. Orange with *RUNNING 3.2* (body heights per second) when they
   count as running, white with their speed when tracked but slower, dashed grey while too new to measure.
   The top band the director ignores is shaded.
+- **Who is who:** each box is labeled PITCHER, CATCHER, UMPIRE, BATTER, RUNNER or fielder, in its own colour, with a
+  stick figure from Vision's body-pose detection. A batter running to first reads *BATTER RUNNING 4.1*. Home plate
+  (◆) and the mound (●) are marked where the app learned them, and the *Players* row lists who it found.
 - **Top left, why this camera:** the reason in words, with the numbers the director saw when it decided. For example
   *BALL IN PLAY: PLAYERS RUNNING, 3 people running faster than 1.5 body heights/s (trigger: 2) for 0.5 s*, or
   *PLAY OVER, calm for 3.0 s… the play lasted 9 s*. Below that: how long it's been on air, how far the cut was

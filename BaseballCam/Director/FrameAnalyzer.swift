@@ -29,6 +29,9 @@ struct FrameFeatures: Codable {
     /// Every person box and its tracked speed. Only logged when `FrameAnalyzer.recordBoxes` is on
     /// (DirectorLab, for its debug overlay); nil in the app's recordings.
     var personBoxes: [PersonBox]? = nil
+    /// Learned home plate and mound, and which roles are on the field (see RoleClassifier).
+    /// nil when role identification is off, and in recordings from older versions.
+    var scene: SceneFeatures? = nil
 }
 
 /// One detected person, for DirectorLab's debug overlay.
@@ -42,6 +45,12 @@ struct PersonBox: Codable {
     var h: Double
     /// Body heights per second; nil until the person has been tracked long enough to measure.
     var speed: Double?
+    /// PlayerRole raw value ("P", "C", "U", "B", "R", "F"); nil when role identification is off.
+    var role: String? = nil
+    /// Body pose: knees bent like a catcher's.
+    var crouched: Bool? = nil
+    /// Body pose joints (BodyPose.jointNames order), x,y pairs, normalised, top-left origin; -1 = not seen.
+    var joints: [Double]? = nil
 }
 
 /// Cheap frame-differencing motion detector on a downsampled luma grid.
@@ -203,6 +212,8 @@ final class FrameAnalyzer {
         r.upperBodyOnly = false
         return r
     }()
+    private let poseRequest = VNDetectHumanBodyPoseRequest()
+    private let roles = RoleClassifier()
 
     private let lock = NSLock()
     private var busy = false
@@ -262,6 +273,7 @@ final class FrameAnalyzer {
             self.wideGrid.reset()
             self.teleGrid.reset()
             self.tracker.reset()
+            self.roles.reset()
         }
     }
 
@@ -279,26 +291,46 @@ final class FrameAnalyzer {
         let grid = wideGrid.update(with: pixelBuffer)
 
         var boxes: [CGRect] = []
+        var poseObservations: [VNHumanBodyPoseObservation] = []
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         do {
-            try handler.perform([humanRequest])
+            try handler.perform(config.identifyRoles ? [humanRequest, poseRequest] : [humanRequest])
             boxes = (humanRequest.results ?? [])
                 .filter { $0.confidence > 0.3 }
                 .map(\.boundingBox)
                 // Ignore detections in the top band (stands) — Vision y is bottom-up.
                 .filter { $0.midY < 1 - config.ignoreTopFraction }
+            if config.identifyRoles { poseObservations = poseRequest.results ?? [] }
         } catch {
             // Vision failure just means "no people" for this frame.
         }
 
         let w = Double(CVPixelBufferGetWidth(pixelBuffer))
         let h = Double(CVPixelBufferGetHeight(pixelBuffer))
-        let tracked = tracker.update(boxes: boxes, time: time, aspect: w / max(h, 1))
+        let aspect = w / max(h, 1)
+        let tracked = tracker.update(boxes: boxes, time: time, aspect: aspect)
         let speeds = tracked.compactMap { $0.speed }
+
+        // Who is who: pose per box, then roles.
+        var people = zip(boxes, tracked).map { box, track in
+            PersonObservation(id: track.id, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height),
+                              speed: track.speed, pose: nil)
+        }
+        var playerRoles: [PlayerRole]?
+        var scene: SceneFeatures?
+        if config.identifyRoles {
+            Self.attach(poseObservations, to: &people, aspect: aspect)
+            let r = roles.classify(people, time: time, aspect: aspect, runnerSpeed: config.runnerSpeed)
+            playerRoles = r
+            scene = roles.scene(people, roles: r)
+        }
+
         func round4(_ v: CGFloat) -> Double { (Double(v) * 10_000).rounded() / 10_000 }
-        let personBoxes: [PersonBox]? = recordBoxes ? zip(boxes, tracked).map { box, track in
-            PersonBox(id: track.id, x: round4(box.minX), y: round4(1 - box.maxY), w: round4(box.width), h: round4(box.height),
-                      speed: track.speed.map { ($0 * 100).rounded() / 100 })
+        let personBoxes: [PersonBox]? = recordBoxes ? people.enumerated().map { i, p in
+            PersonBox(id: p.id, x: round4(p.box.minX), y: round4(p.box.minY), w: round4(p.box.width), h: round4(p.box.height),
+                      speed: p.speed.map { ($0 * 100).rounded() / 100 },
+                      role: playerRoles?[i].rawValue, crouched: p.pose.map { $0.crouched },
+                      joints: p.pose.map { $0.joints.map { ($0 * 1000).rounded() / 1000 } })
         } : nil
 
         lock.lock()
@@ -315,8 +347,71 @@ final class FrameAnalyzer {
             maxPersonSpeed: speeds.max() ?? 0,
             brightnessShift: grid.brightnessShift,
             globalChange: grid.activeFraction > config.globalChangeFraction,
-            personBoxes: personBoxes
+            personBoxes: personBoxes,
+            scene: scene
         )
         return features
+    }
+
+    // MARK: - Body pose
+
+    /// Gives each person the body pose whose joints fall mostly inside their box.
+    private static func attach(_ observations: [VNHumanBodyPoseObservation], to people: inout [PersonObservation], aspect: Double) {
+        var taken = Set<Int>()
+        for obs in observations {
+            guard let pose = bodyPose(obs, aspect: aspect) else { continue }
+            var points: [CGPoint] = []
+            for i in stride(from: 0, to: pose.joints.count, by: 2) where pose.joints[i] >= 0 {
+                points.append(CGPoint(x: pose.joints[i], y: pose.joints[i + 1]))
+            }
+            guard points.count >= 4 else { continue }
+            var best: (index: Int, inside: Int)?
+            for (i, p) in people.enumerated() where !taken.contains(i) {
+                let inside = points.filter { p.box.insetBy(dx: -0.01, dy: -0.01).contains($0) }.count
+                if inside * 2 >= points.count, inside > (best?.inside ?? 0) { best = (index: i, inside: inside) }
+            }
+            if let best {
+                people[best.index].pose = pose
+                taken.insert(best.index)
+            }
+        }
+    }
+
+    private static func bodyPose(_ obs: VNHumanBodyPoseObservation, aspect: Double) -> BodyPose? {
+        guard let points = try? obs.recognizedPoints(.all) else { return nil }
+        typealias J = VNHumanBodyPoseObservation.JointName
+        /// Top-left origin, normalised.
+        func p(_ j: J) -> CGPoint? {
+            guard let r = points[j], r.confidence > 0.3 else { return nil }
+            return CGPoint(x: r.location.x, y: 1 - r.location.y)
+        }
+        let order: [J] = [.nose, .neck, .rightShoulder, .rightElbow, .rightWrist, .leftShoulder, .leftElbow, .leftWrist,
+                          .root, .rightHip, .rightKnee, .rightAnkle, .leftHip, .leftKnee, .leftAnkle]
+        var joints: [Double] = []
+        for j in order {
+            if let q = p(j) { joints += [Double(q.x), Double(q.y)] } else { joints += [-1, -1] }
+        }
+
+        /// Angle at `b` between a and c, in degrees, with x scaled so angles are true to life.
+        func angle(_ a: CGPoint?, _ b: CGPoint?, _ c: CGPoint?) -> Double? {
+            guard let a, let b, let c else { return nil }
+            let v1 = (x: Double(a.x - b.x) * aspect, y: Double(a.y - b.y))
+            let v2 = (x: Double(c.x - b.x) * aspect, y: Double(c.y - b.y))
+            let n = hypot(v1.x, v1.y) * hypot(v2.x, v2.y)
+            guard n > 0 else { return nil }
+            return acos(max(-1, min(1, (v1.x * v2.x + v1.y * v2.y) / n))) * 180 / .pi
+        }
+        let knees = [angle(p(.rightHip), p(.rightKnee), p(.rightAnkle)), angle(p(.leftHip), p(.leftKnee), p(.leftAnkle))]
+            .compactMap { $0 }
+
+        // Hands together at chest height or above (y grows downwards).
+        var handsHigh = false
+        if let lw = p(.leftWrist), let rw = p(.rightWrist), let neck = p(.neck), let root = p(.root) {
+            let torso = Double(root.y - neck.y)
+            let chest = Double(neck.y) + 0.4 * torso
+            let together = hypot(Double(lw.x - rw.x) * aspect, Double(lw.y - rw.y)) < 0.6 * torso
+            handsHigh = torso > 0 && together && Double(max(lw.y, rw.y)) < chest
+        }
+        return BodyPose(kneeAngle: knees.min(), handsHigh: handsHigh, joints: joints)
     }
 }

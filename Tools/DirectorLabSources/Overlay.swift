@@ -35,6 +35,7 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         let hold = why?.hotFor ?? config.triggerHold
         var detail = String(format: "%@ running faster than %.1f body heights/s (trigger: %d) for %.1f s",
                             movers, config.runnerSpeed, config.actionMovers, hold)
+        if let speed = f?.scene?.batterSpeed, speed >= config.runnerSpeed { detail += ", including the batter" }
         if let ratio = why?.ratio { detail += String(format: " · motion %.1f× baseline", ratio) }
         return ("BALL IN PLAY: PLAYERS RUNNING", detail)
     case "ballInPlay:motion":
@@ -117,7 +118,7 @@ final class OverlayPainter {
     private enum Layout {
         static let margin: CGFloat = 24
         static let border: CGFloat = 8
-        static let panelHeight: CGFloat = 196
+        static let panelHeight: CGFloat = 232
         static let timelineHeight: CGFloat = 78
         static let window: Double = 10
     }
@@ -210,25 +211,92 @@ final class OverlayPainter {
                 size: 22, fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.zoom)
         }
 
-        // People: orange = counts as running, white = tracked, dashed grey = too new to measure.
+        // The field layout the role classifier learned on its own.
+        if let scene = currentLine(at: f.t)?.features.scene {
+            let need = RoleClassifier.samplesNeeded
+            if let plate = scene.plate {
+                let c = CGPoint(x: vr.minX + plate.x * vr.width, y: vr.maxY - plate.y * vr.height)
+                let d = 12 * scale
+                let diamond = CGMutablePath()
+                diamond.move(to: CGPoint(x: c.x, y: c.y + d)); diamond.addLine(to: CGPoint(x: c.x + d, y: c.y))
+                diamond.addLine(to: CGPoint(x: c.x, y: c.y - d)); diamond.addLine(to: CGPoint(x: c.x - d, y: c.y)); diamond.closeSubpath()
+                fill(diamond, Palette.white)
+                tag(scene.plateSamples >= need ? "home plate (learned)" : "home plate? learning \(scene.plateSamples)/\(need)",
+                    x: c.x + 16 * scale, top: c.y - 12 * scale, size: 14, fg: Palette.white, bg: Palette.panel)
+            }
+            if let mound = scene.mound {
+                let c = CGPoint(x: vr.minX + mound.x * vr.width, y: vr.maxY - mound.y * vr.height)
+                ctx.setFillColor(Palette.white)
+                ctx.fillEllipse(in: CGRect(x: c.x - 9 * scale, y: c.y - 9 * scale, width: 18 * scale, height: 18 * scale))
+                tag(scene.moundSamples >= need ? "mound (learned)" : "mound? learning \(scene.moundSamples)/\(need)",
+                    x: c.x + 14 * scale, top: c.y - 10 * scale, size: 14, fg: Palette.white, bg: Palette.panel)
+            }
+        }
+
+        // People: box and stick figure in the role's colour; thick when they count as running.
         for b in boxes(at: f.t) {
             let r = px(b.x, b.y, b.w, b.h)
-            if let speed = b.speed, speed >= config.runnerSpeed {
-                ctx.setStrokeColor(Palette.hot); ctx.setLineWidth(4 * scale)
-                ctx.stroke(r)
-                tag(String(format: "RUNNING %.1f", speed), x: r.minX, top: r.maxY, size: 16,
-                    fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.hot)
-            } else if let speed = b.speed {
-                ctx.setStrokeColor(Palette.white.copy(alpha: 0.75) ?? Palette.white); ctx.setLineWidth(2 * scale)
-                ctx.stroke(r)
-                tag(String(format: "%.1f", speed), x: r.minX, top: r.maxY, size: 14, fg: Palette.white, bg: Palette.panel)
-            } else {
+            let role = b.role.flatMap(PlayerRole.init(rawValue:))
+            let running = (b.speed ?? 0) >= config.runnerSpeed
+            let color = Self.roleColor(role, running: running)
+
+            if let joints = b.joints {
+                func point(_ i: Int) -> CGPoint? {
+                    guard joints.count > i * 2 + 1, joints[i * 2] >= 0 else { return nil }
+                    return CGPoint(x: vr.minX + CGFloat(joints[i * 2]) * vr.width, y: vr.maxY - CGFloat(joints[i * 2 + 1]) * vr.height)
+                }
+                ctx.setStrokeColor(color.copy(alpha: 0.9) ?? color); ctx.setLineWidth(2.5 * scale)
+                for (i, j) in BodyPose.bones {
+                    guard let p = point(i), let q = point(j) else { continue }
+                    ctx.move(to: p); ctx.addLine(to: q)
+                }
+                ctx.strokePath()
+            }
+
+            if b.speed == nil && role == nil {
+                // Too new to measure.
                 ctx.setStrokeColor(Palette.gray.copy(alpha: 0.7) ?? Palette.gray); ctx.setLineWidth(1.5 * scale)
                 ctx.setLineDash(phase: 0, lengths: [6 * scale, 5 * scale])
                 ctx.stroke(r)
                 ctx.setLineDash(phase: 0, lengths: [])
+                continue
             }
+            ctx.setStrokeColor(color); ctx.setLineWidth((running ? 4 : (role?.isFixed == true ? 3 : 2)) * scale)
+            ctx.stroke(r)
+
+            var label = role?.label ?? ""
+            if b.crouched == true, role == .catcher || role == .umpire || role == nil { label += label.isEmpty ? "crouched" : " · crouched" }
+            if let speed = b.speed {
+                if running {
+                    label = role == .runner || role == nil ? String(format: "RUNNING %.1f", speed)
+                        : String(format: "%@ RUNNING %.1f", role!.label, speed)
+                } else if role == nil || role == .fielder {
+                    label += String(format: " %.1f", speed)
+                }
+            }
+            let fixed = role?.isFixed == true || running
+            tag(label.trimmingCharacters(in: .whitespaces), x: r.minX, top: r.maxY, size: fixed ? 16 : 14,
+                fg: fixed ? CGColor(red: 0, green: 0, blue: 0, alpha: 1) : Palette.white, bg: fixed ? color : Palette.panel)
         }
+    }
+
+    static func roleColor(_ role: PlayerRole?, running: Bool) -> CGColor {
+        switch role {
+        case .pitcher: return Palette.green
+        case .catcher: return CGColor(red: 0.78, green: 0.5, blue: 1.0, alpha: 1)
+        case .umpire: return CGColor(red: 0.75, green: 0.8, blue: 0.9, alpha: 1)
+        case .batter: return Palette.yellow
+        case .runner: return Palette.hot
+        case .fielder, .none: return running ? Palette.hot : (Palette.white.copy(alpha: 0.75) ?? Palette.white)
+        }
+    }
+
+    /// The analysis line in effect at `t`.
+    private func currentLine(at t: Double) -> AnalysisLine? {
+        let lines = timeline.analysis
+        let next = firstIndex(atOrAfter: t + 1e-9, in: lines)
+        guard next > 0, t - lines[next - 1].t < 0.5 else { return nil }
+        return lines[next - 1]
     }
 
     /// Person boxes at time `t`, moved smoothly between analysed frames (same tracker id).
@@ -247,6 +315,9 @@ final class OverlayPainter {
             var out = box
             out.x = lerp(box.x, other.x); out.y = lerp(box.y, other.y)
             out.w = lerp(box.w, other.w); out.h = lerp(box.h, other.h)
+            if let ja = box.joints, let jb = other.joints, ja.count == jb.count {
+                out.joints = zip(ja, jb).map { p, q in p < 0 || q < 0 ? p : lerp(p, q) }
+            }
             return out
         }
     }
@@ -387,6 +458,30 @@ final class OverlayPainter {
             }
         }
         y += 36
+
+        // Who is who.
+        label("Players", x: x, top: y)
+        if let scene = feat.scene {
+            let need = RoleClassifier.samplesNeeded
+            if scene.plateSamples < need || scene.moundSamples < need {
+                text("learning where home plate (\(min(scene.plateSamples, need))/\(need)) and the mound (\(min(scene.moundSamples, need))/\(need)) are, from still frames between plays",
+                     x: x + 130, top: y, size: 20, color: Palette.gray)
+            } else {
+                var cx = x + 130
+                let present: [(PlayerRole, Bool, Double?)] = [(.pitcher, scene.pitcher, scene.pitcherSpeed), (.catcher, scene.catcher, nil),
+                                                              (.umpire, scene.umpire, nil), (.batter, scene.batter, scene.batterSpeed)]
+                for (role, here, speed) in present {
+                    var s = (here ? "✓ " : "– ") + role.label.lowercased()
+                    let running = here && (speed ?? 0) >= config.runnerSpeed
+                    if running, let speed { s += String(format: " RUNNING %.1f", speed) }
+                    cx += text(s + "    ", x: cx, top: y, size: 22,
+                               color: here ? Self.roleColor(role, running: false) : Palette.dim, bold: running)
+                }
+            }
+        } else {
+            text("off (identifyRoles), or not in this analysis", x: x + 130, top: y, size: 20, color: Palette.gray)
+        }
+        y += 34
 
         // What is holding things back / ignored frames.
         if let why, why.ignored {

@@ -764,7 +764,57 @@ delayed stream.
 Every analysed frame is also written to `analysis.jsonl` with the director's state and program camera, which is
 what makes offline retuning possible.
 
-### 4.14 Known weaknesses
+### 4.14 Who is who: `RoleClassifier`
+
+The analyzer also labels each tracked person as pitcher, catcher, umpire, batter, runner or fielder, without any
+setup. A fixed camera behind home plate makes this mostly a question of *where* someone is, plus a little body pose.
+
+**Learning the field.** Only frames where nobody is running are used:
+
+```swift
+let still = people.filter { ($0.speed ?? .infinity) < 0.6 }          // standing still, speed known
+guard let near = still.max(by: { $0.box.height < $1.box.height })      // biggest = nearest the camera
+plate = blend(plate, near.feet, max(1 / n, 0.01))                       // running average of their feet
+```
+
+The catcher, umpire and batter are the people nearest the camera, so the biggest still box is one of them, and its
+feet are close enough to home plate. For the mound, the classifier takes the biggest other still person who is
+clearly further up the frame and roughly in line with the plate (smaller than 0.65 × the plate group's height,
+within 0.35 frame-heights to either side). The pitcher is nearer the camera than the infielders behind them, so
+they're the biggest of those. Both averages start as a plain mean and settle to a slow 1% per frame, so they adapt
+over a game but a wrong frame barely moves them. Roles start once each has 10 samples; the overlay calls them
+learned at 30.
+
+**Body pose.** `VNDetectHumanBodyPoseRequest` runs on the same frame as the person boxes. Each pose goes to the box
+that contains most of its joints. Two things are read from it:
+
+- the **knee angle** (hip–knee–ankle, with x scaled by the frame's aspect so the angle is true to life). Below
+  115° is crouched: the catcher, and often the umpire.
+- **hands high**: both wrists together and above mid-chest, as in a batting stance or the pitcher's set.
+
+**Assigning roles in a frame.** The *plate group* is everyone whose feet are within 1.1 plate-group heights of
+home plate and who is at least 0.45 × that height (nearby, not a distant fielder seen in line with the plate):
+
+- **Catcher:** the crouched one nearest the plate.
+- **Umpire:** behind the catcher, so nearer the camera. Horizontally close to the catcher, feet at or below theirs,
+  the biggest such box.
+- **Batter:** of the rest, standing, the one with the best "hands up + standing beside the plate" score.
+- **Pitcher:** the person whose feet are within 1.2 body heights of the mound.
+- Everyone else: **runner** while running, otherwise **fielder**.
+
+**Memory.** Roles are kept per tracker id. Each frame, a remembered role survives unless the evidence keeps saying
+otherwise (this person computed as another role, or someone else computed as this role) for more than 10 frames.
+Only then does the role move. That's what keeps "batter" on the batter running to first, and moves it to the
+next batter when they step in. Each fixed role is held by one person at a time.
+
+The result is logged as `scene` in every analysis line, and DirectorLab draws it. The director doesn't use it to
+switch yet.
+
+**Where it struggles:** the catcher, umpire and batter overlap from this angle, and Vision sometimes merges two of
+them into one box or loses one behind the netting. A coach standing in the plate area can be taken for the batter.
+The pitcher and runners are the most reliable.
+
+### 4.15 Known weaknesses
 
 This is a rule-based director, not a trained model. Expect:
 
@@ -1173,7 +1223,8 @@ runs on the phone.
   different settings. A whole game takes seconds, which is what makes tuning thresholds practical.
 - **`--render` / `export`** build the switched video from the full-quality files and the switch list: a debug
   version with an overlay (`program.mov`), or an upload-quality edit (`program-export.mov`).
-  The debug view always shows the wide camera, since that's what the director watches. The zoom crop is drawn as a
+  The debug view always shows the wide camera, since that's what the director watches. People are labeled with
+  their role and drawn as stick figures, and the learned home plate and mound are marked. The zoom crop is drawn as a
   rectangle, and DirectorLab turns on `FrameAnalyzer.recordBoxes`, so every person box and its tracker id and speed
   is logged (`personBoxes`) and drawn, moved smoothly between analysed frames by id. The overlay (`Overlay.swift`)
   says why each camera is on air. After every frame, `DirectorEngine` stores a

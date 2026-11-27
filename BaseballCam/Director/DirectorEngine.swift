@@ -52,6 +52,10 @@ struct DirectorConfig: Codable, Equatable {
     /// exposure or focus jump), not a play. Such frames are ignored. 1 = off.
     var globalChangeFraction: Double = 0.5
 
+    /// Work out who is who (pitcher, catcher, umpire, batter, runners) from position and body pose.
+    /// Logged with every frame; adds Vision's body-pose request to the analysis.
+    var identifyRoles: Bool = true
+
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
 
@@ -86,6 +90,7 @@ extension DirectorConfig {
         load(.vetoWindow, &vetoWindow)
         load(.vetoCalmHold, &vetoCalmHold)
         load(.globalChangeFraction, &globalChangeFraction)
+        load(.identifyRoles, &identifyRoles)
         load(.restingCamera, &restingCamera)
     }
 }
