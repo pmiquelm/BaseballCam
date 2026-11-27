@@ -44,7 +44,7 @@ targets:
   DirectorLab:
     type: tool
     platform: macOS
-    deploymentTarget: "14.0"
+    deploymentTarget: "12.0"
     sources:
       - path: Tools/DirectorLabSources
       - path: BaseballCam/Director
