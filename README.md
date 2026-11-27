@@ -34,6 +34,42 @@ the bundle identifier if it's taken. Then build to your phone. Xcode fetches
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
+## Heat
+
+When the phone gets hot, it lowers quality automatically. It reads iOS's thermal state and the cameras'
+system-pressure level, and uses whichever is worse. At *serious*, it takes one step, waits 45 s to see whether that
+helped, then takes the next step. At *critical* it waits only 10 s. The steps, in order:
+
+1. Savings that don't affect the footage: Vision analysis at half rate, and a dimmer screen.
+2. Frame rate, **zoom camera first, then wide**: 60 → 30 → 24 fps.
+3. Resolution, zoom camera first, then wide: for example 4K → 1080p → 720p.
+
+The lowest frame rate and resolution are set in Settings. After 3 minutes at *nominal*, or 10 minutes at *fair*,
+it undoes one step at a time in reverse order. The HUD shows each camera's current format in orange while
+reduced. Every change is logged to `events.jsonl` with its time on the video timeline.
+
+**Each camera still records one continuous file.** When a camera's resolution drops, its frames are scaled back up
+to the file's original size. Lowering the frame rate saves heat in the camera, the encoder and the analysis.
+Lowering the resolution saves heat in the camera sensor and image processing, but the file encoder keeps running
+at the original size. *Test this on the phone:* if mid-file scaling fails on some iPhone, the alternative is to
+start a new file at each resolution change.
+
+Shade and airflow still matter most. Keep the phone out of direct sun (a white cover helps), don't use a thick
+case, and power it with a cable rather than a battery pack strapped to it.
+
+## Getting the files off the phone
+
+Everything stays inside the app. **Nothing is saved to Photos**, and the fragments every 10 s are internal to each file.
+They let a file survive a crash; they don't create separate clips. Ways to get a game off the phone:
+
+| Method | Speed | How |
+|---|---|---|
+| **Mac, USB-C cable** | Fast with a USB 3 cable (10 Gb/s). The cable that comes with the iPhone is USB 2 (≈40 MB/s, ~35 min for 80 GB) | Finder › your iPhone › **Files** tab › BaseballCam › drag the `Recordings` folder to the Mac |
+| **External SSD on the phone** | Fast, no computer needed | Plug the SSD into the iPhone. In the Files app, go to On My iPhone › BaseballCam › Recordings, long-press › Copy, then paste onto the SSD |
+| **AirDrop** | Fine for a single game, slower for many | Files app › select the folder › Share › AirDrop |
+
+USB 3 speeds need a Pro iPhone and a cable that supports them. The cable must be labelled USB 3 / 10 Gb/s or be Thunderbolt.
+
 ## Output files
 
 Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
@@ -235,7 +271,7 @@ Look for ATT *Write Request* or *Write Command* packets right after it connects.
 
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
-- On a delayed live stream, a "PITCH 72 mph" graphic appears right after the pitch. It needs a stream delay > 0.
+- On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
 - `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
 
 ## Code map

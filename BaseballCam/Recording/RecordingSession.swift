@@ -10,6 +10,7 @@ import Foundation
 ///   switches.jsonl  switch events as they happen (crash-safe)
 ///   analysis.jsonl  per-frame vision features, for tuning the director offline
 ///   radar.jsonl     pitch speeds from the radar gun (if connected)
+///   events.jsonl    thermal quality changes etc.
 ///   session.json    devices, formats, director settings
 final class RecordingSession {
     let folder: URL
@@ -29,6 +30,7 @@ final class RecordingSession {
     private let switchLog: JSONLWriter
     private let analysisLog: JSONLWriter
     private let radarLog: JSONLWriter
+    private let eventLog: JSONLWriter
 
     static var recordingsRoot: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -59,6 +61,7 @@ final class RecordingSession {
         switchLog = JSONLWriter(url: folder.appendingPathComponent("switches.jsonl"))
         analysisLog = JSONLWriter(url: folder.appendingPathComponent("analysis.jsonl"))
         radarLog = JSONLWriter(url: folder.appendingPathComponent("radar.jsonl"))
+        eventLog = JSONLWriter(url: folder.appendingPathComponent("events.jsonl"))
 
         writeSessionInfo(configuration: configuration, directorConfig: directorConfig)
     }
@@ -152,6 +155,13 @@ final class RecordingSession {
         radarLog.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
     }
 
+    /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.
+    func recordEvent(kind: String, message: String, tiers: [CameraRole: FormatTier]) {
+        let t = fileTime(hostSeconds: CMClockGetTime(CMClockGetHostTimeClock()).seconds) ?? 0
+        eventLog.write(SessionEvent(t: max(0, t), kind: kind, message: message,
+                                    wide: tiers[.wide]?.shortLabel, tele: tiers[.tele]?.shortLabel))
+    }
+
     func recordAnalysis(_ features: FrameFeatures, state: String, program: CameraRole) {
         guard let t = fileTime(hostSeconds: features.hostTime) else { return }
         analysisLog.write(AnalysisRecord(t: t, features: features, state: state, program: program))
@@ -184,6 +194,7 @@ final class RecordingSession {
         switchLog.close()
         analysisLog.close()
         radarLog.close()
+        eventLog.close()
 
         let group = DispatchGroup()
         for writer in writers.values {
@@ -208,6 +219,14 @@ final class RecordingSession {
             try? data.write(to: folder.appendingPathComponent("session.json"))
         }
     }
+}
+
+private struct SessionEvent: Encodable {
+    let t: Double
+    let kind: String
+    let message: String
+    let wide: String?
+    let tele: String?
 }
 
 private struct AnalysisRecord: Encodable {

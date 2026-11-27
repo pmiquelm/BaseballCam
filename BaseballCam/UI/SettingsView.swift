@@ -79,10 +79,19 @@ struct SettingsView: View {
             .disabled(model.isRecording)
             sliderRow("Wide digital zoom", value: $model.settings.wideZoom, range: 1...3, format: "%.1fx")
             sliderRow("Zoom digital zoom", value: $model.settings.teleZoom, range: 1...4, format: "%.1fx")
+            Toggle("Lower quality automatically when hot", isOn: $model.settings.thermal.enabled)
+            Picker("Lowest frame rate", selection: $model.settings.thermal.minFPS) {
+                Text("24 fps").tag(24.0)
+                Text("30 fps").tag(30.0)
+            }
+            Picker("Lowest resolution", selection: $model.settings.thermal.minHeight) {
+                Text("720p").tag(Int32(720))
+                Text("1080p").tag(Int32(1080))
+            }
         } header: {
             Text("Cameras")
         } footer: {
-            Text("Digital zoom is applied before recording, so it is baked into the files. Lens and quality can't be changed while recording.")
+            Text("Digital zoom is applied before recording, so it is baked into the files. Lens and quality can't be changed while recording. When the phone gets hot, the app first halves the Vision analysis rate and dims the screen, then lowers frame rate (zoom camera first, then wide), then resolution (same order). Quality comes back after the phone has cooled down. Files stay one continuous recording; changes are logged to events.jsonl.")
         }
     }
 
@@ -120,6 +129,12 @@ struct SettingsView: View {
                 LabeledContent("Zoom camera", value: c.pair.tele.localizedName)
                 LabeledContent("Optical zoom ratio", value: String(format: "≈%.1fx", c.opticalZoomRatio))
                 LabeledContent("Format", value: c.format.description)
+                if let w = model.cameraTiers[.wide], let z = model.cameraTiers[.tele] {
+                    LabeledContent("Now", value: "Wide \(w.shortLabel) · Zoom \(z.shortLabel)")
+                }
+                if !model.thermalSteps.isEmpty {
+                    LabeledContent("Heat savings active", value: model.thermalSteps.joined(separator: ", "))
+                }
                 LabeledContent("Hardware cost", value: String(format: "%.2f", c.hardwareCost))
                 LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (both files)", model.estimatedGBPerHour))
                 LabeledContent("Free space", value: String(format: "%.0f GB", model.freeSpaceGB))

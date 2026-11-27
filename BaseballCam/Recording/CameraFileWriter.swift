@@ -45,6 +45,9 @@ final class CameraFileWriter {
                 ] as [String: Any],
             ]
         }
+        // If the thermal governor lowers this camera's resolution mid-game, frames are scaled
+        // back to the file's size so the recording stays one continuous file.
+        settings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
         videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
