@@ -215,6 +215,17 @@ open ~/Movies/last-season-game-lab/program.mov
 
 The first run generates the Xcode project and builds the tool, which needs XcodeGen and Xcode. Later runs reuse the build.
 
+**No Xcode, or an older Mac?** Every CI run also produces a ready-made **DirectorLab-mac.zip**: GitHub › Actions ›
+the latest *Build* run › Artifacts. It runs on macOS 12 or later, on Intel and Apple Silicon. Unzip it, then:
+
+```bash
+cd ~/Downloads/DirectorLab-mac
+xattr -cr .                  # clear the "downloaded from the internet" flag so macOS lets it run
+./directorlab help
+```
+
+Use `./directorlab` wherever these docs say `Tools/directorlab`. You don't need git or the source code.
+
 **What footage works.** Anything shot from a fixed camera behind home plate:
 
 - **Best:** your own phone videos from past seasons, shot from behind the backstop.
