@@ -4,9 +4,12 @@ import CoreText
 import Foundation
 
 // The DirectorLab debug overlay. Its job is to make it obvious, at every moment, which camera is
-// on air and why:
+// on air and why. The picture underneath is always the wide camera, since that is what the
+// director looks at:
 //
 //   • a coloured frame border and camera chip (orange = Wide, blue = Zoom),
+//   • the zoom shot's crop as a rectangle (solid, with the rest dimmed, while it's on air),
+//   • a box around every person Vision finds, orange with their speed when they count as running,
 //   • the reason for the current shot in plain words, with the numbers that caused it,
 //   • a live panel showing what the director is measuring against each threshold, how far
 //     along each timer is, and what (if anything) is holding a switch back,
@@ -92,6 +95,10 @@ struct OverlayTimeline {
     var vetoes: [Double]
     var analysis: [AnalysisLine]
     var liveTiming: Bool
+    /// The simulated zoom shot (normalised, top-left origin), or nil when it comes from tele.mov.
+    var crop: CGRect?
+    /// Where the wide picture sits in the output frame, in pixels (bottom-left origin).
+    var videoRect: CGRect
 }
 
 // MARK: - Painter
@@ -146,6 +153,7 @@ final class OverlayPainter {
 
     func image(for frame: OverlayFrame) -> CIImage? {
         ctx.clear(CGRect(origin: .zero, size: size))
+        drawScene(frame)
         drawBorder(frame)
         drawShotPanel(frame)
         drawClock(frame)
@@ -157,6 +165,91 @@ final class OverlayPainter {
     }
 
     // MARK: Sections
+
+    /// Drawn on the wide picture itself: the ignored top band, the zoom crop and the people.
+    private func drawScene(_ f: OverlayFrame) {
+        let vr = timeline.videoRect
+        /// Normalised top-left-origin rect → output pixels.
+        func px(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
+            CGRect(x: vr.minX + CGFloat(x) * vr.width, y: vr.maxY - CGFloat(y + h) * vr.height,
+                   width: CGFloat(w) * vr.width, height: CGFloat(h) * vr.height)
+        }
+
+        // The band the director ignores.
+        if config.ignoreTopFraction > 0 {
+            let band = px(0, 0, 1, config.ignoreTopFraction)
+            fill(band, CGColor(red: 0, green: 0, blue: 0, alpha: 0.3))
+            fill(CGRect(x: band.minX, y: band.minY, width: band.width, height: 2 * scale), Palette.dim)
+            textAt("ignored by the director (sky, stands, net)", x: band.maxX - 24 * scale, rightAligned: true,
+                   y: band.minY + 6 * scale, size: 18, color: Palette.gray)
+        }
+
+        // The zoom shot.
+        let zoomOnAir = f.camera == .tele
+        if let crop = timeline.crop {
+            let r = px(Double(crop.minX), Double(crop.minY), Double(crop.width), Double(crop.height))
+            if zoomOnAir {
+                let shade = CGColor(red: 0, green: 0, blue: 0, alpha: 0.45)
+                fill(CGRect(x: vr.minX, y: r.maxY, width: vr.width, height: vr.maxY - r.maxY), shade)
+                fill(CGRect(x: vr.minX, y: vr.minY, width: vr.width, height: r.minY - vr.minY), shade)
+                fill(CGRect(x: vr.minX, y: r.minY, width: r.minX - vr.minX, height: r.height), shade)
+                fill(CGRect(x: r.maxX, y: r.minY, width: vr.maxX - r.maxX, height: r.height), shade)
+                ctx.setStrokeColor(Palette.zoom); ctx.setLineWidth(6 * scale)
+                ctx.stroke(r)
+                tag("ZOOM SHOT: ON AIR", x: r.minX, top: r.maxY, size: 22, fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.zoom)
+            } else {
+                ctx.setStrokeColor(Palette.zoom.copy(alpha: 0.8) ?? Palette.zoom); ctx.setLineWidth(3 * scale)
+                ctx.setLineDash(phase: 0, lengths: [14 * scale, 10 * scale])
+                ctx.stroke(r)
+                ctx.setLineDash(phase: 0, lengths: [])
+                tag("zoom shot (not on air)", x: r.minX, top: r.maxY, size: 18, fg: Palette.white, bg: Palette.panel)
+            }
+        } else if zoomOnAir {
+            let msg = "ZOOM CAMERA ON AIR (tele.mov): showing the wide camera, which is what the director watches"
+            tag(msg, x: vr.midX - measure(msg, 22, bold: true) * scale / 2 - 10 * scale, top: vr.maxY - 200 * scale,
+                size: 22, fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.zoom)
+        }
+
+        // People: orange = counts as running, white = tracked, dashed grey = too new to measure.
+        for b in boxes(at: f.t) {
+            let r = px(b.x, b.y, b.w, b.h)
+            if let speed = b.speed, speed >= config.runnerSpeed {
+                ctx.setStrokeColor(Palette.hot); ctx.setLineWidth(4 * scale)
+                ctx.stroke(r)
+                tag(String(format: "RUNNING %.1f", speed), x: r.minX, top: r.maxY, size: 16,
+                    fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.hot)
+            } else if let speed = b.speed {
+                ctx.setStrokeColor(Palette.white.copy(alpha: 0.75) ?? Palette.white); ctx.setLineWidth(2 * scale)
+                ctx.stroke(r)
+                tag(String(format: "%.1f", speed), x: r.minX, top: r.maxY, size: 14, fg: Palette.white, bg: Palette.panel)
+            } else {
+                ctx.setStrokeColor(Palette.gray.copy(alpha: 0.7) ?? Palette.gray); ctx.setLineWidth(1.5 * scale)
+                ctx.setLineDash(phase: 0, lengths: [6 * scale, 5 * scale])
+                ctx.stroke(r)
+                ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
+    }
+
+    /// Person boxes at time `t`, moved smoothly between analysed frames (same tracker id).
+    private func boxes(at t: Double) -> [PersonBox] {
+        let lines = timeline.analysis
+        let next = firstIndex(atOrAfter: t + 1e-9, in: lines)
+        guard next > 0 else { return [] }
+        let a = lines[next - 1]
+        guard t - a.t < 0.5, let boxesA = a.features.personBoxes else { return [] }
+        guard next < lines.count, let boxesB = lines[next].features.personBoxes, lines[next].t - a.t < 0.5 else { return boxesA }
+        let k = (t - a.t) / max(lines[next].t - a.t, 1e-6)
+        func lerp(_ p: Double, _ q: Double) -> Double { p + (q - p) * k }
+        let byID = Dictionary(boxesB.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return boxesA.map { box in
+            guard let other = byID[box.id] else { return box }
+            var out = box
+            out.x = lerp(box.x, other.x); out.y = lerp(box.y, other.y)
+            out.w = lerp(box.w, other.w); out.h = lerp(box.h, other.h)
+            return out
+        }
+    }
 
     private func drawBorder(_ f: OverlayFrame) {
         let b = Layout.border * scale
@@ -392,6 +485,27 @@ final class OverlayPainter {
     }
 
     // MARK: Drawing helpers (all sizes in 1080p units, `top` measured from the top edge)
+
+    /// A small label with a background, its bottom-left corner just above `top` (pixels, bottom-left origin).
+    private func tag(_ s: String, x: CGFloat, top: CGFloat, size: CGFloat, fg: CGColor, bg: CGColor) {
+        let line = ctLine(s, size, bold: true, color: fg)
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let pad = 5 * scale
+        let box = CGRect(x: x, y: top, width: width + 2 * pad, height: ascent + descent + 2 * pad)
+        fill(box, bg)
+        ctx.textPosition = CGPoint(x: x + pad, y: top + pad + descent)
+        CTLineDraw(line, ctx)
+    }
+
+    /// Text at a pixel position (bottom-left origin baseline area), optionally right-aligned on `x`.
+    private func textAt(_ s: String, x: CGFloat, rightAligned: Bool, y: CGFloat, size: CGFloat, color: CGColor) {
+        let line = ctLine(s, size, bold: false, color: color)
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, &descent, nil))
+        ctx.textPosition = CGPoint(x: rightAligned ? x - width : x, y: y + descent)
+        CTLineDraw(line, ctx)
+    }
 
     private func label(_ s: String, x: CGFloat, top: CGFloat) {
         text(s, x: x, top: top, size: 22, color: Palette.white, bold: true)

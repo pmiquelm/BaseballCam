@@ -35,7 +35,7 @@ USAGE
       audio and no overlay. Writes <folder>/program-export.mov. Upload that to YouTube.
       Options: --switches <file>  (e.g. a retuned switches.json; default: the folder's)
                --codec hevc|h264  (default hevc)   --bitrate <Mbps>   --size 1920x1080
-               --overlay          (burn in the debug overlay)   --start / --duration
+               --overlay          (debug view: wide camera + overlay)   --start / --duration
 
   directorlab config
       Prints the default director settings as JSON (edit it and pass it with --config).
@@ -50,11 +50,13 @@ OPTIONS
   --fake-tele x,y,w,h     Simulate the zoom camera by cropping the wide video. The rect is
                           normalised with a top-left origin. Default 0.375,0.3,0.25,0.25
                           (the middle quarter, slightly high: the mound seen from behind the plate)
-  --render                Also render program.mov: the switched video with a debug overlay
+  --render                Also render program.mov, the debug view: always the wide camera (what the
+                          director watches), the zoom shot as a rectangle, boxes around people,
+                          and an overlay explaining every cut. Add --no-overlay for the switched video
   --video <file>          (retune) wide video to render from, if not in the recording folder
   --live-timing           Render cuts at detection time (a zero-delay stream) instead of
                           back-dated cuts (the recorded edit / delayed stream)
-  --no-overlay            Render without the debug overlay
+  --no-overlay            Render the switched video (wide/zoom cuts) without the debug overlay
   --no-radar              Don't show pitch speeds from radar.jsonl (shown by default when present)
 """
 

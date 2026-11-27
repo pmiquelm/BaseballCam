@@ -1173,7 +1173,10 @@ runs on the phone.
   different settings. A whole game takes seconds, which is what makes tuning thresholds practical.
 - **`--render` / `export`** build the switched video from the full-quality files and the switch list: a debug
   version with an overlay (`program.mov`), or an upload-quality edit (`program-export.mov`).
-  The overlay (`Overlay.swift`) says why each camera is on air. After every frame, `DirectorEngine` stores a
+  The debug view always shows the wide camera, since that's what the director watches. The zoom crop is drawn as a
+  rectangle, and DirectorLab turns on `FrameAnalyzer.recordBoxes`, so every person box and its tracker id and speed
+  is logged (`personBoxes`) and drawn, moved smoothly between analysed frames by id. The overlay (`Overlay.swift`)
+  says why each camera is on air. After every frame, `DirectorEngine` stores a
   `DirectorTrace`: the ratio and baseline, which conditions are on, how long the trigger or calm timer has run,
   and a `blocker` if a switch is due but held back. The app logs it in `analysis.jsonl` as `why`. The overlay turns
   the trace at each cut's `detectedAt` into a sentence with numbers, draws live gauges from the current trace, and

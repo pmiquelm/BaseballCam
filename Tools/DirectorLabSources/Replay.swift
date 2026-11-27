@@ -52,6 +52,7 @@ enum Replay {
     /// Runs the analyzer + director over a video, at the same analysis rate as the app.
     static func analyze(wide: SegmentedSource, tele: SyncedSource?, config: DirectorConfig, progress: (Double) -> Void) -> ReplayResult {
         let analyzer = FrameAnalyzer(config: config)
+        analyzer.recordBoxes = true // for the debug overlay's runner boxes
         let director = DirectorEngine(config: config)
         let renderer = AnalysisRenderer()
         var collector = SwitchCollector(initialCamera: director.programCamera)

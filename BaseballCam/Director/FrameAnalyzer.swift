@@ -26,6 +26,22 @@ struct FrameFeatures: Codable {
     /// Most of the frame changed at once: camera shake, an exposure or focus jump. The director
     /// ignores these frames. nil in recordings from older versions.
     var globalChange: Bool? = nil
+    /// Every person box and its tracked speed. Only logged when `FrameAnalyzer.recordBoxes` is on
+    /// (DirectorLab, for its debug overlay); nil in the app's recordings.
+    var personBoxes: [PersonBox]? = nil
+}
+
+/// One detected person, for DirectorLab's debug overlay.
+struct PersonBox: Codable {
+    /// Tracker id: the same person keeps the same id from frame to frame.
+    var id: Int
+    /// Normalised box (0...1) in the analysed wide frame, top-left origin.
+    var x: Double
+    var y: Double
+    var w: Double
+    var h: Double
+    /// Body heights per second; nil until the person has been tracked long enough to measure.
+    var speed: Double?
 }
 
 /// Cheap frame-differencing motion detector on a downsampled luma grid.
@@ -116,7 +132,7 @@ final class MotionGrid {
 /// so box jitter on small, distant people doesn't look like running.
 final class PersonTracker {
     private struct Sample { var t: Double; var x: Double; var y: Double; var h: Double }
-    private struct Track { var history: [Sample]; var lastSeen: Double }
+    private struct Track { var id: Int; var history: [Sample]; var lastSeen: Double }
 
     /// Speed is measured over this much history (seconds).
     var window: Double = 0.4
@@ -126,10 +142,11 @@ final class PersonTracker {
     var maxCoast: Double = 0.4
 
     private var tracks: [Track] = []
+    private var nextID = 0
 
     /// `boxes` are Vision-normalised (origin bottom-left). `aspect` = frame width / height.
-    /// Returns a speed for each box whose track has enough history.
-    func update(boxes: [CGRect], time: Double, aspect: Double) -> [Double] {
+    /// Returns, for each box in order, its track id and its speed (nil while the track is too new).
+    func update(boxes: [CGRect], time: Double, aspect: Double) -> [(id: Int, speed: Double?)] {
         // Work in frame-height units on both axes.
         let samples = boxes.map { Sample(t: time, x: Double($0.midX) * aspect, y: Double($0.midY), h: max(Double($0.height), 0.005)) }
         tracks.removeAll { time - $0.lastSeen > maxCoast || time < $0.lastSeen }
@@ -149,19 +166,21 @@ final class PersonTracker {
         }
         pairs.sort { $0.distance < $1.distance }
         var trackTaken = Set<Int>(), boxTaken = Set<Int>()
-        var speeds: [Double] = []
+        var result = [(id: Int, speed: Double?)](repeating: (id: -1, speed: nil), count: samples.count)
         for p in pairs where !trackTaken.contains(p.track) && !boxTaken.contains(p.box) {
             trackTaken.insert(p.track)
             boxTaken.insert(p.box)
             tracks[p.track].history.append(samples[p.box])
             tracks[p.track].lastSeen = time
             tracks[p.track].history.removeAll { time - $0.t > window + 0.05 }
-            if let speed = Self.speed(of: tracks[p.track].history, minSpan: minSpan) { speeds.append(speed) }
+            result[p.box] = (id: tracks[p.track].id, speed: Self.speed(of: tracks[p.track].history, minSpan: minSpan))
         }
         for (bi, s) in samples.enumerated() where !boxTaken.contains(bi) {
-            tracks.append(Track(history: [s], lastSeen: time))
+            tracks.append(Track(id: nextID, history: [s], lastSeen: time))
+            result[bi] = (id: nextID, speed: nil)
+            nextID += 1
         }
-        return speeds
+        return result
     }
 
     private static func speed(of history: [Sample], minSpan: Double) -> Double? {
@@ -170,7 +189,7 @@ final class PersonTracker {
         return hypot(last.x - first.x, last.y - first.y) / (last.t - first.t) / meanHeight
     }
 
-    func reset() { tracks = [] }
+    func reset() { tracks = []; nextID = 0 }
 }
 
 /// Runs Vision + motion analysis on throttled frames from both cameras, off the capture queue.
@@ -192,6 +211,9 @@ final class FrameAnalyzer {
     private var latestTeleMotion: Double = 0
 
     var config: DirectorConfig
+    /// Also log every person box (`FrameFeatures.personBoxes`). DirectorLab turns this on for its
+    /// debug overlay; the app leaves it off to keep analysis.jsonl small.
+    var recordBoxes = false
     /// Called on the analysis queue with each new feature set.
     var onFeatures: ((FrameFeatures) -> Void)?
 
@@ -271,7 +293,13 @@ final class FrameAnalyzer {
 
         let w = Double(CVPixelBufferGetWidth(pixelBuffer))
         let h = Double(CVPixelBufferGetHeight(pixelBuffer))
-        let speeds = tracker.update(boxes: boxes, time: time, aspect: w / max(h, 1))
+        let tracked = tracker.update(boxes: boxes, time: time, aspect: w / max(h, 1))
+        let speeds = tracked.compactMap { $0.speed }
+        func round4(_ v: CGFloat) -> Double { (Double(v) * 10_000).rounded() / 10_000 }
+        let personBoxes: [PersonBox]? = recordBoxes ? zip(boxes, tracked).map { box, track in
+            PersonBox(id: track.id, x: round4(box.minX), y: round4(1 - box.maxY), w: round4(box.width), h: round4(box.height),
+                      speed: track.speed.map { ($0 * 100).rounded() / 100 })
+        } : nil
 
         lock.lock()
         let teleMotion = latestTeleMotion
@@ -286,7 +314,8 @@ final class FrameAnalyzer {
             movers: speeds.filter { $0 >= config.runnerSpeed }.count,
             maxPersonSpeed: speeds.max() ?? 0,
             brightnessShift: grid.brightnessShift,
-            globalChange: grid.activeFraction > config.globalChangeFraction
+            globalChange: grid.activeFraction > config.globalChangeFraction,
+            personBoxes: personBoxes
         )
         return features
     }

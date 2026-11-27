@@ -269,13 +269,20 @@ Adjust the crop with `--fake-tele x,y,w,h` (normalised, top-left origin) until i
 Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-tele 0.4,0.32,0.2,0.2
 ```
 
-`--start` and `--duration` let you iterate on one inning instead of the whole game.
+`--start` and `--duration` let you iterate on one inning instead of the whole game. x and y are the crop's top-left
+corner, w and h its size, all as fractions of the frame: raise x to move right, raise y to move down, and keep w = h.
+`program.mov` draws the crop as a rectangle on the wide shot, so you can see straight away whether it frames them.
+The crop doesn't change the cuts, so try new values with a fast re-render instead of a new analysis:
+
+```bash
+Tools/directorlab retune game-lab/analysis.jsonl --render --video game.mov --start 600 --duration 60 --fake-tele 0.3,0.35,0.2,0.2
+```
 
 **Reading the output (`<input>-lab/`):**
 
 | File | What it's for |
 |---|---|
-| `program.mov` | The switched video, with an overlay that explains every shot (see below) |
+| `program.mov` | The debug view: the wide camera with an overlay that explains every shot (see below). `--no-overlay` renders the switched video instead |
 | `summary.txt` | Cut list with timecodes, so you can scrub straight to each cut and check it |
 | `switches.json` | Same format as the app writes |
 | `analysis.jsonl` | Features for every analysed frame |
@@ -284,9 +291,16 @@ Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-te
 
 Add `--live-timing` to render what a zero-delay stream would look like: cuts at detection time, vetoes visible.
 
-**The overlay explains every shot:**
+**The debug view explains every shot.** The picture is always the wide camera, because that's all the director
+looks at. Which camera is on air is drawn on top of it:
 
 - **Frame border and chip:** orange = Wide, blue = Zoom.
+- **Zoom shot:** the `--fake-tele` crop is drawn as a blue rectangle. While the zoom shot is on air, the rectangle is
+  solid and everything outside it is dimmed. While wide is on air, it's dashed. With a real `tele.mov`, a banner
+  says the zoom camera is on air.
+- **People:** a box around everyone Vision finds. Orange with *RUNNING 3.2* (body heights per second) when they
+  count as running, white with their speed when tracked but slower, dashed grey while too new to measure.
+  The top band the director ignores is shaded.
 - **Top left, why this camera:** the reason in words, with the numbers the director saw when it decided. For example
   *BALL IN PLAY: PLAYERS RUNNING, 3 people running faster than 1.5 body heights/s (trigger: 2) for 0.5 s*, or
   *PLAY OVER, calm for 3.0 s… the play lasted 9 s*. Below that: how long it's been on air, how far the cut was
@@ -297,6 +311,10 @@ Add `--live-timing` to render what a zero-delay stream would look like: cuts at 
 - **Timeline:** 10 s either side of now, with each shot, every cut (white line), vetoed false alarms (red ✕), and
   the play signal (orange) and calm signal (blue) for every analysed frame.
 - **Flashes:** a big *CUT TO WIDE* on every cut, and *FALSE ALARM IGNORED* when a play is vetoed.
+
+People boxes come from `analyze`. A `retune` of an analysis from an older version, or of a recording from the
+app, has no boxes (the app doesn't log them, to keep `analysis.jsonl` small), so the rest of the overlay is
+shown without them. To get boxes for an app recording, run `analyze` on its folder.
 
 `summary.txt` gives the same reason in words under each cut. The app logs the director's reasoning in
 `analysis.jsonl`, so `export --overlay` shows it for real games too. For recordings from older versions, the
