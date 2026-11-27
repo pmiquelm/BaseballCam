@@ -68,9 +68,16 @@ The previous session's diagnosis (verify it, don't trust it):
 
 Work through these, reporting briefly to the owner as you go. Stop and ask only if you're blocked.
 
-1. **Get the code.** If there's no clone yet, clone `https://github.com/pmiquelm/BaseballCam` (private: use
-   `gh repo clone pmiquelm/BaseballCam`, which uses the owner's `gh` login; run `gh auth status` first). Then
-   `git fetch origin && git checkout claude/eager-hawking-x2wgz2 && git pull`.
+1. **Get the code.** The repo is private, and the owner doesn't have the GitHub CLI. Set it up yourself:
+   - `command -v gh || brew install gh`. If Homebrew itself is missing, ask the owner to install it from
+     https://brew.sh. Its installer needs their password, which you can't type.
+   - `gh auth status`. If not logged in, run `gh auth login --hostname github.com --git-protocol https --web
+     --scopes workflow`. It prints a one-time code and opens the browser. Tell the owner the code and ask them to
+     approve it in the browser; that's the only step they must do. `workflow` lets you start CI builds later.
+   - `gh auth setup-git`, so plain `git push` uses the same login.
+   - If there's no clone yet: `mkdir -p ~/Developer && cd ~/Developer && gh repo clone pmiquelm/BaseballCam`.
+     If there is one, use it (check `git status` first, and don't discard the owner's changes).
+   - `cd BaseballCam && git fetch origin && git checkout claude/eager-hawking-x2wgz2 && git pull`.
 2. **Check the toolchain.** Run `xcodebuild -version` (Xcode **26 or later** is needed to build) and
    `command -v xcodegen` (install it with `brew install xcodegen` if it's missing and Homebrew exists; ask before
    installing anything else).
