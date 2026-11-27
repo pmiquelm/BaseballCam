@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>BaseballCam records the game with the wide and telephoto cameras.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>BaseballCam connects to your radar gun to record pitch speeds.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>BaseballCam records game audio and sends it to your live stream.</string>
 	<key>UIFileSharingEnabled</key>
