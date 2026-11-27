@@ -71,6 +71,24 @@ They let a file survive a crash; they don't create separate clips. Ways to get a
 
 USB 3 speeds need a Pro iPhone and a cable that supports them. The cable must be labelled USB 3 / 10 Gb/s or be Thunderbolt.
 
+## Scheduled start
+
+Set the phone up early, frame the shot, then tap the **clock** button and pick a start time. Choose record,
+stream or both, and optionally an auto-stop after 1.5–4 h. Then tap **Arm**.
+
+- **Standby while waiting.** Until warm-up the cameras are off and the screen is black and dim, with a countdown.
+  Waiting 30 minutes costs almost no battery and builds up no heat. *Wake now* turns the cameras on early, to check
+  the framing.
+- **Warm-up.** The cameras come back on a few minutes before the start (3 by default), so focus and exposure settle.
+- **At the start time,** recording and/or streaming start on their own. The schedule then disarms itself.
+- **The app must stay open on screen.** iOS doesn't let apps use the camera in the background. Screen auto-lock is
+  turned off while armed. If the phone gets locked or you switch apps anyway, notifications at warm-up and start
+  ask you to open the app. If it's opened within 15 minutes of the start time, it starts right away.
+- **Checks before arming:** battery level and charging, and free space for the planned duration.
+
+For the stream, either use YouTube's default "Stream now" key, or schedule the broadcast in YouTube Studio for the
+same time with *Auto-start* on. Viewers see the game after the stream delay (3 s by default).
+
 ## Output files
 
 Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
