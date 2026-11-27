@@ -37,6 +37,16 @@ USAGE
                --codec hevc|h264  (default hevc)   --bitrate <Mbps>   --size 1920x1080
                --overlay          (debug view: wide camera + overlay)   --start / --duration
 
+  directorlab detect <video | recording-folder> [options]
+      The fast loop for people detection and roles: analyses sampled moments only and writes
+      stills to look at (full frame with boxes/roles/pose, a zoomed plate crop, contact sheets),
+      detect.json and a summary. Each sample gets the --warmup seconds before it (default 2) so
+      the tracker and roles are warm, as in the app.
+      Options: --times 612.4,640,10:41   (or --times-file times.txt, one per line, # comments)
+               --every <sec>  with --start/--duration (default every 10 s)
+               --crop x,y,w,h  plate crop, normalised, top-left (default: around the learned plate)
+               --warmup <sec>  --save-frames (also save the raw frames as JPEG)
+
   directorlab config
       Prints the default director settings as JSON (edit it and pass it with --config).
 
@@ -74,7 +84,8 @@ struct Arguments {
         guard !args.isEmpty else { return }
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video",
-                                   "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser"]
+                                   "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
+                                   "--times", "--times-file", "--every", "--crop", "--warmup"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -433,6 +444,31 @@ func run() async throws {
             to: out, options: options, progress: progressBar("Exporting"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         print("Done: \(out.path)")
+
+    case "detect":
+        guard let input = args.input else { throw LabError("detect needs a video or recording folder") }
+        let inputs = try resolveInputs(input)
+        guard let wideSequence = inputs.wide else { throw LabError("No wide video found in \(input)") }
+        let config = try loadConfig(args)
+        var times: [Double] = []
+        if let t = args.options["--times"] { times += try Detect.parseTimes(t) }
+        if let f = args.options["--times-file"] { times += try Detect.readTimes(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
+        if times.isEmpty {
+            let start = try args.double("--start") ?? 0
+            let every = try args.double("--every") ?? 10
+            guard every > 0 else { throw LabError("--every must be more than 0") }
+            var end = try args.double("--duration").map { start + $0 } ?? 0
+            if try args.double("--duration") == nil { end = try await SegmentedSource.open(wideSequence, start: start).duration }
+            times = Array(stride(from: start + (try args.double("--warmup") ?? 2), through: end, by: every))
+        }
+        var options = Detect.Options(times: times)
+        options.warmup = try args.double("--warmup") ?? 2
+        options.saveFrames = args.flags.contains("--save-frames")
+        if let c = args.options["--crop"] { options.crop = try FakeTele(parsing: c).rect }
+        let folder = args.options["--out"] != nil ? try outputFolder(args, inputs: inputs)
+            : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
+        print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
+        try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
 
     case "make-test-video":
         guard let input = args.input else { throw LabError("make-test-video needs an output path") }

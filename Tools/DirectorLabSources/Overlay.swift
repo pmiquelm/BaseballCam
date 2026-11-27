@@ -165,6 +165,15 @@ final class OverlayPainter {
         return CIImage(cgImage: cg)
     }
 
+    /// Only the scene graphics (ignored band, learned plate and mound, people), transparent elsewhere.
+    /// Used by `directorlab detect` for its stills.
+    func sceneImage(for frame: OverlayFrame) -> CIImage? {
+        ctx.clear(CGRect(origin: .zero, size: size))
+        drawScene(frame)
+        guard let cg = ctx.makeImage() else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
     // MARK: Sections
 
     /// Drawn on the wide picture itself: the ignored top band, the zoom crop and the people.
