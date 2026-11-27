@@ -2,11 +2,13 @@ name: Build
 
 # Runs once per change: on pull requests (every push to an open PR) and on merges to main.
 # Branch pushes without a PR don't build, so a commit isn't built twice. Run manually from
-# the Actions tab with "Run workflow" if needed.
+# the Actions tab with "Run workflow" if needed. Documentation-only changes don't build.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 concurrency:
