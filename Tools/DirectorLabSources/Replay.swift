@@ -7,6 +7,8 @@ struct AnalysisLine: Codable {
     var features: FrameFeatures
     var state: String
     var program: CameraRole
+    /// What the director thought on this frame. nil in analysis.jsonl from older app versions.
+    var why: DirectorTrace?
 }
 
 /// Collects director decisions into switch events exactly like the app's RecordingSession
@@ -70,7 +72,8 @@ enum Replay {
                 guard let pb = renderer.pixelBuffer(from: frame.image) else { return }
                 let features = analyzer.analyzeWideFrame(pb, time: frame.t)
                 if let d = director.process(features) { collector.add(d) }
-                lines.append(AnalysisLine(t: frame.t, features: features, state: director.state.rawValue, program: director.programCamera))
+                lines.append(AnalysisLine(t: frame.t, features: features, state: director.state.rawValue,
+                                          program: director.programCamera, why: director.lastTrace))
             }
             if lines.count % 50 == 0 { progress(frame.t / max(wide.duration, 1)) }
         }
@@ -92,7 +95,8 @@ enum Replay {
             var f = line.features
             f.hostTime = line.t // use the file timeline
             if let d = director.process(f) { collector.add(d) }
-            out.append(AnalysisLine(t: line.t, features: f, state: director.state.rawValue, program: director.programCamera))
+            out.append(AnalysisLine(t: line.t, features: f, state: director.state.rawValue,
+                                   program: director.programCamera, why: director.lastTrace))
         }
         let duration = lines.last?.t ?? 0
         let doc = collector.document(duration: duration, video: .init(width: 0, height: 0, fps: 0), files: [:])

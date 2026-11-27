@@ -244,10 +244,11 @@ final class AppModel: NSObject, ObservableObject {
         let state = director.state
         let ratio = director.lastMotionRatio
         let program = director.programCamera
+        let why = director.lastTrace
         directorLock.unlock()
 
         if let decision { apply(decision) }
-        recording.get()?.recordAnalysis(f, state: state.rawValue, program: program)
+        recording.get()?.recordAnalysis(f, state: state.rawValue, program: program, why: why)
 
         // HUD update at most ~4x/sec.
         if f.hostTime - uiThrottle > 0.25 {
