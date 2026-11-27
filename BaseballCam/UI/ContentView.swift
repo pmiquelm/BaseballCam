@@ -45,7 +45,7 @@ struct ContentView: View {
         .persistentSystemOverlays(.hidden)
         .onAppear { model.startCamera() }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
-        .sheet(isPresented: $showRecordings) { RecordingsView() }
+        .sheet(isPresented: $showRecordings) { RecordingsView().environmentObject(model) }
         .sheet(isPresented: $showSchedule) { ScheduleView().environmentObject(model) }
         .confirmationDialog("Stop recording?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop recording", role: .destructive) { model.stopRecording() }
@@ -143,7 +143,7 @@ struct ContentView: View {
                 Text(w == z ? w.shortLabel : "W \(w.shortLabel) · Z \(z.shortLabel)")
                     .foregroundStyle(model.thermalSteps.contains { $0.contains("→") } ? .orange : .white)
             }
-            Text(String(format: "%.0f GB free", model.freeSpaceGB))
+            Text(String(format: "%.0f GB free · %@", model.freeSpaceGB, model.recordingLocationLabel))
             if drops > 0 { Text("drops \(drops)").foregroundStyle(.yellow) }
             if warnThermal { Text("HOT").foregroundStyle(.red).bold() }
         }
