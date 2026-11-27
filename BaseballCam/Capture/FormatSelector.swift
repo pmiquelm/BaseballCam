@@ -28,12 +28,25 @@ struct FormatChoice: CustomStringConvertible {
     var description: String { "\(width)x\(height) @ \(Int(fps))fps" }
 }
 
-struct FormatTier: Hashable {
+struct FormatTier: Hashable, Codable {
     let width: Int32
     let height: Int32
     let fps: Double
 
     var score: Double { Double(width) * Double(height) * fps }
+
+    /// e.g. "4K30", "1080p60"
+    var shortLabel: String {
+        let res: String
+        switch height {
+        case 2160: res = "4K"
+        case 1440: res = "1440p"
+        case 1080: res = "1080p"
+        case 720: res = "720p"
+        default: res = "\(height)p"
+        }
+        return "\(res)\(Int(fps.rounded()))"
+    }
 }
 
 enum FormatSelector {
@@ -54,7 +67,8 @@ enum FormatSelector {
         case .max:
             let w = Set(supportedTiers(of: wide))
             let t = Set(supportedTiers(of: tele))
-            return w.intersection(t).sorted { $0.score > $1.score }
+            // 24 fps is only a thermal fallback, never a starting point for sports.
+            return w.intersection(t).filter { $0.fps >= 30 }.sorted { $0.score > $1.score }
         }
     }
 
@@ -78,6 +92,17 @@ enum FormatSelector {
         }.first
     }
 
+    /// 16:9 multi-cam resolutions the device supports, largest first.
+    static func resolutions(of device: AVCaptureDevice) -> [(width: Int32, height: Int32)] {
+        var seen = Set<Int64>()
+        var out: [(width: Int32, height: Int32)] = []
+        for t in supportedTiers(of: device).sorted(by: { $0.width > $1.width }) {
+            let key = Int64(t.width) << 32 | Int64(t.height)
+            if seen.insert(key).inserted { out.append((t.width, t.height)) }
+        }
+        return out
+    }
+
     private static func supportedTiers(of device: AVCaptureDevice) -> [FormatTier] {
         var tiers: [FormatTier] = []
         for f in device.formats where f.isMultiCamSupported {
@@ -85,7 +110,7 @@ enum FormatSelector {
             let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
             // 16:9 only, capped at 4K. Streaming/recording a baseball game in 4:3 is not useful.
             guard d.width * 9 == d.height * 16, d.width <= 3840 else { continue }
-            for fps in [60.0, 30.0] where maxFPS(f) >= fps - 0.01 {
+            for fps in [60.0, 30.0, 24.0] where maxFPS(f) >= fps - 0.01 {
                 tiers.append(FormatTier(width: d.width, height: d.height, fps: fps))
             }
         }

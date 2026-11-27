@@ -50,7 +50,7 @@ struct RadarSettingsSection: View {
         } header: {
             Text("Pitch radar")
         } footer: {
-            Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them here. Start-up writes are sent after connecting, for radars that only stream after a command. Speeds are saved to radar.jsonl in each recording, and are shown on the stream only when it has a delay.")
+            Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them here. Start-up writes are sent after connecting, for radars that only stream after a command. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch (with a stream delay, viewers see it at the right moment).")
         }
     }
 }

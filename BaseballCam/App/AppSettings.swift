@@ -11,6 +11,7 @@ struct AppSettings: Codable, Equatable {
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()
     var radar = RadarSettings()
+    var thermal = ThermalGovernor.Settings()
 
     init() {}
 
@@ -29,6 +30,7 @@ struct AppSettings: Codable, Equatable {
         director = value(.director, d.director)
         stream = value(.stream, d.stream)
         radar = value(.radar, d.radar)
+        thermal = value(.thermal, d.thermal)
     }
 
     private static let defaults = AppSettings()
