@@ -6,7 +6,8 @@ import Vision
 struct FrameFeatures: Codable {
     /// Host-clock time of the frame (seconds).
     var hostTime: Double
-    /// Mean absolute luma change vs. the previous analysed wide frame (0...1), inside the ROI.
+    /// Mean absolute luma change vs. the previous analysed wide frame (0...1), inside the ROI,
+    /// after removing any change of overall brightness (exposure, clouds).
     var wideMotion: Double
     /// Fraction of grid cells in the ROI that changed noticeably (0...1).
     var wideActiveFraction: Double
@@ -14,14 +15,30 @@ struct FrameFeatures: Codable {
     var teleMotion: Double
     /// People detected in the wide frame.
     var people: Int
-    /// People moving faster than `DirectorConfig.moverSpeed`.
+    /// People moving faster than `DirectorConfig.runnerSpeed`.
     var movers: Int
-    /// Fastest tracked person speed (frame-widths per second).
+    /// Fastest tracked person speed, in body heights per second
+    /// (frame-widths per second in recordings from older versions).
     var maxPersonSpeed: Double
+    /// Overall brightness change removed before measuring motion (signed, 0...1 scale).
+    /// nil in recordings from older versions.
+    var brightnessShift: Double? = nil
+    /// Most of the frame changed at once: camera shake, an exposure or focus jump. The director
+    /// ignores these frames. nil in recordings from older versions.
+    var globalChange: Bool? = nil
 }
 
 /// Cheap frame-differencing motion detector on a downsampled luma grid.
 final class MotionGrid {
+    struct Result {
+        /// Mean absolute change (0...1) after brightness compensation.
+        var motion: Double = 0
+        /// Fraction of cells that changed noticeably (0...1).
+        var activeFraction: Double = 0
+        /// Median signed change that was removed (0...1 scale, + = brighter).
+        var brightnessShift: Double = 0
+    }
+
     let columns: Int
     let rows: Int
     /// Rows of the grid (from the top) ignored, e.g. sky / backstop netting.
@@ -36,12 +53,11 @@ final class MotionGrid {
 
     func reset() { previous = nil }
 
-    /// Returns (meanDiff 0...1, activeFraction 0...1).
-    func update(with pixelBuffer: CVPixelBuffer, cellThreshold: Int = 14) -> (Double, Double) {
+    func update(with pixelBuffer: CVPixelBuffer, cellThreshold: Int = 14) -> Result {
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard CVPixelBufferGetPlaneCount(pixelBuffer) > 0,
-              let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return (0, 0) }
+              let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return Result() }
 
         let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
         let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
@@ -65,56 +81,96 @@ final class MotionGrid {
         }
 
         defer { previous = current }
-        guard let previous else { return (0, 0) }
+        guard let previous else { return Result() }
 
         let firstRow = Int(Double(rows) * ignoreTopFraction)
-        var sum = 0
-        var active = 0
-        var count = 0
+        var diffs: [Int] = []
+        diffs.reserveCapacity((rows - firstRow) * columns)
         for r in firstRow..<rows {
             for c in 0..<columns {
                 let i = r * columns + c
-                let diff = abs(Int(current[i]) - Int(previous[i]))
-                sum += diff
-                if diff > cellThreshold { active += 1 }
-                count += 1
+                diffs.append(Int(current[i]) - Int(previous[i]))
             }
         }
-        guard count > 0 else { return (0, 0) }
-        return (Double(sum) / Double(count) / 255.0, Double(active) / Double(count))
+        guard !diffs.isEmpty else { return Result() }
+
+        // An exposure change or a cloud shifts every cell the same way: the median signed
+        // change is that shift (a play only changes a minority of cells), so remove it.
+        let shift = diffs.sorted()[diffs.count / 2]
+        var sum = 0
+        var active = 0
+        for d in diffs {
+            let diff = abs(d - shift)
+            sum += diff
+            if diff > cellThreshold { active += 1 }
+        }
+        let count = Double(diffs.count)
+        return Result(motion: Double(sum) / count / 255.0, activeFraction: Double(active) / count,
+                      brightnessShift: Double(shift) / 255.0)
     }
 }
 
-/// Very small nearest-neighbour tracker for person bounding boxes.
+/// Tracks person boxes across analysed frames and measures how fast each one moves, in body
+/// heights per second (the person's own box height), so a sprinting outfielder far away and a
+/// runner near the plate read alike. Speeds are measured over ~0.4 s, not frame to frame,
+/// so box jitter on small, distant people doesn't look like running.
 final class PersonTracker {
-    private var lastCenters: [CGPoint] = []
-    private var lastTime: Double?
+    private struct Sample { var t: Double; var x: Double; var y: Double; var h: Double }
+    private struct Track { var history: [Sample]; var lastSeen: Double }
 
-    /// Returns speeds (frame-widths per second) for each current box that could be matched.
+    /// Speed is measured over this much history (seconds).
+    var window: Double = 0.4
+    /// Speed needs at least this much history (seconds), so brand-new tracks report nothing.
+    var minSpan: Double = 0.25
+    /// A track survives this long without a matching box (Vision missing a frame or two).
+    var maxCoast: Double = 0.4
+
+    private var tracks: [Track] = []
+
+    /// `boxes` are Vision-normalised (origin bottom-left). `aspect` = frame width / height.
+    /// Returns a speed for each box whose track has enough history.
     func update(boxes: [CGRect], time: Double, aspect: Double) -> [Double] {
-        defer {
-            lastCenters = boxes.map { CGPoint(x: $0.midX, y: $0.midY) }
-            lastTime = time
+        // Work in frame-height units on both axes.
+        let samples = boxes.map { Sample(t: time, x: Double($0.midX) * aspect, y: Double($0.midY), h: max(Double($0.height), 0.005)) }
+        tracks.removeAll { time - $0.lastSeen > maxCoast || time < $0.lastSeen }
+
+        // Greedy one-to-one matching, closest pairs first. A box can't jump further than the
+        // person could plausibly run since the track was last seen.
+        var pairs: [(track: Int, box: Int, distance: Double)] = []
+        for (ti, track) in tracks.enumerated() {
+            guard let last = track.history.last else { continue }
+            let dt = time - track.lastSeen
+            for (bi, s) in samples.enumerated() {
+                let height = max(last.h, s.h)
+                guard min(last.h, s.h) / height > 0.5 else { continue } // very different size: someone else
+                let d = hypot(s.x - last.x, s.y - last.y)
+                if d <= height * max(1.0, 8 * dt) { pairs.append((ti, bi, d)) }
+            }
         }
-        guard let lastTime, time > lastTime, !lastCenters.isEmpty else { return [] }
-        let dt = time - lastTime
+        pairs.sort { $0.distance < $1.distance }
+        var trackTaken = Set<Int>(), boxTaken = Set<Int>()
         var speeds: [Double] = []
-        for box in boxes {
-            let c = CGPoint(x: box.midX, y: box.midY)
-            // Vision coordinates are normalised per axis; scale y into width units.
-            let best = lastCenters.map { p -> Double in
-                let dx = Double(c.x - p.x)
-                let dy = Double(c.y - p.y) / aspect
-                return (dx * dx + dy * dy).squareRoot()
-            }.min() ?? .infinity
-            // Ignore implausible jumps (a different person matched).
-            let maxJump = max(box.width, box.height) * 1.5
-            if best <= Double(maxJump) { speeds.append(best / dt) }
+        for p in pairs where !trackTaken.contains(p.track) && !boxTaken.contains(p.box) {
+            trackTaken.insert(p.track)
+            boxTaken.insert(p.box)
+            tracks[p.track].history.append(samples[p.box])
+            tracks[p.track].lastSeen = time
+            tracks[p.track].history.removeAll { time - $0.t > window + 0.05 }
+            if let speed = Self.speed(of: tracks[p.track].history, minSpan: minSpan) { speeds.append(speed) }
+        }
+        for (bi, s) in samples.enumerated() where !boxTaken.contains(bi) {
+            tracks.append(Track(history: [s], lastSeen: time))
         }
         return speeds
     }
 
-    func reset() { lastCenters = []; lastTime = nil }
+    private static func speed(of history: [Sample], minSpan: Double) -> Double? {
+        guard let first = history.first, let last = history.last, last.t - first.t >= minSpan else { return nil }
+        let meanHeight = history.reduce(0) { $0 + $1.h } / Double(history.count)
+        return hypot(last.x - first.x, last.y - first.y) / (last.t - first.t) / meanHeight
+    }
+
+    func reset() { tracks = [] }
 }
 
 /// Runs Vision + motion analysis on throttled frames from both cameras, off the capture queue.
@@ -191,14 +247,14 @@ final class FrameAnalyzer {
 
     /// Updates the tele motion value that the next wide analysis reports.
     func updateTeleMotion(_ pixelBuffer: CVPixelBuffer) {
-        let (motion, _) = teleGrid.update(with: pixelBuffer)
+        let motion = teleGrid.update(with: pixelBuffer).motion
         lock.lock(); latestTeleMotion = motion; lock.unlock()
     }
 
     /// Analyses one wide frame (NV12 / 420f pixel buffer, upright) and returns its features.
     func analyzeWideFrame(_ pixelBuffer: CVPixelBuffer, time: Double) -> FrameFeatures {
         wideGrid.ignoreTopFraction = config.ignoreTopFraction
-        let (motion, active) = wideGrid.update(with: pixelBuffer)
+        let grid = wideGrid.update(with: pixelBuffer)
 
         var boxes: [CGRect] = []
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
@@ -223,12 +279,14 @@ final class FrameAnalyzer {
 
         let features = FrameFeatures(
             hostTime: time,
-            wideMotion: motion,
-            wideActiveFraction: active,
+            wideMotion: grid.motion,
+            wideActiveFraction: grid.activeFraction,
             teleMotion: teleMotion,
             people: boxes.count,
-            movers: speeds.filter { $0 >= config.moverSpeed }.count,
-            maxPersonSpeed: speeds.max() ?? 0
+            movers: speeds.filter { $0 >= config.runnerSpeed }.count,
+            maxPersonSpeed: speeds.max() ?? 0,
+            brightnessShift: grid.brightnessShift,
+            globalChange: grid.activeFraction > config.globalChangeFraction
         )
         return features
     }

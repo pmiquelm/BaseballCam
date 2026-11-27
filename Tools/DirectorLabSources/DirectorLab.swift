@@ -196,6 +196,16 @@ func loadConfig(_ args: Arguments) throws -> DirectorConfig {
     return try JSONDecoder().decode(DirectorConfig.self, from: JSONSerialization.data(withJSONObject: dict))
 }
 
+/// The director settings an app recording was made with (session.json), else the defaults.
+func sessionConfig(_ folder: URL) -> DirectorConfig {
+    guard let data = try? Data(contentsOf: folder.appendingPathComponent("session.json")),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let director = json["director"],
+          let directorData = try? JSONSerialization.data(withJSONObject: director),
+          let config = try? JSONDecoder().decode(DirectorConfig.self, from: directorData) else { return DirectorConfig() }
+    return config
+}
+
 func outputFolder(_ args: Arguments, inputs: Inputs) throws -> URL {
     let out = args.options["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
         ?? inputs.base.deletingLastPathComponent().appendingPathComponent(inputs.base.lastPathComponent + "-lab")
@@ -222,13 +232,13 @@ func write(_ result: ReplayResult, config: DirectorConfig, to folder: URL) throw
     }
     try jsonl.write(to: folder.appendingPathComponent("analysis.jsonl"))
 
-    let summary = summarize(result)
+    let summary = summarize(result, config: config)
     try summary.write(to: folder.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
     print(summary)
     print("Wrote \(folder.path)")
 }
 
-func summarize(_ result: ReplayResult) -> String {
+func summarize(_ result: ReplayResult, config: DirectorConfig) -> String {
     let doc = result.document
     let wideSegments = doc.segments.filter { $0.camera == .wide }
     let wideTime = wideSegments.reduce(0) { $0 + $1.end - $1.start }
@@ -244,9 +254,13 @@ func summarize(_ result: ReplayResult) -> String {
     Cut list (t = back-dated edit cut, detected = when a live director knew):
 
     """
+    let lines = result.analysis
     var events: [(Double, String)] = doc.switches.map { e in
-        (e.t, String(format: "  %@  → %-5@ %-20@ detected %@  conf %.2f",
-                     timecode(e.t), e.camera.label, e.reason, timecode(e.detectedAt), e.confidence))
+        let line = lines.last { $0.t <= e.detectedAt + 1e-6 }
+        let why = explainSwitch(e, camera: e.camera, line: line, config: config)
+        return (e.t, String(format: "  %@  → %-5@ %-20@ detected %@  conf %.2f\n                 %@: %@",
+                            timecode(e.t), e.camera.label, e.reason, timecode(e.detectedAt), e.confidence,
+                            why.headline, why.detail))
     }
     events += result.vetoes.map { e in
         (e.t, String(format: "  %@  ✕ vetoed %@ (%@)", timecode(e.t), e.camera.label, e.reason))
@@ -282,7 +296,7 @@ func progressBar(_ label: String) -> (Double) -> Void {
     }
 }
 
-func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, folder: URL) async throws {
+func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, config: DirectorConfig, folder: URL) async throws {
     guard args.flags.contains("--render") else { return }
     let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }
     guard let wideSequence else { throw LabError("--render needs the wide video (pass --video <file>)") }
@@ -302,7 +316,7 @@ func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, 
     let out = folder.appendingPathComponent(options.liveTiming ? "program-live.mov" : "program.mov")
     try await ProgramRenderer().render(
         wide: wideSequence, tele: tele, document: result.document, analysis: result.analysis, vetoes: result.vetoes,
-        radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+        radar: loadRadar(inputs, args), config: config, start: try args.double("--start") ?? 0, length: try args.double("--duration"),
         to: out, options: options, progress: progressBar("Rendering"))
     FileHandle.standardError.write("\n".data(using: .utf8)!)
     print("Rendered \(out.path)")
@@ -331,7 +345,7 @@ func run() async throws {
         let result = Replay.analyze(wide: wide, tele: tele, config: config, progress: progressBar("Analysing"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         try write(result, config: config, to: folder)
-        try await renderIfRequested(args, inputs: inputs, result: result, folder: folder)
+        try await renderIfRequested(args, inputs: inputs, result: result, config: config, folder: folder)
 
     case "retune":
         guard let input = args.input else { throw LabError("retune needs a recording folder or analysis.jsonl") }
@@ -345,7 +359,7 @@ func run() async throws {
         guard !lines.isEmpty else { throw LabError("analysis.jsonl is empty") }
         let result = Replay.retune(lines, config: config)
         try write(result, config: config, to: folder)
-        try await renderIfRequested(args, inputs: inputs, result: result, folder: folder)
+        try await renderIfRequested(args, inputs: inputs, result: result, config: config, folder: folder)
 
     case "export":
         guard let input = args.input else { throw LabError("export needs an app recording folder") }
@@ -388,10 +402,16 @@ func run() async throws {
         if inputs.tele == nil { print("No tele.mov found: simulating the zoom shot with a crop.") }
 
         var analysis: [AnalysisLine] = []
+        let config = try args.options["--config"] != nil || !args.sets.isEmpty ? loadConfig(args) : sessionConfig(inputs.base)
         if options.overlay, let a = inputs.analysis {
             analysis = jsonlLines(a)
                 .compactMap { try? JSONDecoder().decode(AnalysisLine.self, from: Data($0.utf8)) }
                 .sorted { $0.t < $1.t }
+            // Recordings from older app versions don't log the director's reasoning: replay it.
+            if analysis.contains(where: { $0.why == nil }) {
+                print("analysis.jsonl has no director reasoning (older app version): re-running the director for the overlay.")
+                analysis = Replay.retune(analysis, config: config).analysis
+            }
         }
 
         let out = args.options["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
@@ -399,7 +419,7 @@ func run() async throws {
         print("Exporting \(document.switches.count) cuts, \(timecode(document.duration)) → \(out.path)")
         try await ProgramRenderer().render(
             wide: wideSequence, tele: tele, document: document, analysis: analysis, vetoes: [],
-            radar: loadRadar(inputs, args), start: try args.double("--start") ?? 0, length: try args.double("--duration"),
+            radar: loadRadar(inputs, args), config: config, start: try args.double("--start") ?? 0, length: try args.double("--duration"),
             to: out, options: options, progress: progressBar("Exporting"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         print("Done: \(out.path)")
