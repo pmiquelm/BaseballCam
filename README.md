@@ -5,6 +5,9 @@ tripod behind home plate. It records the **wide** and **zoom (telephoto)** camer
 the same time, uses on-device Vision to decide which shot is live, saves both
 full-length videos plus the switch data, and can stream the auto-switched feed to YouTube.
 
+For a step-by-step explanation of how everything works, from the basics up to the auto-switching rules, see
+**[docs/HowItWorks.md](docs/HowItWorks.md)**.
+
 ## Install without a Mac (free)
 
 Every CI run produces **BaseballCam.ipa**. Install it with SideStore and a free Apple ID. A computer is needed only
