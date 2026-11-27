@@ -1,8 +1,11 @@
 name: Build
 
+# Runs once per change: on pull requests (every push to an open PR) and on merges to main.
+# Branch pushes without a PR don't build, so a commit isn't built twice. Run manually from
+# the Actions tab with "Run workflow" if needed.
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
