@@ -13,7 +13,9 @@ enum WebVideo {
     }
 
     /// Downloads the video (unless it's already in the cache) and returns the local file.
-    static func download(_ link: String) throws -> URL {
+    /// `cookiesFrom`: a browser to borrow YouTube's sign-in from (safari, chrome, firefox…), for when YouTube asks
+    /// "Sign in to confirm you're not a bot".
+    static func download(_ link: String, cookiesFrom browser: String? = nil) throws -> URL {
         guard let ytdlp = findTool(["yt-dlp", "yt-dlp_macos"]) else {
             throw LabError("""
                 Analysing a link needs yt-dlp. Put the yt-dlp file from the DirectorLab download next to \
@@ -23,10 +25,12 @@ enum WebVideo {
         }
         let ffmpeg = findTool(["ffmpeg"])
 
+        let cookies = browser.map { ["--cookies-from-browser", $0] } ?? []
+
         // 1. Look the video up: its id names the cached file.
         print("Looking up \(link)…")
-        let info = try runTool(ytdlp, ["--no-playlist", "--no-warnings", "--print", "id", "--print", "title",
-                                        "--print", "is_live", link], captureOutput: true)
+        let info = try runTool(ytdlp, cookies + ["--no-playlist", "--no-warnings", "--print", "id", "--print", "title",
+                                                  "--print", "is_live", link], captureOutput: true)
             .split(separator: "\n").map(String.init)
         guard info.count >= 3, !info[0].isEmpty else { throw LabError("yt-dlp couldn't read \(link)") }
         let (id, title, isLive) = (info[0], info[1], info[2])
@@ -49,7 +53,7 @@ enum WebVideo {
             : "bv*[height<=1080][vcodec^=avc1][ext=mp4]/b[height<=1080][ext=mp4]/b[ext=mp4]"
         if ffmpeg == nil { print("ffmpeg not found: downloading video only, without sound (fine for analysing).") }
         print("Downloading \"\(title)\" → \(file.path)")
-        var args = ["--no-playlist", "-f", format, "--merge-output-format", "mp4",
+        var args = cookies + ["--no-playlist", "-f", format, "--merge-output-format", "mp4",
                     "-o", cacheFolder.appendingPathComponent("\(id).%(ext)s").path]
         if let ffmpeg { args += ["--ffmpeg-location", ffmpeg.path] }
         _ = try runTool(ytdlp, args + [link], captureOutput: false)
@@ -88,8 +92,9 @@ enum WebVideo {
         let data = captureOutput ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw LabError("yt-dlp failed (exit \(process.terminationStatus)). If YouTube changed something, "
-                           + "update it with: ./yt-dlp -U")
+            throw LabError("yt-dlp failed (exit \(process.terminationStatus)). If YouTube asked you to sign in, "
+                           + "add --cookies-from-browser safari (or chrome, firefox). Otherwise try updating "
+                           + "it: ./yt-dlp -U")
         }
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
