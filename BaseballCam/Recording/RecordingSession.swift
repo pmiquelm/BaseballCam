@@ -318,9 +318,9 @@ final class RecordingSession {
                                     wide: tiers[.wide]?.shortLabel, tele: tiers[.tele]?.shortLabel))
     }
 
-    func recordAnalysis(_ features: FrameFeatures, state: String, program: CameraRole) {
+    func recordAnalysis(_ features: FrameFeatures, state: String, program: CameraRole, why: DirectorTrace?) {
         guard let t = fileTime(hostSeconds: features.hostTime) else { return }
-        currentLogs().analysis.write(AnalysisRecord(t: t, features: features, state: state, program: program))
+        currentLogs().analysis.write(AnalysisRecord(t: t, features: features, state: state, program: program, why: why))
     }
 
     private func currentLogs() -> (analysis: JSONLWriter, radar: JSONLWriter, event: JSONLWriter) {
@@ -411,4 +411,6 @@ private struct AnalysisRecord: Encodable {
     let features: FrameFeatures
     let state: String
     let program: CameraRole
+    /// What the director thought on this frame (DirectorLab's overlay explains cuts with it).
+    let why: DirectorTrace?
 }

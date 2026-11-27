@@ -17,12 +17,17 @@ struct DirectorConfig: Codable, Equatable {
     var actionMotionRatio: Double = 2.5
     /// …and at least this fraction of the frame must be changing.
     var actionActiveFraction: Double = 0.03
-    /// A person moving faster than this (frame-widths/sec) counts as running.
-    var moverSpeed: Double = 0.10
+    /// A person moving faster than this counts as running, in body heights per second (their own
+    /// box height), so it means the same near the plate and in the outfield. Walking ≈ 0.8,
+    /// jogging ≈ 1.7, sprinting ≈ 4.5.
+    var runnerSpeed: Double = 1.5
     /// This many runners alone triggers "ball in play".
     var actionMovers: Int = 2
     /// Action must persist this long before switching to wide.
     var triggerHold: Double = 0.5
+    /// A gap this long (seconds) in a trigger or calm streak doesn't restart it, e.g. Vision
+    /// losing a runner for a frame. The streak must still be "on" for most of its frames.
+    var dropoutTolerance: Double = 0.3
 
     /// Motion below baseline × this (and no runners) counts as calm.
     var calmMotionRatio: Double = 1.5
@@ -43,8 +48,46 @@ struct DirectorConfig: Codable, Equatable {
     /// How long it must stay calm inside the veto window to veto.
     var vetoCalmHold: Double = 0.5
 
+    /// When more than this fraction of the frame changes at once, it's the camera (shake,
+    /// exposure or focus jump), not a play. Such frames are ignored. 1 = off.
+    var globalChangeFraction: Double = 0.5
+
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
+
+    /// Minimum share of frames in a streak that must be "on" (the rest are tolerated dropouts).
+    static let streakMinFraction = 0.6
+}
+
+extension DirectorConfig {
+    /// Tolerant decoding: a missing or unknown field keeps its default, so settings saved by an
+    /// older version (and old `director.json` files) still load.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func load<T: Decodable>(_ key: CodingKeys, _ value: inout T) {
+            if let v = (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil { value = v }
+        }
+        load(.analysisFPS, &analysisFPS)
+        load(.ignoreTopFraction, &ignoreTopFraction)
+        load(.baselineWindow, &baselineWindow)
+        load(.baselineFloor, &baselineFloor)
+        load(.actionMotionRatio, &actionMotionRatio)
+        load(.actionActiveFraction, &actionActiveFraction)
+        load(.runnerSpeed, &runnerSpeed)
+        load(.actionMovers, &actionMovers)
+        load(.triggerHold, &triggerHold)
+        load(.dropoutTolerance, &dropoutTolerance)
+        load(.calmMotionRatio, &calmMotionRatio)
+        load(.settleHold, &settleHold)
+        load(.minWideDuration, &minWideDuration)
+        load(.minShotDuration, &minShotDuration)
+        load(.cutLeadTime, &cutLeadTime)
+        load(.vetoWindow, &vetoWindow)
+        load(.vetoCalmHold, &vetoCalmHold)
+        load(.globalChangeFraction, &globalChangeFraction)
+        load(.restingCamera, &restingCamera)
+    }
 }
 
 enum DirectorMode: String, CaseIterable, Identifiable {
@@ -83,6 +126,34 @@ struct DirectorDecision {
     var isVeto: Bool = false
 }
 
+/// What the director saw and thought on one frame. Logged by DirectorLab so its overlay can
+/// say exactly why each camera is on air.
+struct DirectorTrace: Codable {
+    /// Wide motion ÷ calm baseline.
+    var ratio: Double
+    var baseline: Double
+    /// Motion is above the trigger (ratio and moving area).
+    var motionHot: Bool
+    /// Enough people running.
+    var runnersHot: Bool
+    /// Calm: motion low and nobody running.
+    var calm: Bool
+    /// Frame ignored: the whole picture changed (camera shake, exposure or focus jump).
+    var ignored: Bool
+    /// How long the ball-in-play trigger has held (resting only).
+    var hotFor: Double?
+    /// How long it has been calm (action only).
+    var calmFor: Double?
+    /// How long the current play has lasted on wide (action only).
+    var playFor: Double?
+    /// Seconds left in which a fizzling play would still be vetoed.
+    var vetoLeft: Double?
+    /// A switch is due but held back, and why.
+    var blocker: String?
+    /// Director mode ("auto", "wide", "tele").
+    var mode: String
+}
+
 /// State machine that turns per-frame features into camera switches.
 ///
 ///   resting (zoom) --[sustained motion burst or ≥2 runners]--> action (wide)
@@ -100,8 +171,8 @@ final class DirectorEngine {
     private(set) var mode: DirectorMode = .auto
 
     private var baselineSamples: [(t: Double, v: Double)] = []
-    private var hotSince: Double?
-    private var calmSince: Double?
+    private var hot = Streak()
+    private var calm = Streak()
     private var lastSwitch: Double = -.infinity
     private var actionStartedAt: Double = 0
     private var actionDetectedAt: Double = 0
@@ -114,6 +185,8 @@ final class DirectorEngine {
     /// Latest score for the HUD: motion / baseline.
     private(set) var lastMotionRatio: Double = 0
     private(set) var lastBaseline: Double = 0
+    /// Why the director did what it did on the last processed frame.
+    private(set) var lastTrace: DirectorTrace?
 
     init(config: DirectorConfig) {
         self.config = config
@@ -127,8 +200,8 @@ final class DirectorEngine {
         mode = newMode
         switch newMode {
         case .auto:
-            hotSince = nil
-            calmSince = nil
+            hot.reset()
+            calm.reset()
             let target = state == .action ? actionCamera : config.restingCamera
             return switchTo(target, at: time, cutAt: time, reason: "auto-resume", confidence: 1, manual: true)
         case .wide:
@@ -146,63 +219,80 @@ final class DirectorEngine {
         let ratio = f.wideMotion / baseline
         lastMotionRatio = ratio
 
-        let motionHot = ratio >= config.actionMotionRatio && f.wideActiveFraction >= config.actionActiveFraction
-        let runnersHot = f.movers >= config.actionMovers
+        // A frame where the whole picture changed tells us nothing about the play.
+        let ignored = f.globalChange == true
+        let motionHot = !ignored && ratio >= config.actionMotionRatio && f.wideActiveFraction >= config.actionActiveFraction
+        let runnersHot = !ignored && f.movers >= config.actionMovers
         let isHot = motionHot || runnersHot
-        let isCalm = ratio <= config.calmMotionRatio && f.movers == 0
+        let isCalm = !ignored && ratio <= config.calmMotionRatio && f.movers == 0
 
         var decision: DirectorDecision?
         let canSwitch = t - lastSwitch >= config.minShotDuration
+        var trace = DirectorTrace(ratio: ratio, baseline: baseline, motionHot: motionHot, runnersHot: runnersHot,
+                                  calm: isCalm, ignored: ignored, mode: mode.rawValue)
+        let tolerance = config.dropoutTolerance
 
         switch state {
         case .resting:
             // Only learn the baseline while nothing is happening.
-            if !isHot { addBaselineSample(f.wideMotion, at: t) }
+            if !isHot && !ignored { addBaselineSample(f.wideMotion, at: t) }
 
-            if isHot {
-                if hotSince == nil { hotSince = t }
-                if let since = hotSince, t - since >= config.triggerHold, canSwitch {
-                    state = .action
-                    actionStartedAt = since
-                    calmSince = nil
-                    let confidence = min(1, max(ratio / (config.actionMotionRatio * 2), Double(f.movers) / Double(config.actionMovers * 2)))
-                    let reason = runnersHot ? "runners" : "motion"
-                    let previousSwitch = lastSwitch
-                    decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime,
-                                          reason: "ballInPlay:\(reason)", confidence: confidence)
-                    actionDetectedAt = t
-                    actionCutAt = decision?.cutHostTime ?? t
-                    actionCutEmitted = decision != nil
-                    lastSwitchBeforeAction = previousSwitch
-                    vetoCalmSince = nil
+            hot.update(on: isHot, at: t, tolerance: tolerance)
+            if let since = hot.since {
+                trace.hotFor = t - since
+                if isHot, t - since >= config.triggerHold, hot.isSolid {
+                    if !canSwitch {
+                        trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
+                    } else {
+                        state = .action
+                        actionStartedAt = since
+                        calm.reset()
+                        let confidence = min(1, max(ratio / (config.actionMotionRatio * 2), Double(f.movers) / Double(config.actionMovers * 2)))
+                        let reason = runnersHot ? "runners" : "motion"
+                        let previousSwitch = lastSwitch
+                        decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime,
+                                              reason: "ballInPlay:\(reason)", confidence: confidence)
+                        actionDetectedAt = t
+                        actionCutAt = decision?.cutHostTime ?? t
+                        actionCutEmitted = decision != nil
+                        lastSwitchBeforeAction = previousSwitch
+                        vetoCalmSince = nil
+                    }
                 }
-            } else {
-                hotSince = nil
             }
 
         case .action:
+            trace.playFor = t - actionStartedAt
             // Hindsight veto: the "play" died almost immediately.
             if config.vetoWindow > 0, t - actionDetectedAt <= config.vetoWindow {
+                trace.vetoLeft = config.vetoWindow - (t - actionDetectedAt)
                 if isCalm {
                     if vetoCalmSince == nil { vetoCalmSince = t }
                     if let since = vetoCalmSince, t - since >= config.vetoCalmHold {
                         decision = veto(at: t)
+                        trace.playFor = nil
+                        trace.vetoLeft = nil
                         break
                     }
                 } else {
                     vetoCalmSince = nil
                 }
             }
-            if isCalm {
-                if calmSince == nil { calmSince = t }
-                if let since = calmSince, t - since >= config.settleHold, t - actionStartedAt >= config.minWideDuration, canSwitch {
-                    state = .resting
-                    hotSince = nil
-                    decision = autoSwitch(to: config.restingCamera, at: t, cutAt: since + 0.5 * config.settleHold,
-                                          reason: "deadBall", confidence: min(1, config.calmMotionRatio / max(ratio, 0.01) / 2))
+            calm.update(on: isCalm, at: t, tolerance: tolerance)
+            if let since = calm.since {
+                trace.calmFor = t - since
+                if isCalm, t - since >= config.settleHold, calm.isSolid {
+                    if t - actionStartedAt < config.minWideDuration {
+                        trace.blocker = String(format: "min wide shot %.1f / %.1f s", t - actionStartedAt, config.minWideDuration)
+                    } else if !canSwitch {
+                        trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
+                    } else {
+                        state = .resting
+                        hot.reset()
+                        decision = autoSwitch(to: config.restingCamera, at: t, cutAt: since + 0.5 * config.settleHold,
+                                              reason: "deadBall", confidence: min(1, config.calmMotionRatio / max(ratio, 0.01) / 2))
+                    }
                 }
-            } else {
-                calmSince = nil
             }
         }
 
@@ -210,15 +300,45 @@ final class DirectorEngine {
             pendingCamera = nil
             decision = switchTo(pending, at: t, cutAt: t, reason: "settings", confidence: 1, manual: true)
         }
+        if mode != .auto, trace.blocker == nil, (trace.hotFor ?? 0) >= config.triggerHold || (trace.calmFor ?? 0) >= config.settleHold {
+            trace.blocker = "manual mode (\(mode.label))"
+        }
+        lastTrace = trace
         return decision
     }
 
     // MARK: - Private
 
+    /// A run of frames where a condition holds, tolerating short dropouts.
+    private struct Streak {
+        private(set) var since: Double?
+        private var lastOn: Double = -.infinity
+        private var onFrames = 0
+        private var frames = 0
+
+        /// Enough of the streak's frames are "on" (gaps are tolerated, not ignored).
+        var isSolid: Bool { frames > 0 && Double(onFrames) / Double(frames) >= DirectorConfig.streakMinFraction }
+
+        mutating func update(on: Bool, at t: Double, tolerance: Double) {
+            if on {
+                if since == nil { since = t; onFrames = 0; frames = 0 }
+                lastOn = t
+            } else if since != nil, t - lastOn > tolerance {
+                reset()
+                return
+            }
+            guard since != nil else { return }
+            frames += 1
+            if on { onFrames += 1 }
+        }
+
+        mutating func reset() { since = nil; lastOn = -.infinity; onFrames = 0; frames = 0 }
+    }
+
     private func veto(at t: Double) -> DirectorDecision? {
         state = .resting
-        hotSince = nil
-        calmSince = nil
+        hot.reset()
+        calm.reset()
         vetoCalmSince = nil
         guard actionCutEmitted, mode == .auto, programCamera != config.restingCamera else { return nil }
         actionCutEmitted = false

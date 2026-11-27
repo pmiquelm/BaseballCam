@@ -20,7 +20,8 @@ final class ProgramRenderer {
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     func render(wide wideSequence: VideoSequence, tele: TeleInput, document: SwitchDocument, analysis: [AnalysisLine],
-                vetoes: [SwitchEvent], radar: [RadarReading] = [], start: Double, length: Double?, to outputURL: URL,
+                vetoes: [SwitchEvent], radar: [RadarReading] = [], config: DirectorConfig = DirectorConfig(),
+                start: Double, length: Double?, to outputURL: URL,
                 options: Options, progress: (Double) -> Void) async throws {
         let wide = try await SegmentedSource.open(wideSequence, start: start, length: length, maxWidth: 3840)
         var teleSource: SyncedSource?
@@ -64,6 +65,28 @@ final class ProgramRenderer {
 
         let cuts = cutList(document, live: options.liveTiming)
         let vetoTimes = vetoes.map { options.liveTiming ? $0.detectedAt : $0.t }
+        let sortedVetoes = zip(vetoTimes, vetoes).sorted { $0.0 < $1.0 }
+
+        // Overlay: explain each shot once, with the numbers the director saw when it decided.
+        var painter: OverlayPainter?
+        var explanations: [(headline: String, detail: String)] = []
+        if options.overlay {
+            var shots: [(start: Double, end: Double, camera: CameraRole)] = []
+            var current = document.initialCamera, shotStart = -Double.infinity
+            for cut in cuts where cut.camera != current {
+                shots.append((shotStart, cut.t, current))
+                current = cut.camera
+                shotStart = cut.t
+            }
+            shots.append((shotStart, .infinity, current))
+            painter = OverlayPainter(size: outputSize, config: config, timeline: OverlayTimeline(
+                shots: shots, cuts: cuts.map { $0.t }, vetoes: vetoTimes, analysis: analysis, liveTiming: options.liveTiming))
+            explanations = cuts.map { cut in
+                explainSwitch(cut.event, camera: cut.camera, line: lastLine(atOrBefore: cut.event.detectedAt + 1e-6, in: analysis),
+                              config: config)
+            }
+        }
+        let startingShot = explainSwitch(nil, camera: document.initialCamera, line: nil, config: config)
         var analysisIndex = 0
         var frameCount = 0
         let radarReadings = radar.sorted { $0.t < $1.t }
@@ -92,19 +115,27 @@ final class ProgramRenderer {
                     if badgeCache[label] == nil { badgeCache[label] = SpeedBadge.image(text: label, frameHeight: Int(outputSize.height)) }
                     if let badge = badgeCache[label] {
                         let margin = outputSize.height * 0.04
-                        let yOffset = options.overlay ? outputSize.height * 0.06 : 0 // stay clear of the debug overlay
+                        let yOffset = painter?.bottomReserved ?? 0 // stay clear of the debug overlay
                         image = badge.transformed(by: CGAffineTransform(translationX: margin, y: margin + yOffset))
                             .composited(over: image)
                     }
                 }
 
-                if options.overlay {
+                if let painter {
                     while analysisIndex + 1 < analysis.count, analysis[analysisIndex + 1].t <= frame.t { analysisIndex += 1 }
-                    let line = analysis.isEmpty ? nil : analysis[analysisIndex]
-                    let justCut = cuts.contains { abs($0.t - frame.t) < 0.4 }
-                    let vetoNear = vetoTimes.contains { frame.t >= $0 && frame.t - $0 < 1.5 }
-                    image = overlay(on: image, camera: camera, line: line, t: frame.t, justCut: justCut, vetoNear: vetoNear,
-                                    size: outputSize)
+                    let line = analysis.isEmpty || analysis[analysisIndex].t > frame.t + 0.5 ? nil : analysis[analysisIndex]
+                    let cutIndex = cuts.lastIndex { $0.t <= frame.t }
+                    let cut = cutIndex.map { cuts[$0] }
+                    let reason = cutIndex.map { explanations[$0] } ?? startingShot
+                    let veto = sortedVetoes.last { $0.0 <= frame.t }
+                    let info = OverlayFrame(
+                        t: frame.t, camera: camera, onAirSince: cut?.t ?? start, event: cut?.event,
+                        headline: reason.headline, detail: reason.detail, line: line,
+                        recentCut: cut.map { (camera: $0.camera, age: frame.t - $0.t) },
+                        recentVeto: veto.map { (event: $0.1, age: frame.t - $0.0) })
+                    if let layer = painter.image(for: info) {
+                        image = layer.composited(over: image).cropped(to: CGRect(origin: .zero, size: outputSize))
+                    }
                 }
 
                 while !videoInput.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
@@ -136,11 +167,20 @@ final class ProgramRenderer {
 
     // MARK: - Helpers
 
-    private func cutList(_ doc: SwitchDocument, live: Bool) -> [(t: Double, camera: CameraRole)] {
-        doc.switches.map { (live ? $0.detectedAt : $0.t, $0.camera) }.sorted { $0.0 < $1.0 }
+    private func cutList(_ doc: SwitchDocument, live: Bool) -> [(t: Double, camera: CameraRole, event: SwitchEvent)] {
+        doc.switches.map { (live ? $0.detectedAt : $0.t, $0.camera, $0) }.sorted { $0.0 < $1.0 }
     }
 
-    private func cameraAt(_ t: Double, cuts: [(t: Double, camera: CameraRole)], initial: CameraRole) -> CameraRole {
+    private func lastLine(atOrBefore t: Double, in lines: [AnalysisLine]) -> AnalysisLine? {
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].t <= t { lo = mid + 1 } else { hi = mid }
+        }
+        return lo > 0 ? lines[lo - 1] : nil
+    }
+
+    private func cameraAt(_ t: Double, cuts: [(t: Double, camera: CameraRole, event: SwitchEvent)], initial: CameraRole) -> CameraRole {
         var cam = initial
         for cut in cuts { if cut.t <= t { cam = cut.camera } else { break } }
         return cam
@@ -153,32 +193,6 @@ final class ProgramRenderer {
         let dy = (size.height - scaled.extent.height) / 2 - scaled.extent.minY
         let centered = scaled.transformed(by: CGAffineTransform(translationX: dx, y: dy))
         return centered.composited(over: CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size)))
-    }
-
-    private func overlay(on image: CIImage, camera: CameraRole, line: AnalysisLine?, t: Double,
-                         justCut: Bool, vetoNear: Bool, size: CGSize) -> CIImage {
-        var text = "\(timecode(t))   \(camera.label.uppercased())"
-        if let line {
-            let f = line.features
-            text += String(format: "   %@   motion %.4f  active %.2f  people %d  running %d",
-                           line.state == "action" ? "BALL IN PLAY" : "resting",
-                           f.wideMotion, f.wideActiveFraction, f.people, f.movers)
-        }
-        if justCut { text += "   ✂︎ CUT" }
-        if vetoNear { text += "   ✕ VETOED FALSE ALARM" }
-
-        guard let generator = CIFilter(name: "CITextImageGenerator") else { return image }
-        generator.setValue(text, forKey: "inputText")
-        generator.setValue(28, forKey: "inputFontSize")
-        generator.setValue(1, forKey: "inputScaleFactor")
-        guard let textImage = generator.outputImage else { return image }
-
-        let pad: CGFloat = 12
-        let box = CGRect(x: 20, y: 20, width: textImage.extent.width + pad * 2, height: textImage.extent.height + pad * 2)
-        let color: CIColor = justCut ? CIColor(red: 1, green: 0.5, blue: 0, alpha: 0.8) : CIColor(red: 0, green: 0, blue: 0, alpha: 0.6)
-        let background = CIImage(color: color).cropped(to: box)
-        let placedText = textImage.transformed(by: CGAffineTransform(translationX: box.minX + pad, y: box.minY + pad))
-        return placedText.composited(over: background.composited(over: image)).cropped(to: CGRect(origin: .zero, size: size))
     }
 }
 
