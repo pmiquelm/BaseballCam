@@ -10,6 +10,7 @@ struct SettingsView: View {
                 streamSection
                 cameraSection
                 directorSection
+                RadarSettingsSection()
                 infoSection
             }
             .navigationTitle("Settings")

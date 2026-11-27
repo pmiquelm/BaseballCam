@@ -10,6 +10,28 @@ struct AppSettings: Codable, Equatable {
     var director = DirectorConfig()
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()
+    var radar = RadarSettings()
+
+    init() {}
+
+    /// Tolerant decoding: a missing or changed section falls back to its defaults instead of
+    /// wiping all saved settings when a new version adds fields.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
+        let d = AppSettings.defaults
+        wideLens = value(.wideLens, d.wideLens)
+        quality = value(.quality, d.quality)
+        wideZoom = value(.wideZoom, d.wideZoom)
+        teleZoom = value(.teleZoom, d.teleZoom)
+        director = value(.director, d.director)
+        stream = value(.stream, d.stream)
+        radar = value(.radar, d.radar)
+    }
+
+    private static let defaults = AppSettings()
 
     private static let defaultsKey = "BaseballCam.settings.v1"
     private static let keychainAccount = "youtube-stream-key"

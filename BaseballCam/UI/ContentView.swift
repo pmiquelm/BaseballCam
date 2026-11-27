@@ -100,6 +100,9 @@ struct ContentView: View {
                     .frame(width: 140, height: 6)
                 Text("people \(model.people) · running \(model.movers) · cuts \(model.switchCount)")
                     .font(.caption2.monospacedDigit())
+                if let pitch = model.lastPitch {
+                    Text("Last pitch \(pitch)").font(.caption.bold().monospacedDigit())
+                }
                 healthLine
             }
             .padding(8)

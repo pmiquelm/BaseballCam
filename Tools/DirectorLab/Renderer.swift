@@ -5,17 +5,22 @@ import CoreImage
 /// using a switch list, with an optional debug overlay. Audio is copied from the wide file.
 final class ProgramRenderer {
     struct Options {
-        var outputSize = CGSize(width: 1920, height: 1080)
-        var bitrate = 10_000_000
+        /// nil = same size as the wide video.
+        var outputSize: CGSize? = CGSize(width: 1920, height: 1080)
+        /// nil = pick from resolution and fps.
+        var bitrate: Int?
+        var codec: AVVideoCodecType = .h264
         var overlay = true
         /// Use `detectedAt` instead of the back-dated `t`: what a zero-delay live stream would show.
         var liveTiming = false
+        /// How long a pitch speed stays on screen.
+        var badgeSeconds: Double = 6
     }
 
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     func render(wideURL: URL, tele: TeleInput, document: SwitchDocument, analysis: [AnalysisLine],
-                vetoes: [SwitchEvent], start: Double, length: Double?, to outputURL: URL,
+                vetoes: [SwitchEvent], radar: [RadarReading] = [], start: Double, length: Double?, to outputURL: URL,
                 options: Options, progress: (Double) -> Void) async throws {
         let wide = try await FrameSource.open(wideURL, start: start, length: length, maxWidth: 3840)
         var teleSource: SyncedSource?
@@ -23,19 +28,30 @@ final class ProgramRenderer {
             teleSource = SyncedSource(try await FrameSource.open(url, start: start, length: length, maxWidth: 3840))
         }
 
+        var options = options
+        let outputSize = options.outputSize ?? wide.size
+        options.outputSize = outputSize
+        // Default bitrate ≈ 0.15 bits/pixel for HEVC, 0.25 for H.264 (4K30 HEVC ≈ 37 Mbps).
+        let bitsPerPixel = options.codec == .hevc ? 0.15 : 0.25
+        let bitrate = options.bitrate ?? Int(Double(outputSize.width) * Double(outputSize.height) * wide.fps * bitsPerPixel)
+
         try? FileManager.default.removeItem(at: outputURL)
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(options.outputSize.width),
-            AVVideoHeightKey: Int(options.outputSize.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: options.bitrate],
+            AVVideoCodecKey: options.codec,
+            AVVideoWidthKey: Int(outputSize.width),
+            AVVideoHeightKey: Int(outputSize.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoExpectedSourceFrameRateKey: wide.fps,
+                AVVideoMaxKeyFrameIntervalDurationKey: 2,
+            ] as [String: Any],
         ])
         videoInput.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: Int(options.outputSize.width),
-            kCVPixelBufferHeightKey as String: Int(options.outputSize.height),
+            kCVPixelBufferWidthKey as String: Int(outputSize.width),
+            kCVPixelBufferHeightKey as String: Int(outputSize.height),
         ])
         writer.add(videoInput)
 
@@ -50,6 +66,8 @@ final class ProgramRenderer {
         let vetoTimes = vetoes.map { options.liveTiming ? $0.detectedAt : $0.t }
         var analysisIndex = 0
         var frameCount = 0
+        let radarReadings = radar.sorted { $0.t < $1.t }
+        var badgeCache: [String: CIImage] = [:]
 
         while let frame = wide.next() {
             try autoreleasepool {
@@ -58,13 +76,25 @@ final class ProgramRenderer {
                 var image: CIImage
                 switch camera {
                 case .wide:
-                    image = fit(frame.image, to: options.outputSize)
+                    image = fit(frame.image, to: outputSize)
                 case .tele:
                     switch tele {
                     case .file:
-                        image = fit(teleSource?.image(at: frame.t) ?? frame.image, to: options.outputSize)
+                        image = fit(teleSource?.image(at: frame.t) ?? frame.image, to: outputSize)
                     case .fake(let fake):
-                        image = fake.image(from: frame.image, outputSize: options.outputSize)
+                        image = fake.image(from: frame.image, outputSize: outputSize)
+                    }
+                }
+
+                // Pitch speed badge, from the radar reading until the next pitch / badgeSeconds later.
+                if let reading = radarReadings.last(where: { $0.t <= frame.t }), frame.t - reading.t < options.badgeSeconds {
+                    let label = SpeedBadge.label(speed: reading.speed, unit: reading.unit)
+                    if badgeCache[label] == nil { badgeCache[label] = SpeedBadge.image(text: label, frameHeight: Int(outputSize.height)) }
+                    if let badge = badgeCache[label] {
+                        let margin = outputSize.height * 0.04
+                        let yOffset = options.overlay ? outputSize.height * 0.06 : 0 // stay clear of the debug overlay
+                        image = badge.transformed(by: CGAffineTransform(translationX: margin, y: margin + yOffset))
+                            .composited(over: image)
                     }
                 }
 
@@ -74,7 +104,7 @@ final class ProgramRenderer {
                     let justCut = cuts.contains { abs($0.t - frame.t) < 0.4 }
                     let vetoNear = vetoTimes.contains { frame.t >= $0 && frame.t - $0 < 1.5 }
                     image = overlay(on: image, camera: camera, line: line, t: frame.t, justCut: justCut, vetoNear: vetoNear,
-                                    size: options.outputSize)
+                                    size: outputSize)
                 }
 
                 while !videoInput.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
