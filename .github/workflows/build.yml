@@ -37,20 +37,34 @@ jobs:
           path: .build/spm
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
 
-      - name: Build iOS app (unsigned)
+      - name: Build iOS app (unsigned archive → .ipa for SideStore)
         run: |
           set -o pipefail
           xcodebuild -project BaseballCam.xcodeproj -scheme BaseballCam \
-            -destination 'generic/platform=iOS' -configuration Debug \
+            -destination 'generic/platform=iOS' -configuration Release \
             -clonedSourcePackagesDirPath .build/spm \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD (SUCCEEDED|FAILED)" || true
-          if ! grep -q "BUILD SUCCEEDED" build-ios.log; then
+            -archivePath .build/BaseballCam.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|ARCHIVE (SUCCEEDED|FAILED)" || true
+          if ! grep -q "ARCHIVE SUCCEEDED" build-ios.log; then
             echo "::group::Error details"
             grep -n -A15 -E "error:|Undefined symbols|duplicate symbol|ld: " build-ios.log | head -150
             echo "::endgroup::"
             exit 1
           fi
+          # An .ipa is just the .app inside a Payload folder, zipped. SideStore signs it on the phone.
+          rm -rf .build/ipa && mkdir -p .build/ipa/Payload
+          cp -R .build/BaseballCam.xcarchive/Products/Applications/BaseballCam.app .build/ipa/Payload/
+          (cd .build/ipa && zip -qry BaseballCam.ipa Payload)
+          ls -lh .build/ipa/BaseballCam.ipa
+
+      - name: Upload BaseballCam.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaseballCam-ipa-${{ github.run_number }}
+          path: .build/ipa/BaseballCam.ipa
+          retention-days: 30
+          compression-level: 0
 
       - name: Build DirectorLab (macOS tool)
         run: |
