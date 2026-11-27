@@ -94,7 +94,11 @@ jobs:
           cp .build/xcode/Build/Products/Release/DirectorLab .build/lab-dist/directorlab
           cp Tools/ble_decode.py .build/lab-dist/
           lipo -info .build/lab-dist/directorlab
-          (cd .build/lab-dist && zip -q DirectorLab-mac.zip directorlab ble_decode.py)
+          # yt-dlp lets `directorlab analyze` take YouTube links. Standalone build: no Python needed.
+          curl -fsSL -o .build/lab-dist/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
+          chmod +x .build/lab-dist/yt-dlp
+          .build/lab-dist/yt-dlp --version
+          (cd .build/lab-dist && zip -q DirectorLab-mac.zip directorlab yt-dlp ble_decode.py)
 
       - name: Upload DirectorLab
         uses: actions/upload-artifact@v4
