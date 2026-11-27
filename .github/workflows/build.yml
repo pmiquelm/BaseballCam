@@ -1,0 +1,80 @@
+name: Build
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: .build/spm
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+
+      - name: Build iOS app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project BaseballCam.xcodeproj -scheme BaseballCam \
+            -destination 'generic/platform=iOS' -configuration Debug \
+            -clonedSourcePackagesDirPath .build/spm \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD (SUCCEEDED|FAILED)" || true
+          if ! grep -q "BUILD SUCCEEDED" build-ios.log; then
+            echo "::group::Error details"
+            grep -n -A15 -E "error:|Undefined symbols|duplicate symbol|ld: " build-ios.log | head -150
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Build DirectorLab (macOS tool)
+        run: |
+          set -o pipefail
+          xcodebuild -project BaseballCam.xcodeproj -scheme DirectorLab \
+            -configuration Release -derivedDataPath .build/xcode \
+            -clonedSourcePackagesDirPath .build/spm \
+            build 2>&1 | tee build-lab.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          if ! grep -q "BUILD SUCCEEDED" build-lab.log; then
+            echo "::group::Error details"
+            grep -n -A15 -E "error:|Undefined symbols|duplicate symbol|ld: " build-lab.log | head -150
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Smoke-test DirectorLab on a generated video
+        run: Tools/ci/smoke_test.sh .build/xcode/Build/Products/Release/DirectorLab
+
+      - name: Test BLE decoder script
+        run: python3 Tools/ci/test_ble_decode.py
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build-*.log
+            .build/smoke/**/summary.txt
+          if-no-files-found: ignore
