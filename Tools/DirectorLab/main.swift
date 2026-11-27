@@ -384,6 +384,12 @@ func run() async throws {
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         print("Done: \(out.path)")
 
+    case "make-test-video":
+        guard let input = args.input else { throw LabError("make-test-video needs an output path") }
+        let url = URL(fileURLWithPath: (input as NSString).expandingTildeInPath)
+        try await TestVideo.write(to: url)
+        print("Wrote \(url.path)")
+
     case "config":
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
