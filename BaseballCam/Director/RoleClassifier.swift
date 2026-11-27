@@ -80,9 +80,10 @@ struct SceneFeatures: Codable {
 ///    are home plate. The biggest other still person further up the frame and roughly in line with
 ///    the plate is the pitcher: their feet are the mound. Both are running averages, so a wrong
 ///    frame here and there doesn't matter, and they keep adapting slowly all game.
-/// 2. **Assigns roles** in the plate group: the crouched one nearest the plate is the catcher, the
-///    biggest one right behind the catcher is the umpire, the one standing beside the plate (hands up
-///    helps) is the batter. The person standing on the mound is the pitcher.
+/// 2. **Assigns roles** in the plate group: the biggest one in the middle (nearest the camera) is the
+///    umpire; the crouched one in front of the umpire is the catcher; the one standing beside the
+///    catcher/umpire column (hands up helps) is the batter. Nobody beside the column means no batter.
+///    The person standing on the mound is the pitcher.
 /// 3. **Keeps them.** A role sticks to the tracker id, so the batter is still the batter when they
 ///    run to first. It only moves to someone else after ~1 s of consistent disagreement.
 final class RoleClassifier {
@@ -204,29 +205,43 @@ final class RoleClassifier {
             let group = people.filter {
                 dist($0.feet, plate) < 1.1 * plateHeight && Double($0.box.height) >= 0.45 * plateHeight
             }
-            let catcher = group.filter(crouched).min { dist($0.feet, plate) < dist($1.feet, plate) }
+            /// Horizontal offset from x, in frame-height units.
+            func dx(_ p: PersonObservation, _ x: CGFloat) -> Double { abs(Double(p.box.midX - x)) * aspect }
+
+            // Umpire: nearest the camera, right behind the plate: biggest box, about as big as the plate
+            // group's usual size, in the middle. Doesn't need a catcher to be found first.
+            let umpire = group.filter { dx($0, plate.x) < 0.5 * plateHeight && Double($0.box.height) >= 0.8 * plateHeight }
+                .max { a, b in a.box.height == b.box.height ? a.feet.y < b.feet.y : a.box.height < b.box.height }
+            if let umpire { roles[umpire.id] = .umpire }
+
+            // Catcher: in the umpire's column (or the plate's) and in front of them (higher feet), and
+            // crouched, or much smaller than the umpire (half hidden behind them; nobody that small stands
+            // there).
+            let column = umpire.map { $0.box.midX } ?? plate.x
+            let catcher = group.filter { p in
+                roles[p.id] == nil && dx(p, column) < 0.5 * plateHeight
+                    && (crouched(p) || umpire.map { u in p.box.height < 0.65 * u.box.height } == true)
+                    && (umpire.map { u in p.feet.y <= u.feet.y + 0.02 } ?? true)
+            }.min { dist($0.feet, plate) < dist($1.feet, plate) }
             if let catcher { roles[catcher.id] = .catcher }
 
-            if let catcher {
-                // Directly behind the catcher, so nearer the camera: lower feet, bigger box.
-                let umpire = group.filter {
-                    $0.id != catcher.id
-                        && abs(Double($0.box.midX - catcher.box.midX)) * aspect < 0.6 * plateHeight
-                        && $0.feet.y >= catcher.feet.y - 0.03
-                }.max { $0.box.height < $1.box.height }
-                if let umpire { roles[umpire.id] = .umpire }
-            }
-
-            let batter = group.filter { roles[$0.id] == nil && !crouched($0) }.max { a, b in
-                let sa = (a.pose?.handsHigh == true ? 1.0 : 0) + abs(Double(a.feet.x - plate.x)) * aspect / plateHeight
-                let sb = (b.pose?.handsHigh == true ? 1.0 : 0) + abs(Double(b.feet.x - plate.x)) * aspect / plateHeight
+            // Batter: standing beside the plate, left or right of the catcher/umpire column. Never the
+            // only person in the column: an unknown is better than a wrong batter.
+            let batter = group.filter {
+                roles[$0.id] == nil && !crouched($0) && dx($0, column) >= 0.3 * plateHeight
+                    && abs(Double($0.feet.y - plate.y)) < 0.35 * plateHeight
+            }.max { a, b in
+                let sa = (a.pose?.handsHigh == true ? 1.0 : 0) + Double(a.box.height) / plateHeight
+                let sb = (b.pose?.handsHigh == true ? 1.0 : 0) + Double(b.box.height) / plateHeight
                 return sa < sb
             }
             if let batter { roles[batter.id] = .batter }
         }
 
         if let mound, moundSamples >= 10 {
-            let pitcher = people.filter { roles[$0.id] == nil && dist($0.feet, mound) < 1.2 * moundHeight }
+            let pitcher = people.filter {
+                roles[$0.id] == nil && dist($0.feet, mound) < 1.2 * moundHeight && Double($0.box.height) < 1.6 * moundHeight
+            }
                 .min { dist($0.feet, mound) < dist($1.feet, mound) }
             if let pitcher { roles[pitcher.id] = .pitcher }
         }

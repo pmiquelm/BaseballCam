@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Vision
 
 /// Features extracted from one analysed frame. Logged to analysis.jsonl so the
@@ -51,6 +52,11 @@ struct PersonBox: Codable {
     var crouched: Bool? = nil
     /// Body pose joints (BodyPose.jointNames order), x,y pairs, normalised, top-left origin; -1 = not seen.
     var joints: [Double]? = nil
+    /// Detector confidence (0...1); nil in older files.
+    var conf: Double? = nil
+    /// Which detector found the person: "rect" (human rectangles), "pose" (body pose only),
+    /// "zoom" (second pass on the plate area); nil in older files.
+    var src: String? = nil
 }
 
 /// Cheap frame-differencing motion detector on a downsampled luma grid.
@@ -290,24 +296,48 @@ final class FrameAnalyzer {
         wideGrid.ignoreTopFraction = config.ignoreTopFraction
         let grid = wideGrid.update(with: pixelBuffer)
 
-        var boxes: [CGRect] = []
-        var poseObservations: [VNHumanBodyPoseObservation] = []
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-        do {
-            try handler.perform(config.identifyRoles ? [humanRequest, poseRequest] : [humanRequest])
-            boxes = (humanRequest.results ?? [])
-                .filter { $0.confidence > 0.3 }
-                .map(\.boundingBox)
-                // Ignore detections in the top band (stands) — Vision y is bottom-up.
-                .filter { $0.midY < 1 - config.ignoreTopFraction }
-            if config.identifyRoles { poseObservations = poseRequest.results ?? [] }
-        } catch {
-            // Vision failure just means "no people" for this frame.
-        }
-
         let w = Double(CVPixelBufferGetWidth(pixelBuffer))
         let h = Double(CVPixelBufferGetHeight(pixelBuffer))
         let aspect = w / max(h, 1)
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+        // People. Vision shrinks its input, so on the whole 16:9 frame it misses most people; detecting
+        // on crops finds them (see DirectorConfig.personTiles / plateZoom). Regions are Vision-normalised.
+        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        let top = 1 - config.ignoreTopFraction
+        var detections: [Detection] = []
+        if config.personTiles {
+            // Someone on the seam is cut by one half's inner edge; the other half sees them whole.
+            detections += detectPeople(in: image, region: CGRect(x: 0, y: 0, width: 0.55, height: top), source: "rect")
+                .filter { $0.box.maxX < 0.545 }
+            detections += detectPeople(in: image, region: CGRect(x: 0.45, y: 0, width: 0.55, height: top), source: "rect")
+                .filter { $0.box.minX > 0.455 }
+        } else {
+            detections += detectPeople(in: image, region: unit, source: "rect")
+        }
+        var poseRegion = unit
+        if config.plateZoom, let zoom = plateZoomRegion() {
+            detections += detectPeople(in: image, region: zoom, source: "zoom")
+            poseRegion = zoom
+        }
+        detections = Self.suppressOverlaps(detections
+            .filter { $0.confidence >= config.personMinConfidence && $0.box.midY < top })
+
+        var poses: [BodyPose] = []
+        if config.identifyRoles {
+            poses = detectPoses(in: image, region: poseRegion, aspect: aspect)
+            // A body pose nobody's box explains is a person the box detector missed.
+            for pose in poses where !Self.explained(pose, by: detections.map(\.box)) {
+                // Only where no box is already: a pose spread over two people would duplicate them.
+                if let box = Self.box(around: pose), box.midY < top,
+                   !detections.contains(where: { Self.overlap($0.box, box) > 0.3 }) {
+                    detections.append(Detection(box: box, confidence: 0, source: "pose"))
+                }
+            }
+        }
+        let boxes = detections.map(\.box)
+        let confidences = detections.map(\.confidence)
+
         let tracked = tracker.update(boxes: boxes, time: time, aspect: aspect)
         let speeds = tracked.compactMap { $0.speed }
 
@@ -319,7 +349,7 @@ final class FrameAnalyzer {
         var playerRoles: [PlayerRole]?
         var scene: SceneFeatures?
         if config.identifyRoles {
-            Self.attach(poseObservations, to: &people, aspect: aspect)
+            Self.attach(poses, to: &people)
             let r = roles.classify(people, time: time, aspect: aspect, runnerSpeed: config.runnerSpeed)
             playerRoles = r
             scene = roles.scene(people, roles: r)
@@ -330,7 +360,8 @@ final class FrameAnalyzer {
             PersonBox(id: p.id, x: round4(p.box.minX), y: round4(p.box.minY), w: round4(p.box.width), h: round4(p.box.height),
                       speed: p.speed.map { ($0 * 100).rounded() / 100 },
                       role: playerRoles?[i].rawValue, crouched: p.pose.map { $0.crouched },
-                      joints: p.pose.map { $0.joints.map { ($0 * 1000).rounded() / 1000 } })
+                      joints: p.pose.map { $0.joints.map { ($0 * 1000).rounded() / 1000 } },
+                      conf: (confidences[i] * 100).rounded() / 100, src: detections[i].source)
         } : nil
 
         lock.lock()
@@ -353,13 +384,113 @@ final class FrameAnalyzer {
         return features
     }
 
+    // MARK: - Detection
+
+    struct Detection {
+        /// Vision-normalised (origin bottom-left), whole frame.
+        var box: CGRect
+        var confidence: Double
+        /// "rect", "zoom" or "pose" (see PersonBox.src).
+        var source: String
+    }
+
+    /// The image cropped to `region` (Vision-normalised), with its origin at zero.
+    private static func crop(_ image: CIImage, to region: CGRect) -> CIImage {
+        let e = image.extent
+        let r = CGRect(x: e.minX + region.minX * e.width, y: e.minY + region.minY * e.height,
+                       width: region.width * e.width, height: region.height * e.height).integral
+        return image.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+    }
+
+    /// From region-normalised to frame-normalised (both bottom-left origin).
+    private static func toFrame(_ b: CGRect, from region: CGRect) -> CGRect {
+        CGRect(x: region.minX + b.minX * region.width, y: region.minY + b.minY * region.height,
+               width: b.width * region.width, height: b.height * region.height)
+    }
+
+    private func detectPeople(in image: CIImage, region: CGRect, source: String) -> [Detection] {
+        let handler = VNImageRequestHandler(ciImage: Self.crop(image, to: region), orientation: .up, options: [:])
+        guard (try? handler.perform([humanRequest])) != nil else { return [] } // failure = nobody
+        return (humanRequest.results ?? []).map {
+            Detection(box: Self.toFrame($0.boundingBox, from: region), confidence: Double($0.confidence), source: source)
+        }
+    }
+
+    private func detectPoses(in image: CIImage, region: CGRect, aspect: Double) -> [BodyPose] {
+        let handler = VNImageRequestHandler(ciImage: Self.crop(image, to: region), orientation: .up, options: [:])
+        guard (try? handler.perform([poseRequest])) != nil else { return [] }
+        return (poseRequest.results ?? []).compactMap { Self.bodyPose($0, region: region, aspect: aspect) }
+    }
+
+    /// Around the learned plate and up to the mound: the batter, catcher, umpire and pitcher.
+    /// About 0.4 × 0.5 of the frame, a shape Vision handles well. nil until the plate is learned.
+    private func plateZoomRegion() -> CGRect? {
+        guard let plate = roles.plate, roles.plateSamples >= 10 else { return nil }
+        let w = 0.4, h = 0.5
+        let x = min(max(Double(plate.x) - w / 2, 0), 1 - w)
+        // Top-left plate.y → bottom-left; the crop reaches a little below the plate and up past the mound.
+        let bottom = min(max(1 - Double(plate.y) - 0.1, 0), 1 - h)
+        return CGRect(x: x, y: bottom, width: w, height: h)
+    }
+
+    /// Non-maximum suppression across tiles and passes: of two boxes that are mostly the same person,
+    /// keep the more confident.
+    static func suppressOverlaps(_ detections: [Detection]) -> [Detection] {
+        var kept: [Detection] = []
+        for d in detections.sorted(by: { $0.confidence > $1.confidence }) {
+            let duplicate = kept.contains { k in
+                let i = k.box.intersection(d.box)
+                guard !i.isNull else { return false }
+                let inter = Double(i.width * i.height)
+                let areaK = Double(k.box.width * k.box.height), areaD = Double(d.box.width * d.box.height)
+                let smaller = min(areaK, areaD), union = areaK + areaD - inter
+                // One box inside a similar-sized one is the same person (a tile cut them); a small box
+                // inside a big one can be someone further away (the pitcher behind the batter).
+                return inter / max(union, 1e-9) > 0.5 || (inter / max(smaller, 1e-9) > 0.8 && smaller / max(areaK, areaD) > 0.4)
+            }
+            if !duplicate { kept.append(d) }
+        }
+        return kept
+    }
+
+    /// Intersection over the smaller box's area.
+    static func overlap(_ a: CGRect, _ b: CGRect) -> Double {
+        let i = a.intersection(b)
+        guard !i.isNull else { return 0 }
+        return Double(i.width * i.height) / max(Double(min(a.width * a.height, b.width * b.height)), 1e-9)
+    }
+
+    /// Visible joints of a pose, Vision-normalised (bottom-left origin).
+    private static func points(_ pose: BodyPose) -> [CGPoint] {
+        stride(from: 0, to: pose.joints.count, by: 2).compactMap { i in
+            pose.joints[i] >= 0 ? CGPoint(x: pose.joints[i], y: 1 - pose.joints[i + 1]) : nil
+        }
+    }
+
+    /// Most of the pose's joints fall inside one of the boxes (Vision-normalised).
+    private static func explained(_ pose: BodyPose, by boxes: [CGRect]) -> Bool {
+        let pts = points(pose)
+        return boxes.contains { b in pts.filter { b.insetBy(dx: -0.01, dy: -0.01).contains($0) }.count * 2 >= pts.count }
+    }
+
+    /// A person box from a pose (Vision-normalised): the joints' extent, plus the head above the nose
+    /// and the feet below the ankles. nil for poses too sparse to trust.
+    private static func box(around pose: BodyPose) -> CGRect? {
+        let pts = points(pose)
+        guard pts.count >= 8, let minX = pts.map(\.x).min(), let maxX = pts.map(\.x).max(),
+              let minY = pts.map(\.y).min(), let maxY = pts.map(\.y).max() else { return nil }
+        let height = maxY - minY
+        guard height > 0.02 else { return nil }
+        let padX = max(0.25 * height * 0.3, (maxX - minX) * 0.15)
+        return CGRect(x: minX - padX, y: minY - 0.06 * height, width: maxX - minX + 2 * padX, height: height * 1.2)
+    }
+
     // MARK: - Body pose
 
     /// Gives each person the body pose whose joints fall mostly inside their box.
-    private static func attach(_ observations: [VNHumanBodyPoseObservation], to people: inout [PersonObservation], aspect: Double) {
+    private static func attach(_ poses: [BodyPose], to people: inout [PersonObservation]) {
         var taken = Set<Int>()
-        for obs in observations {
-            guard let pose = bodyPose(obs, aspect: aspect) else { continue }
+        for pose in poses {
             var points: [CGPoint] = []
             for i in stride(from: 0, to: pose.joints.count, by: 2) where pose.joints[i] >= 0 {
                 points.append(CGPoint(x: pose.joints[i], y: pose.joints[i + 1]))
@@ -377,13 +508,14 @@ final class FrameAnalyzer {
         }
     }
 
-    private static func bodyPose(_ obs: VNHumanBodyPoseObservation, aspect: Double) -> BodyPose? {
+    /// `region`: where the pose request ran (Vision-normalised); joints come out frame-normalised.
+    private static func bodyPose(_ obs: VNHumanBodyPoseObservation, region: CGRect, aspect: Double) -> BodyPose? {
         guard let points = try? obs.recognizedPoints(.all) else { return nil }
         typealias J = VNHumanBodyPoseObservation.JointName
-        /// Top-left origin, normalised.
+        /// Top-left origin, normalised to the whole frame.
         func p(_ j: J) -> CGPoint? {
             guard let r = points[j], r.confidence > 0.3 else { return nil }
-            return CGPoint(x: r.location.x, y: 1 - r.location.y)
+            return CGPoint(x: region.minX + r.location.x * region.width, y: 1 - (region.minY + r.location.y * region.height))
         }
         let order: [J] = [.nose, .neck, .rightShoulder, .rightElbow, .rightWrist, .leftShoulder, .leftElbow, .leftWrist,
                           .root, .rightHip, .rightKnee, .rightAnkle, .leftHip, .leftKnee, .leftAnkle]

@@ -56,6 +56,19 @@ struct DirectorConfig: Codable, Equatable {
     /// Logged with every frame; adds Vision's body-pose request to the analysis.
     var identifyRoles: Bool = true
 
+    /// Person detections below this confidence are dropped. Partly hidden people (the catcher behind
+    /// the umpire) come back from Vision at low confidence.
+    var personMinConfidence: Double = 0.3
+
+    /// Run person detection on two overlapping halves of the frame instead of the whole 16:9 frame.
+    /// Vision shrinks its input, and on the whole frame it often finds nobody at all; on halves it finds
+    /// the plate group and it's cheaper too.
+    var personTiles: Bool = true
+
+    /// Once home plate is learned, also detect people (and body pose) on a crop around the plate and the
+    /// mound, where the batter, catcher, umpire and pitcher are.
+    var plateZoom: Bool = true
+
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
 
@@ -91,6 +104,9 @@ extension DirectorConfig {
         load(.vetoCalmHold, &vetoCalmHold)
         load(.globalChangeFraction, &globalChangeFraction)
         load(.identifyRoles, &identifyRoles)
+        load(.personMinConfidence, &personMinConfidence)
+        load(.personTiles, &personTiles)
+        load(.plateZoom, &plateZoom)
         load(.restingCamera, &restingCamera)
     }
 }
