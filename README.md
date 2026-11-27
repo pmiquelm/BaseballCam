@@ -65,6 +65,26 @@ upload export comes out seamless, at the size of the first file.
 Shade and airflow still matter most. Keep the phone out of direct sun (a white cover helps), don't use a thick
 case, and power it with a cable rather than a battery pack strapped to it.
 
+## Recording to an external SSD
+
+Pro iPhones can write straight to a USB-C SSD, which avoids filling the phone and avoids copying afterwards.
+
+1. **Connect the drive.** Format it exFAT (works on Mac and Windows) or APFS. Use a **USB-C hub with Power Delivery
+   passthrough**, so the phone charges while the SSD is connected. Charger → hub, SSD → hub, hub → iPhone.
+2. **Choose the folder.** Settings › **Recording location** › *Choose drive folder…*, pick a folder on the SSD, and
+   turn on *Record to external drive*. You only do this once; the app remembers the folder. Recordings go into
+   `BaseballCam Recordings/<date>/` there.
+3. **Check the HUD.** It shows the free space and where the app is recording (drive or iPhone).
+
+- **If the drive isn't plugged in when you start,** the app records to the iPhone and tells you.
+- **If the drive is unplugged mid-game,** recording **continues on the iPhone**:
+  - New files go to `Recordings/<date>-continued/`, on the same timeline, with logs named `*-continued.jsonl`.
+  - The files on the drive keep everything up to their last 10-second save.
+  - Afterwards, plug the drive back in and use **Recordings › Move to drive**. That copies the rest of the game into
+    the drive folder, and `directorlab export` then treats it as one game.
+- **Test it at home first:** pull the cable during a short test recording, then move the files back.
+- **Tape or strap the cable** to the tripod.
+
 ## Getting the files off the phone
 
 Everything stays inside the app. **Nothing is saved to Photos**, and the fragments every 10 s are internal to each file.
@@ -73,7 +93,7 @@ They let a file survive a crash; they don't create separate clips. Ways to get a
 | Method | Speed | How |
 |---|---|---|
 | **Mac, USB-C cable** | Fast with a USB 3 cable (10 Gb/s). The cable that comes with the iPhone is USB 2 (≈40 MB/s, ~35 min for 80 GB) | Finder › your iPhone › **Files** tab › BaseballCam › drag the `Recordings` folder to the Mac |
-| **External SSD on the phone** | Fast, no computer needed | Plug the SSD into the iPhone. In the Files app, go to On My iPhone › BaseballCam › Recordings, long-press › Copy, then paste onto the SSD |
+| **External SSD on the phone** | Fast, no computer needed | Record straight to it (see above), or copy afterwards: Files app › On My iPhone › BaseballCam › Recordings › long-press › Copy › paste onto the SSD |
 | **AirDrop** | Fine for a single game, slower for many | Files app › select the folder › Share › AirDrop |
 
 USB 3 speeds need a Pro iPhone and a cable that supports them. The cable must be labelled USB 3 / 10 Gb/s or be Thunderbolt.

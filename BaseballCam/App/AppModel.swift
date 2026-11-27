@@ -46,6 +46,9 @@ final class AppModel: NSObject, ObservableObject {
 
     let camera = MultiCamController()
     let radar = RadarManager()
+    let storage = StorageLocation()
+    /// "iPhone" or the drive name, for the HUD.
+    @Published private(set) var recordingLocationLabel = "iPhone"
     private(set) lazy var governor = ThermalGovernor(camera: camera)
     /// Current format per camera, e.g. [.wide: 4K30, .tele: 1080p30] (changes when hot).
     @Published private(set) var cameraTiers: [CameraRole: FormatTier] = [:]
@@ -153,12 +156,20 @@ final class AppModel: NSObject, ObservableObject {
 
     func startRecording() {
         guard let configuration, !isRecording, !isFinishing else { return }
+        let target = storage.recordingTarget(preferDrive: settings.recordToDrive)
+        if let warning = target.warning { lastMessage = warning }
         do {
             let session = try RecordingSession(
                 configuration: configuration,
                 initialCamera: liveProgram.get(),
-                directorConfig: settings.director
+                directorConfig: settings.director,
+                root: target.root,
+                onDrive: target.onDrive,
+                fallbackRoot: StorageLocation.internalRoot
             )
+            session.onFailover = { [weak self] in
+                self?.lastMessage = "Drive disconnected: recording continues on the iPhone. Nothing was lost up to the last few seconds."
+            }
             DropCounter.shared.reset()
             recording.set(session)
             isRecording = true
@@ -306,10 +317,22 @@ final class AppModel: NSObject, ObservableObject {
         droppedFrames = DropCounter.shared.snapshot()
         thermal = ProcessInfo.processInfo.thermalState
         cameraTiers = camera.currentTiers
-        if let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-           let bytes = values.volumeAvailableCapacityForImportantUsage {
-            freeSpaceGB = Double(bytes) / 1_000_000_000
+        // Free space where the recording goes (the drive, if chosen and plugged in).
+        let session = recording.get()
+        if let session, session.isWritingToDrive, !StorageLocation.isReachable(session.folder) {
+            session.requestFailover() // drive unplugged: the next frame continues on the iPhone
         }
+        let place: URL
+        if let session {
+            place = session.folder
+            recordingLocationLabel = session.isWritingToDrive ? (storage.driveFolderName ?? "Drive") : "iPhone"
+        } else {
+            let target = storage.recordingTarget(preferDrive: settings.recordToDrive)
+            place = target.root
+            recordingLocationLabel = target.onDrive ? (storage.driveFolderName ?? "Drive") : "iPhone"
+        }
+        freeSpaceGB = StorageLocation.freeSpaceGB(at: place)
+            ?? StorageLocation.freeSpaceGB(at: URL(fileURLWithPath: NSHomeDirectory())) ?? 0
     }
 
     var isStreaming: Bool {

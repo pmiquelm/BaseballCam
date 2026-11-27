@@ -14,6 +14,48 @@ file, FAQ, troubleshooting, error codes), read in Nov 2026, plus SideStore's and
 
 ---
 
+## No computer at all (iOS 27 or later only)
+
+First check **Settings › General › About › iOS Version**.
+
+- **On iOS 27 or later,** the community tool **[SideInstaller](https://github.com/FrizzleM/SideInstaller)** can set
+  everything up on the phone. Its companion **[siboot](https://github.com/FrizzleM/siboot)** pairs the iPhone with
+  itself, so no pairing file from a computer is needed.
+- **On iOS 26.x, this doesn't work.** SideInstaller's own docs say iOS 26.4–26.x needs a remote pairing file made on
+  a computer. Use Part 1 with your Mac instead, or update to iOS 27 first.
+
+> SideInstaller and siboot are **unofficial, very new, one-developer projects**. In Nov 2026 they were being updated
+> almost daily. They're open source, but you type your Apple Account password into them.
+> - **Use a separate free Apple Account** made just for sideloading.
+> - **Only use the official sources:** [sideinstaller.net](https://sideinstaller.net/) and
+>   [github.com/FrizzleM](https://github.com/FrizzleM). The project itself warns that a fake *sideinstaller.com*
+>   exists, and that malicious copies can steal Apple Account credentials.
+> - Skip the "legacy enterprise certificate" installs offered for older iOS. Those certificates belong to someone
+>   else and get revoked.
+
+Steps, summarised from SideInstaller's README (follow [sideinstaller.net](https://sideinstaller.net/) for the exact,
+current version):
+
+1. **Install three free apps** from the App Store: **rootshell**, **Open Minis** and **LocalDevVPN**. Make sure
+   **Developer Mode** is on.
+2. **Pair in rootshell.**
+   - Turn on rootshell's *Settings › Location Diary Mode › Session Only*.
+   - Open **Local Shell** and run the three commands the README lists. They download `siboot-pair` and run it.
+   - Then go to **Settings › Privacy & Security › Developer Mode**, tap **Pair with siboot**, and enter your passcode
+     and the code rootshell shows. Leave rootshell open.
+3. **Install SideInstaller from Open Minis.**
+   - Connect LocalDevVPN.
+   - Open Minis's **Shell Terminal** and run the one-line install command from the README.
+   - Enter the transfer code from rootshell, then your Apple Account email, password and 2FA code.
+   - Trust the account in **Settings › General › VPN & Device Management**.
+4. **Open SideInstaller.** With LocalDevVPN on, sign in and tap **Install SideStore**.
+5. Continue with **Part 1 step 6** of this guide (sign in to SideStore and refresh it), then **Part 2** to install
+   BaseballCam.
+
+If any step fails, fall back to Part 1 with the Mac. Monterey is fine for iloader.
+
+---
+
 ## Part 1: One-time setup (needs a computer)
 
 ### What you need (official requirements)
