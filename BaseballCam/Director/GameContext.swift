@@ -22,6 +22,7 @@ struct GameContext {
     private var batterGlitchUntil = -Double.infinity
     private var settled = Run()
     private var pitcherRun = Run()
+    private var boxSettled = Run()
     private var pitcherOnMoundAt = -Double.infinity
 
     struct Reading {
@@ -37,6 +38,9 @@ struct GameContext {
         var settledFor: Double?
         /// The pitcher has been sprinting off the mound for this long (seconds), nil if not.
         var pitcherRunningFor: Double? = nil
+        /// Pitcher on the mound, batter in the box and umpire behind the plate, all still, for this long:
+        /// the next pitch is being set up, so the last play is surely over.
+        var boxSettledFor: Double? = nil
     }
 
     mutating func update(_ f: FrameFeatures, config: DirectorConfig) -> Reading {
@@ -88,13 +92,15 @@ struct GameContext {
         pitcherRun.update(on: config.pitcherFielding && sprinting, at: t, tolerance: config.dropoutTolerance)
         let still = setup && (s.pitcherSpeed ?? 0) < 0.6 && (s.batterSpeed ?? 0) < 0.6
         settled.update(on: still, at: t, tolerance: config.dropoutTolerance)
+        boxSettled.update(on: still && (s.umpire || !config.returnNeedsUmpire), at: t, tolerance: config.dropoutTolerance)
 
         return Reading(reliable: reliable,
                        pitchLikely: (since ?? .infinity) <= config.pitchContextWindow,
                        sinceSetup: since,
                        batterRunningFor: batterRun.since.map { t - $0 },
                        settledFor: settled.since.map { t - $0 },
-                       pitcherRunningFor: pitcherRun.since.map { t - $0 })
+                       pitcherRunningFor: pitcherRun.since.map { t - $0 },
+                       boxSettledFor: boxSettled.since.map { t - $0 })
     }
 
     mutating func reset() { self = GameContext() }

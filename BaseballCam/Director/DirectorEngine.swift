@@ -97,6 +97,15 @@ struct DirectorConfig: Codable, Equatable {
     /// After a play, the pitcher and batter set and still for this long ends it (even with fielders
     /// still jogging back).
     var setReturnHold: Double = 1.5
+    /// With the roles reliable, a play only ends when the next pitch is being set up (pitcher on the mound,
+    /// batter in the box, umpire behind the plate, all still), not when the picture calms down: a runner lost
+    /// by the detector, or fielders holding the ball, look calm while the play is still on.
+    var returnNeedsSet: Bool = true
+    /// Plays are rarely longer than this (seconds): after it, the play ends on calm as usual, set-up or not
+    /// (an inning change, a timeout, umpires talking, warm-up throws with nobody batting).
+    var setReturnFallback: Double = 30
+    /// The umpire must be found behind the plate too before a play ends.
+    var returnNeedsUmpire: Bool = true
     /// Someone this many times taller than a batter at the plate is right in front of the camera (nearer
     /// than the umpire), not a player: they don't count as running.
     var nearCameraFactor: Double = 3
@@ -152,6 +161,9 @@ extension DirectorConfig {
         load(.pitcherFielding, &pitcherFielding)
         load(.pitcherRunHold, &pitcherRunHold)
         load(.setReturnHold, &setReturnHold)
+        load(.returnNeedsSet, &returnNeedsSet)
+        load(.setReturnFallback, &setReturnFallback)
+        load(.returnNeedsUmpire, &returnNeedsUmpire)
         load(.nearCameraFactor, &nearCameraFactor)
         load(.roleVeto, &roleVeto)
         load(.restingCamera, &restingCamera)
@@ -383,7 +395,9 @@ final class DirectorEngine {
             calm.update(on: isCalm, at: t, tolerance: tolerance)
             // Pitcher back on the mound and a batter in the box, both still: the play is over, even if
             // fielders and runners are still jogging back. Not while a burst of motion is going on.
-            if game.reliable, !motionHot, let settled = game.settledFor, settled >= config.setReturnHold,
+            let needsSet = config.returnNeedsSet && game.reliable
+            let settledNow = needsSet ? game.boxSettledFor : game.settledFor
+            if game.reliable, !motionHot, let settled = settledNow, settled >= config.setReturnHold,
                t - actionStartedAt >= config.minWideDuration, canSwitch {
                 state = .resting
                 hot.reset()
@@ -391,7 +405,11 @@ final class DirectorEngine {
                                       reason: "deadBall:set", confidence: 0.9)
             } else if let since = calm.since {
                 trace.calmFor = t - since
-                if isCalm, t - since >= config.settleHold, calm.isSolid {
+                let waitForSet = needsSet && t - actionStartedAt < config.setReturnFallback
+                let hold = config.settleHold
+                if waitForSet {
+                    trace.blocker = String(format: "waiting for the next pitch set-up (%.0f / %.0f s)", t - actionStartedAt, config.setReturnFallback)
+                } else if isCalm, t - since >= hold, calm.isSolid {
                     if t - actionStartedAt < config.minWideDuration {
                         trace.blocker = String(format: "min wide shot %.1f / %.1f s", t - actionStartedAt, config.minWideDuration)
                     } else if !canSwitch {
@@ -399,7 +417,8 @@ final class DirectorEngine {
                     } else {
                         state = .resting
                         hot.reset()
-                        decision = autoSwitch(to: config.restingCamera, at: t, cutAt: since + 0.5 * config.settleHold,
+                        let earliest = needsSet ? actionStartedAt + config.setReturnFallback : -Double.infinity
+                        decision = autoSwitch(to: config.restingCamera, at: t, cutAt: max(since + 0.5 * hold, earliest),
                                               reason: "deadBall", confidence: min(1, config.calmMotionRatio / max(ratio, 0.01) / 2))
                     }
                 }

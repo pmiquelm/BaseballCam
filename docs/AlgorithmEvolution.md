@@ -23,6 +23,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Name | YouTube id | Camera | Director slice |
 | --- | --- | --- | --- |
+| Nov 28 | (this commit) | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
 | keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1000 s |
@@ -56,6 +57,8 @@ frame, but crops about 0.4×0.5 of the frame work.
   stricter off-pitch rule applied. Answer this before turning it on to save phone time.
 - [ ] Speed is measured against a guessed (coasted) position after a person is hidden, so a real sprint can read
   as 7.9 heights/s and be thrown away as a label jump (SDBM 11:29). Measure from the last real sighting instead.
+- [ ] Ending a play on the set-up depends on the batter being found at the plate; on cameras where the batter is
+  hard to see, plays fall back to the 30 s limit.
 - [ ] Labels jump between people: the catcher who stood up became "batter" once the real batter ran off.
 - [ ] Catcher is the weakest role (2–7 of 16 on most cameras); a catcher fully hidden behind the umpire
   isn't found by any crop.

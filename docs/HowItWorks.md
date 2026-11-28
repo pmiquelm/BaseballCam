@@ -918,9 +918,16 @@ the plate. `GameContext` turns each frame's `scene` into three things for the di
   the umpire and catcher and never found. Between pitches a pitcher walks; one jogging off after the third out
   has walked off the mound first. Turn it off with `pitcherFielding`. On five test videos it added two real plays
   the other rules missed and no false ones.
-- **Settled:** after a play, the pitcher back on the mound and a batter in the box, both still, for
-  `setReturnHold` (1.5 s), ends it (reason `deadBall:set`), even while fielders and runners are still jogging back
-  and the motion never quite calms down.
+- **Settled:** after a play, the pitcher back on the mound, a batter in the box and the umpire behind the plate,
+  all still, for `setReturnHold` (1.5 s), ends it (reason `deadBall:set`), even while fielders and runners are
+  still jogging back and the motion never quite calms down.
+- **Wait for the next pitch:** with the roles reliable (`returnNeedsSet`), that set-up is the *only* way a play
+  ends. A calm picture doesn't end it, because a runner the detector has lost (small, dark, blurred) or fielders
+  holding the ball look calm while the play is still on. Only after `setReturnFallback` (30 s) does calm end it
+  as usual: that covers inning changes, timeouts, umpires talking and warm-up throws with nobody batting, when no
+  set-up comes. The catcher isn't required, because it's the role found least often (with all four, many plays
+  wouldn't end within a minute). Neither is the umpire with `returnNeedsUmpire` off. On five test videos, wide
+  shots after real plays went from 3–9 s to 12–26 s, ending when the next batter and pitcher were ready.
 
 Roles can be wrong or missing, so all of this only applies while they're **reliable**: the plate and mound are
 learned, and the full set-up has been seen within `contextReliableWindow` (150 s). On a camera angle where the
@@ -1418,7 +1425,10 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `batterRunHold` | 0.3 s | the batter running this long right after a pitch starts a play |
 | `pitcherFielding` | on | the pitcher sprinting off the mound right after a pitch starts a play |
 | `pitcherRunHold` | 0.5 s | how long that sprint must last |
-| `setReturnHold` | 1.5 s | pitcher and batter set and still this long ends a play |
+| `setReturnHold` | 1.5 s | pitcher, batter and umpire set and still this long ends a play |
+| `returnNeedsSet` | on | with reliable roles, a play ends only on that set-up (not on calm) |
+| `setReturnFallback` | 30 s | after this long, calm ends a play as usual (no set-up coming) |
+| `returnNeedsUmpire` | on | the umpire must be found for the set-up that ends a play |
 | `nearCameraFactor` | 3 | someone this many batter-heights tall is in front of the camera: not a runner |
 | `roleVeto` | on | the hindsight veto also fires when the pitcher and batter stayed set and nobody runs (4.10) |
 | `restingCamera` | tele | the shot between plays |
