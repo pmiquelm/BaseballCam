@@ -13,7 +13,8 @@ For a step-by-step explanation of how everything works, from the basics up to th
 Every merge to `main` (and every manual run of the **Build** workflow) is signed in CI and uploaded to TestFlight.
 After Apple finishes processing it (usually 5–15 minutes), the TestFlight app on the iPhone offers the update.
 Signing uses an App Store Connect team API key with Admin access, stored as the repository secrets `ASC_KEY_ID`,
-`ASC_ISSUER_ID` and `ASC_KEY_P8`. Bundle ID `com.pmiquelm.baseballcam`.
+`ASC_ISSUER_ID` and `ASC_KEY_P8`, plus `APPLE_TEAM_ID` (the 10-character Team ID from the Apple Developer site,
+Membership details). Bundle ID `com.pmiquelm.baseballcam`.
 
 ## Install without a Mac (free)
 
