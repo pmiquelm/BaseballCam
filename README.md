@@ -6,7 +6,8 @@ the same time, uses on-device Vision to decide which shot is live, saves both
 full-length videos plus the switch data, and can stream the auto-switched feed to YouTube.
 
 For a step-by-step explanation of how everything works, from the basics up to the auto-switching rules, see
-**[docs/HowItWorks.md](docs/HowItWorks.md)**.
+**[docs/HowItWorks.md](docs/HowItWorks.md)**. Each change to people detection and the director, and what it did
+to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md)**.
 
 ## Install with TestFlight
 
@@ -175,21 +176,55 @@ written in 10-second fragments, so a crash or dead battery loses at most the las
 
 ## How the auto director works
 
+### Who is who (no setup)
+
+The analyzer also works out who each person is, with nothing to mark by hand (`RoleClassifier`). It's built to
+work from any camera behind the plate: low behind a backstop, high and far back, a wide-angle lens right behind
+the umpire, day or night.
+
+1. **It learns the field.** Between plays, when nobody is running, the biggest person standing still with someone
+   beside them is the umpire, nearest the camera. Home plate is in line with them, at the depth of the people
+   beside them (catcher, batter). The height of a standing person there (the batter) is the yardstick for
+   everything else, so it doesn't matter whether the umpire looks 1.2× or 2.5× bigger. The biggest still person
+   well under half that size, above the plate and roughly in line with it, is the pitcher: their feet are the mound.
+   All of this is the median of the last 300 samples, so a wrong start (people on the field before the game) is
+   forgotten within a minute or so, and it starts again whenever most of the picture changes at once (the camera
+   was moved or bumped).
+2. **It assigns roles.** The umpire is the person behind the plate who looks clearly bigger than a batter there
+   (nobody that big: no umpire in view, as in some youth games). The catcher is in front of the umpire, crouched or
+   small for that depth (half hidden behind the umpire). The batter stands at the plate's depth, full size, beside
+   the catcher/umpire column, or clearly in front of the umpire when the camera is high. Never the only person in
+   the column: an unknown is better than a wrong batter. The person on the mound is the pitcher. Everyone else is a
+   runner while running, otherwise a fielder. *Crouched* and *hands up* come from Vision's body pose.
+3. **Roles stick to the person.** The tracker keeps an id per person, and the role stays with that id, so the batter
+   is still the batter while running to first. A catcher hidden behind the umpire is kept for up to 4 s.
+
+Roles are logged with every frame (`scene` in `analysis.jsonl`) and the director uses them (below). Turn them off
+in Settings (*Identify players*) to skip the body-pose analysis and the role-based switching.
+
 `FrameAnalyzer` runs on wide-camera frames, throttled to 10 per second, off the capture thread:
 
 - **Motion:** frame-differencing on a 96×54 luma grid. The top 20% of the frame (sky, stands) is ignored.
   A change in overall brightness (auto-exposure, a cloud) is removed first. If more than half the frame changes at
   once, it's the camera (shake, an exposure or focus jump), not a play, and the director ignores that frame.
-- **People:** Vision `VNDetectHumanRectanglesRequest`, plus a tracker that follows each person from frame to frame
-  and measures their speed over about 0.4 s, in **body heights per second** (their own box height). That means the
-  same near the plate and in the outfield: walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5. Running counts from 1.5.
+- **People:** Vision `VNDetectHumanRectanglesRequest`. Vision shrinks its input, so on a whole 16:9 frame it misses
+  most players; it runs on two overlapping halves instead, plus a crop around the plate and one around the mound
+  once they're learned. A body pose that no box explains also counts as a person. A tracker follows each person
+  from frame to frame (on their predicted position) and measures their speed over about 0.4 s, in **body heights
+  per second** (their own box height). That means the same near the plate and in the outfield: walking ≈ 0.8,
+  jogging ≈ 1.7, sprinting ≈ 4.5. Running counts from 1.5.
 - **Tele motion:** the same differencing on the zoom camera. It's logged but not used for decisions yet.
 
 `DirectorEngine` is a two-state machine:
 
 - **resting → action (switch to Wide):** wide-camera motion stays above *N ×* the learned calm baseline over a
-  big enough area, or at least two people are running, for 0.5 s.
-- **action → resting (switch to Zoom):** things stay calm for 3 s, and the wide shot has lasted at least 5 s.
+  big enough area, or at least two people are running, for 0.5 s; or the batter runs for 0.3 s right after a pitch.
+- **action → resting (switch to Zoom):** things stay calm for 3 s, or the pitcher is back on the mound and a batter
+  in the box, both still, for 1.5 s; and the wide shot has lasted at least 5 s.
+- **A ball in play needs a pitch:** when the pitcher and batter haven't been set up in the last 12 s (a mound visit,
+  a pitching change, between innings, warm-up pitches with nobody batting), motion and runners need twice the
+  evidence. This only applies while the roles are reliable (the full set-up seen in the last 2.5 minutes);
+  otherwise the director goes by motion and runners alone.
 - **Baseline:** the 60th percentile of motion while resting, over a rolling 45 s window, so it adapts to wind, flags and crowd movement.
 - **Anti-flicker:** there are at least 2 s between any two cuts.
 - **Dropouts:** a gap of up to 0.3 s, such as Vision losing a runner for a frame, doesn't restart the trigger or calm
@@ -223,7 +258,8 @@ classifier on the recorded games, without recording again.
 
 You don't need a live game to test the switching. **DirectorLab** is a Mac command-line tool that replays video files
 through the *same* `FrameAnalyzer` and `DirectorEngine` code the app runs. It writes `switches.json`, and it can render
-the switched result as a video you can watch, with a debug overlay.
+the switched result as a video you can watch, with a debug overlay. The test videos and results so far are in
+[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md).
 
 ```bash
 Tools/directorlab analyze ~/Movies/last-season-game.mov --render
@@ -277,13 +313,25 @@ Adjust the crop with `--fake-tele x,y,w,h` (normalised, top-left origin) until i
 Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-tele 0.4,0.32,0.2,0.2
 ```
 
-`--start` and `--duration` let you iterate on one inning instead of the whole game.
+In `analyze` and `detect`, the analyser also gets that simulated zoom picture, as the app gets the real one (it
+finds people there too). It's cut from the video at full resolution, so from a 4K video it has real extra detail,
+like a zoom lens. `--tele-nominal x,y,w,h` starts the analyser from a deliberately wrong guess of where the zoom
+picture is, to check it finds the right place (see How It Works 4.3).
+
+`--start` and `--duration` let you iterate on one inning instead of the whole game. x and y are the crop's top-left
+corner, w and h its size, all as fractions of the frame: raise x to move right, raise y to move down, and keep w = h.
+`program.mov` draws the crop as a rectangle on the wide shot, so you can see straight away whether it frames them.
+The crop doesn't change the cuts, so try new values with a fast re-render instead of a new analysis:
+
+```bash
+Tools/directorlab retune game-lab/analysis.jsonl --render --video game.mov --start 600 --duration 60 --fake-tele 0.3,0.35,0.2,0.2
+```
 
 **Reading the output (`<input>-lab/`):**
 
 | File | What it's for |
 |---|---|
-| `program.mov` | The switched video, with an overlay that explains every shot (see below) |
+| `program.mov` | The debug view: the wide camera with an overlay that explains every shot (see below). `--no-overlay` renders the switched video instead |
 | `summary.txt` | Cut list with timecodes, so you can scrub straight to each cut and check it |
 | `switches.json` | Same format as the app writes |
 | `analysis.jsonl` | Features for every analysed frame |
@@ -292,9 +340,19 @@ Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-te
 
 Add `--live-timing` to render what a zero-delay stream would look like: cuts at detection time, vetoes visible.
 
-**The overlay explains every shot:**
+**The debug view explains every shot.** The picture is always the wide camera, because that's all the director
+looks at. Which camera is on air is drawn on top of it:
 
 - **Frame border and chip:** orange = Wide, blue = Zoom.
+- **Zoom shot:** the `--fake-tele` crop is drawn as a blue rectangle. While the zoom shot is on air, the rectangle is
+  solid and everything outside it is dimmed. While wide is on air, it's dashed. With a real `tele.mov`, a banner
+  says the zoom camera is on air.
+- **People:** a box around everyone Vision finds. Orange with *RUNNING 3.2* (body heights per second) when they
+  count as running, white with their speed when tracked but slower, dashed grey while too new to measure.
+  The top band the director ignores is shaded.
+- **Who is who:** each box is labeled PITCHER, CATCHER, UMPIRE, BATTER, RUNNER or fielder, in its own colour, with a
+  stick figure from Vision's body-pose detection. A batter running to first reads *BATTER RUNNING 4.1*. Home plate
+  (◆) and the mound (●) are marked where the app learned them, and the *Players* row lists who it found.
 - **Top left, why this camera:** the reason in words, with the numbers the director saw when it decided. For example
   *BALL IN PLAY: PLAYERS RUNNING, 3 people running faster than 1.5 body heights/s (trigger: 2) for 0.5 s*, or
   *PLAY OVER, calm for 3.0 s… the play lasted 9 s*. Below that: how long it's been on air, how far the cut was
@@ -305,6 +363,10 @@ Add `--live-timing` to render what a zero-delay stream would look like: cuts at 
 - **Timeline:** 10 s either side of now, with each shot, every cut (white line), vetoed false alarms (red ✕), and
   the play signal (orange) and calm signal (blue) for every analysed frame.
 - **Flashes:** a big *CUT TO WIDE* on every cut, and *FALSE ALARM IGNORED* when a play is vetoed.
+
+People boxes come from `analyze`. A `retune` of an analysis from an older version, or of a recording from the
+app, has no boxes (the app doesn't log them, to keep `analysis.jsonl` small), so the rest of the overlay is
+shown without them. To get boxes for an app recording, run `analyze` on its folder.
 
 `summary.txt` gives the same reason in words under each cut. The app logs the director's reasoning in
 `analysis.jsonl`, so `export --overlay` shows it for real games too. For recordings from older versions, the
@@ -322,6 +384,18 @@ Tools/directorlab config > my-director.json     # all settings, to edit
 It works the same on a real recording folder from the app, which uses the real `tele.mov` instead of a crop:
 `Tools/directorlab retune ~/Downloads/2026-04-12_10-03-22 --set settleHold=4 --render`.
 When you find good values, enter them in the app's Settings, or change the defaults in `DirectorConfig`.
+
+**Checking who is who: `detect`.** To work on people detection and roles, look at stills instead of a video.
+`detect` analyses only sampled moments (each with the 2 s before it, so the tracker and roles behave as in the
+app) and writes, per moment, the frame with boxes, roles, stick figures and the learned plate and mound, a zoomed
+crop of the plate area, contact sheets of 12, `detect.json` and a summary (people per frame, roles found,
+analysis time per frame):
+
+```bash
+Tools/directorlab detect game.mov --start 600 --duration 600 --every 10     # every 10 s
+Tools/directorlab detect game.mov --times 612.4,640,10:41 --save-frames      # exact moments, keep the raw frames
+Tools/directorlab detect game.mov --times-file my-test-moments.txt --warmup 6
+```
 
 **Upload-quality edit for YouTube.** A live stream's saved copy is only as good as what got streamed, and YouTube
 can't replace the file of an existing video. For the good version, export the edit from the full-quality recordings

@@ -52,6 +52,67 @@ struct DirectorConfig: Codable, Equatable {
     /// exposure or focus jump), not a play. Such frames are ignored. 1 = off.
     var globalChangeFraction: Double = 0.5
 
+    /// Work out who is who (pitcher, catcher, umpire, batter, runners) from position and body pose.
+    /// Logged with every frame; adds Vision's body-pose request to the analysis.
+    var identifyRoles: Bool = true
+
+    /// Person detections below this confidence are dropped. Partly hidden people (the catcher behind
+    /// the umpire) come back from Vision at low confidence.
+    var personMinConfidence: Double = 0.3
+
+    /// Run person detection on two overlapping halves of the frame instead of the whole 16:9 frame.
+    /// Vision shrinks its input, and on the whole frame it often finds nobody at all; on halves it finds
+    /// the plate group and it's cheaper too.
+    var personTiles: Bool = true
+
+    /// Once home plate is learned, also detect people on a crop around the plate (batter, catcher,
+    /// umpire; body pose runs there too) and one around the mound (the pitcher).
+    var plateZoom: Bool = true
+    /// Also detect people in the zoom camera's picture (sharper and bigger there), placed in the wide frame;
+    /// the plate and mound crops are skipped while the zoom picture covers them.
+    var teleDetect: Bool = true
+    /// Detect on the two halves of the wide frame only every this many analysed frames (1 = every frame).
+    /// The tracker carries people through the frames in between; the plate, mound and zoom picture still
+    /// run every frame.
+    var wideTileEvery: Int = 1
+
+    /// Use the player roles to direct (see GameContext): the batter running starts a play, motion away
+    /// from a pitch needs stronger evidence, and the pitcher and batter set again ends a play. Falls
+    /// back to motion and runners alone whenever the roles aren't reliable.
+    var useRoles: Bool = true
+    /// A ball in play can only follow a pitch: one seen set up (pitcher on the mound, batter at the
+    /// plate) within this many seconds.
+    var pitchContextWindow: Double = 12
+    /// With no pitch set up recently (mound visit, pitching change, between innings, warm-ups), motion
+    /// and runners must be this many times stronger to count as a play.
+    var offPitchFactor: Double = 2
+    /// The roles count as reliable while the full set-up has been seen within this many seconds.
+    var contextReliableWindow: Double = 150
+    /// The batter running this long right after a pitch starts a play.
+    var batterRunHold: Double = 0.3
+    /// The pitcher sprinting off the mound for `pitcherRunHold` seconds right after a pitch (fielding a bunt
+    /// or comebacker, covering first) starts a play, even with the batter hidden.
+    var pitcherFielding: Bool = true
+    var pitcherRunHold: Double = 0.5
+    /// After a play, the pitcher and batter set and still for this long ends it (even with fielders
+    /// still jogging back).
+    var setReturnHold: Double = 1.5
+    /// With the roles reliable, a play only ends when the next pitch is being set up (pitcher on the mound,
+    /// batter in the box, umpire behind the plate, all still), not when the picture calms down: a runner lost
+    /// by the detector, or fielders holding the ball, look calm while the play is still on.
+    var returnNeedsSet: Bool = true
+    /// Plays are rarely longer than this (seconds): after it, the play ends on calm as usual, set-up or not
+    /// (an inning change, a timeout, umpires talking, warm-up throws with nobody batting).
+    var setReturnFallback: Double = 30
+    /// The umpire must be found behind the plate too before a play ends.
+    var returnNeedsUmpire: Bool = true
+    /// Someone this many times taller than a batter at the plate is right in front of the camera (nearer
+    /// than the umpire), not a player: they don't count as running.
+    var nearCameraFactor: Double = 3
+    /// Hindsight veto using the roles: a motion trigger right after a pitch, with the pitcher and batter
+    /// still set and nobody running, was the pitch and swing, not a ball in play.
+    var roleVeto: Bool = true
+
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
 
@@ -86,6 +147,25 @@ extension DirectorConfig {
         load(.vetoWindow, &vetoWindow)
         load(.vetoCalmHold, &vetoCalmHold)
         load(.globalChangeFraction, &globalChangeFraction)
+        load(.identifyRoles, &identifyRoles)
+        load(.personMinConfidence, &personMinConfidence)
+        load(.personTiles, &personTiles)
+        load(.plateZoom, &plateZoom)
+        load(.teleDetect, &teleDetect)
+        load(.wideTileEvery, &wideTileEvery)
+        load(.useRoles, &useRoles)
+        load(.pitchContextWindow, &pitchContextWindow)
+        load(.offPitchFactor, &offPitchFactor)
+        load(.contextReliableWindow, &contextReliableWindow)
+        load(.batterRunHold, &batterRunHold)
+        load(.pitcherFielding, &pitcherFielding)
+        load(.pitcherRunHold, &pitcherRunHold)
+        load(.setReturnHold, &setReturnHold)
+        load(.returnNeedsSet, &returnNeedsSet)
+        load(.setReturnFallback, &setReturnFallback)
+        load(.returnNeedsUmpire, &returnNeedsUmpire)
+        load(.nearCameraFactor, &nearCameraFactor)
+        load(.roleVeto, &roleVeto)
         load(.restingCamera, &restingCamera)
     }
 }
@@ -152,15 +232,24 @@ struct DirectorTrace: Codable {
     var blocker: String?
     /// Director mode ("auto", "wide", "tele").
     var mode: String
+    /// What the player roles say (GameContext), in words; nil when roles aren't used.
+    var context: String? = nil
+    /// The roles are reliable and a pitch was set up recently: normal evidence is enough for a play.
+    var pitchLikely: Bool? = nil
+    /// The batter has been running this long (seconds).
+    var batterRunningFor: Double? = nil
+    /// The pitcher has been sprinting off the mound this long (seconds).
+    var pitcherRunningFor: Double? = nil
 }
 
 /// State machine that turns per-frame features into camera switches.
 ///
-///   resting (zoom) --[sustained motion burst or ≥2 runners]--> action (wide)
-///   action (wide)  --[calm for settleHold, after minWideDuration]--> resting (zoom)
+///   resting (zoom) --[batter running after a pitch, sustained motion burst or ≥2 runners]--> action (wide)
+///   action (wide)  --[calm for settleHold, or pitcher and batter set again; after minWideDuration]--> resting (zoom)
 ///
 /// The motion baseline is learned continuously from resting periods only, so it
-/// adapts to wind in the trees, flags, crowd movement etc.
+/// adapts to wind in the trees, flags, crowd movement etc. With reliable player roles (GameContext),
+/// motion and runners need `offPitchFactor`× the evidence when no pitch has been set up recently.
 final class DirectorEngine {
     var config: DirectorConfig {
         didSet { if config.restingCamera != oldValue.restingCamera, state == .resting, mode == .auto { pendingCamera = config.restingCamera } }
@@ -176,11 +265,13 @@ final class DirectorEngine {
     private var lastSwitch: Double = -.infinity
     private var actionStartedAt: Double = 0
     private var actionDetectedAt: Double = 0
+    private var actionReason = ""
     private var actionCutAt: Double = 0
     private var actionCutEmitted = false
     private var lastSwitchBeforeAction: Double = -.infinity
     private var vetoCalmSince: Double?
     private var pendingCamera: CameraRole?
+    private var context = GameContext()
 
     /// Latest score for the HUD: motion / baseline.
     private(set) var lastMotionRatio: Double = 0
@@ -221,8 +312,16 @@ final class DirectorEngine {
 
         // A frame where the whole picture changed tells us nothing about the play.
         let ignored = f.globalChange == true
-        let motionHot = !ignored && ratio >= config.actionMotionRatio && f.wideActiveFraction >= config.actionActiveFraction
-        let runnersHot = !ignored && f.movers >= config.actionMovers
+        let game = context.update(f, config: config)
+        // Away from a pitch (and only when the roles can be trusted), a play needs stronger evidence.
+        let strict = game.reliable && !game.pitchLikely
+        let factor = strict ? max(config.offPitchFactor, 1) : 1
+        let motionHot = !ignored && ratio >= config.actionMotionRatio * factor
+            && f.wideActiveFraction >= config.actionActiveFraction * factor
+        let runnersHot = !ignored && Double(f.movers) >= Double(config.actionMovers) * factor
+        let batterHot = !ignored && game.reliable && game.pitchLikely && game.batterRunningFor != nil
+        let pitcherHot = !ignored && game.reliable && game.pitchLikely
+            && (game.pitcherRunningFor ?? 0) + 1e-6 >= config.pitcherRunHold
         let isHot = motionHot || runnersHot
         let isCalm = !ignored && ratio <= config.calmMotionRatio && f.movers == 0
 
@@ -230,6 +329,12 @@ final class DirectorEngine {
         let canSwitch = t - lastSwitch >= config.minShotDuration
         var trace = DirectorTrace(ratio: ratio, baseline: baseline, motionHot: motionHot, runnersHot: runnersHot,
                                   calm: isCalm, ignored: ignored, mode: mode.rawValue)
+        if config.useRoles {
+            trace.context = Self.describe(game, config: config)
+            trace.pitchLikely = game.reliable && game.pitchLikely
+            trace.batterRunningFor = game.batterRunningFor
+            trace.pitcherRunningFor = game.pitcherRunningFor
+        }
         let tolerance = config.dropoutTolerance
 
         switch state {
@@ -238,25 +343,29 @@ final class DirectorEngine {
             if !isHot && !ignored { addBaselineSample(f.wideMotion, at: t) }
 
             hot.update(on: isHot, at: t, tolerance: tolerance)
-            if let since = hot.since {
+            // The batter running right after a pitch is the surest sign of a ball in play, and quick.
+            if batterHot, let running = game.batterRunningFor, running + 1e-6 >= config.batterRunHold { // frame times are sums of 0.1 s steps
+                if !canSwitch {
+                    trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
+                } else {
+                    decision = startAction(at: t, since: t - running, reason: "ballInPlay:batter", confidence: 0.95)
+                }
+            } else if pitcherHot, let running = game.pitcherRunningFor {
+                if !canSwitch {
+                    trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
+                } else {
+                    decision = startAction(at: t, since: t - running, reason: "ballInPlay:pitcher", confidence: 0.9)
+                }
+            } else if let since = hot.since {
                 trace.hotFor = t - since
                 if isHot, t - since >= config.triggerHold, hot.isSolid {
                     if !canSwitch {
                         trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
                     } else {
-                        state = .action
-                        actionStartedAt = since
-                        calm.reset()
-                        let confidence = min(1, max(ratio / (config.actionMotionRatio * 2), Double(f.movers) / Double(config.actionMovers * 2)))
-                        let reason = runnersHot ? "runners" : "motion"
-                        let previousSwitch = lastSwitch
-                        decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime,
-                                              reason: "ballInPlay:\(reason)", confidence: confidence)
-                        actionDetectedAt = t
-                        actionCutAt = decision?.cutHostTime ?? t
-                        actionCutEmitted = decision != nil
-                        lastSwitchBeforeAction = previousSwitch
-                        vetoCalmSince = nil
+                        var confidence = min(1, max(ratio / (config.actionMotionRatio * 2), Double(f.movers) / Double(config.actionMovers * 2)))
+                        if game.reliable { confidence = min(1, confidence * (game.pitchLikely ? 1.2 : 0.8)) }
+                        decision = startAction(at: t, since: since, reason: "ballInPlay:\(runnersHot ? "runners" : "motion")",
+                                               confidence: confidence)
                     }
                 }
             }
@@ -266,7 +375,12 @@ final class DirectorEngine {
             // Hindsight veto: the "play" died almost immediately.
             if config.vetoWindow > 0, t - actionDetectedAt <= config.vetoWindow {
                 trace.vetoLeft = config.vetoWindow - (t - actionDetectedAt)
-                if isCalm {
+                // With the roles: the pitcher and batter have stayed set since before the "play" began and
+                // nobody is running. A pitch and a swing make plenty of motion but end exactly like this.
+                let battery = config.roleVeto && game.reliable && game.pitchLikely && actionReason != "ballInPlay:batter"
+                    && (game.settledFor ?? 0) >= t - actionStartedAt && game.batterRunningFor == nil
+                    && f.movers == 0 && !runnersHot
+                if isCalm || battery {
                     if vetoCalmSince == nil { vetoCalmSince = t }
                     if let since = vetoCalmSince, t - since >= config.vetoCalmHold {
                         decision = veto(at: t)
@@ -279,9 +393,23 @@ final class DirectorEngine {
                 }
             }
             calm.update(on: isCalm, at: t, tolerance: tolerance)
-            if let since = calm.since {
+            // Pitcher back on the mound and a batter in the box, both still: the play is over, even if
+            // fielders and runners are still jogging back. Not while a burst of motion is going on.
+            let needsSet = config.returnNeedsSet && game.reliable
+            let settledNow = needsSet ? game.boxSettledFor : game.settledFor
+            if game.reliable, !motionHot, let settled = settledNow, settled >= config.setReturnHold,
+               t - actionStartedAt >= config.minWideDuration, canSwitch {
+                state = .resting
+                hot.reset()
+                decision = autoSwitch(to: config.restingCamera, at: t, cutAt: t - settled + 0.5 * config.setReturnHold,
+                                      reason: "deadBall:set", confidence: 0.9)
+            } else if let since = calm.since {
                 trace.calmFor = t - since
-                if isCalm, t - since >= config.settleHold, calm.isSolid {
+                let waitForSet = needsSet && t - actionStartedAt < config.setReturnFallback
+                let hold = config.settleHold
+                if waitForSet {
+                    trace.blocker = String(format: "waiting for the next pitch set-up (%.0f / %.0f s)", t - actionStartedAt, config.setReturnFallback)
+                } else if isCalm, t - since >= hold, calm.isSolid {
                     if t - actionStartedAt < config.minWideDuration {
                         trace.blocker = String(format: "min wide shot %.1f / %.1f s", t - actionStartedAt, config.minWideDuration)
                     } else if !canSwitch {
@@ -289,7 +417,8 @@ final class DirectorEngine {
                     } else {
                         state = .resting
                         hot.reset()
-                        decision = autoSwitch(to: config.restingCamera, at: t, cutAt: since + 0.5 * config.settleHold,
+                        let earliest = needsSet ? actionStartedAt + config.setReturnFallback : -Double.infinity
+                        decision = autoSwitch(to: config.restingCamera, at: t, cutAt: max(since + 0.5 * hold, earliest),
                                               reason: "deadBall", confidence: min(1, config.calmMotionRatio / max(ratio, 0.01) / 2))
                     }
                 }
@@ -308,6 +437,36 @@ final class DirectorEngine {
     }
 
     // MARK: - Private
+
+    private func startAction(at t: Double, since: Double, reason: String, confidence: Double) -> DirectorDecision? {
+        state = .action
+        actionStartedAt = since
+        calm.reset()
+        let previousSwitch = lastSwitch
+        let decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime, reason: reason, confidence: confidence)
+        actionDetectedAt = t
+        actionReason = reason
+        actionCutAt = decision?.cutHostTime ?? t
+        actionCutEmitted = decision != nil
+        lastSwitchBeforeAction = previousSwitch
+        vetoCalmSince = nil
+        return decision
+    }
+
+    private static func describe(_ g: GameContext.Reading, config: DirectorConfig) -> String {
+        guard g.reliable else {
+            return g.sinceSetup == nil ? "roles: pitch set-up not seen yet, using motion and runners only"
+                                       : "roles: set-up not seen for a while, using motion and runners only"
+        }
+        if let run = g.batterRunningFor { return String(format: "BATTER RUNNING %.1f s", run) }
+        if let run = g.pitcherRunningFor { return String(format: "PITCHER FIELDING %.1f s", run) }
+        if g.pitchLikely, let s = g.sinceSetup {
+            if let settled = g.settledFor { return String(format: "pitcher and batter set %.1f s", settled) }
+            return String(format: "pitch set up %.0f s ago: a play is possible", s)
+        }
+        return String(format: "no pitch set up for %.0f s (mound visit, break?): a play needs %.0f× the evidence",
+                      g.sinceSetup ?? 0, config.offPitchFactor)
+    }
 
     /// A run of frames where a condition holds, tolerating short dropouts.
     private struct Streak {

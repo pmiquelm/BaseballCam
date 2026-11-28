@@ -4,9 +4,12 @@ import CoreText
 import Foundation
 
 // The DirectorLab debug overlay. Its job is to make it obvious, at every moment, which camera is
-// on air and why:
+// on air and why. The picture underneath is always the wide camera, since that is what the
+// director looks at:
 //
 //   • a coloured frame border and camera chip (orange = Wide, blue = Zoom),
+//   • the zoom shot's crop as a rectangle (solid, with the rest dimmed, while it's on air),
+//   • a box around every person Vision finds, orange with their speed when they count as running,
 //   • the reason for the current shot in plain words, with the numbers that caused it,
 //   • a live panel showing what the director is measuring against each threshold, how far
 //     along each timer is, and what (if anything) is holding a switch back,
@@ -32,6 +35,7 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         let hold = why?.hotFor ?? config.triggerHold
         var detail = String(format: "%@ running faster than %.1f body heights/s (trigger: %d) for %.1f s",
                             movers, config.runnerSpeed, config.actionMovers, hold)
+        if let speed = f?.scene?.batterSpeed, speed >= config.runnerSpeed { detail += ", including the batter" }
         if let ratio = why?.ratio { detail += String(format: " · motion %.1f× baseline", ratio) }
         return ("BALL IN PLAY: PLAYERS RUNNING", detail)
     case "ballInPlay:motion":
@@ -41,6 +45,20 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         return ("BALL IN PLAY: BURST OF MOTION",
                 String(format: "Motion %@ the calm baseline (trigger %.1f×) across %@ of the field (min %.0f%%) for %.1f s",
                        ratio, config.actionMotionRatio, active, config.actionActiveFraction * 100, hold))
+    case "ballInPlay:batter":
+        let run = why?.batterRunningFor ?? config.batterRunHold
+        var detail = String(format: "The batter ran (faster than %.1f body heights/s) for %.1f s right after a pitch", config.runnerSpeed, run)
+        if let speed = f?.scene?.batterSpeed { detail += String(format: " · %.1f body h/s", speed) }
+        return ("BALL IN PLAY: BATTER RUNNING", detail)
+    case "ballInPlay:pitcher":
+        let run = why?.pitcherRunningFor ?? config.pitcherRunHold
+        var detail = String(format: "The pitcher sprinted off the mound (faster than %.1f body heights/s) for %.1f s right after a pitch", config.runnerSpeed, run)
+        if let speed = f?.scene?.pitcherSpeed { detail += String(format: " · %.1f body h/s", speed) }
+        return ("BALL IN PLAY: PITCHER FIELDING", detail)
+    case "deadBall:set":
+        var detail = String(format: "Pitcher on the mound and a batter at the plate, both still, for %.1f s", config.setReturnHold)
+        if let play = why?.playFor { detail += String(format: " · the play lasted %.0f s", play) }
+        return ("PLAY OVER: PITCHER AND BATTER SET", detail)
     case "deadBall":
         var detail = String(format: "Calm for %.1f s: motion under %.1f× baseline and nobody running",
                             why?.calmFor ?? config.settleHold, config.calmMotionRatio)
@@ -62,6 +80,8 @@ func vetoedWhat(_ reason: String) -> String {
     switch reason {
     case "ballInPlay:runners": return "\"players running\""
     case "ballInPlay:motion": return "\"burst of motion\""
+    case "ballInPlay:batter": return "\"batter running\""
+    case "ballInPlay:pitcher": return "\"pitcher fielding\""
     default: return "\"\(reason)\""
     }
 }
@@ -92,6 +112,10 @@ struct OverlayTimeline {
     var vetoes: [Double]
     var analysis: [AnalysisLine]
     var liveTiming: Bool
+    /// The simulated zoom shot (normalised, top-left origin), or nil when it comes from tele.mov.
+    var crop: CGRect?
+    /// Where the wide picture sits in the output frame, in pixels (bottom-left origin).
+    var videoRect: CGRect
 }
 
 // MARK: - Painter
@@ -110,7 +134,7 @@ final class OverlayPainter {
     private enum Layout {
         static let margin: CGFloat = 24
         static let border: CGFloat = 8
-        static let panelHeight: CGFloat = 196
+        static let panelHeight: CGFloat = 232
         static let timelineHeight: CGFloat = 78
         static let window: Double = 10
     }
@@ -146,6 +170,7 @@ final class OverlayPainter {
 
     func image(for frame: OverlayFrame) -> CIImage? {
         ctx.clear(CGRect(origin: .zero, size: size))
+        drawScene(frame)
         drawBorder(frame)
         drawShotPanel(frame)
         drawClock(frame)
@@ -156,7 +181,171 @@ final class OverlayPainter {
         return CIImage(cgImage: cg)
     }
 
+    /// Only the scene graphics (ignored band, learned plate and mound, people), transparent elsewhere.
+    /// Used by `directorlab detect` for its stills.
+    func sceneImage(for frame: OverlayFrame) -> CIImage? {
+        ctx.clear(CGRect(origin: .zero, size: size))
+        drawScene(frame)
+        guard let cg = ctx.makeImage() else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
     // MARK: Sections
+
+    /// Drawn on the wide picture itself: the ignored top band, the zoom crop and the people.
+    private func drawScene(_ f: OverlayFrame) {
+        let vr = timeline.videoRect
+        /// Normalised top-left-origin rect → output pixels.
+        func px(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
+            CGRect(x: vr.minX + CGFloat(x) * vr.width, y: vr.maxY - CGFloat(y + h) * vr.height,
+                   width: CGFloat(w) * vr.width, height: CGFloat(h) * vr.height)
+        }
+
+        // The band the director ignores.
+        if config.ignoreTopFraction > 0 {
+            let band = px(0, 0, 1, config.ignoreTopFraction)
+            fill(band, CGColor(red: 0, green: 0, blue: 0, alpha: 0.3))
+            fill(CGRect(x: band.minX, y: band.minY, width: band.width, height: 2 * scale), Palette.dim)
+            textAt("ignored by the director (sky, stands, net)", x: band.maxX - 24 * scale, rightAligned: true,
+                   y: band.minY + 6 * scale, size: 18, color: Palette.gray)
+        }
+
+        // The zoom shot.
+        let zoomOnAir = f.camera == .tele
+        if let crop = timeline.crop {
+            let r = px(Double(crop.minX), Double(crop.minY), Double(crop.width), Double(crop.height))
+            if zoomOnAir {
+                let shade = CGColor(red: 0, green: 0, blue: 0, alpha: 0.45)
+                fill(CGRect(x: vr.minX, y: r.maxY, width: vr.width, height: vr.maxY - r.maxY), shade)
+                fill(CGRect(x: vr.minX, y: vr.minY, width: vr.width, height: r.minY - vr.minY), shade)
+                fill(CGRect(x: vr.minX, y: r.minY, width: r.minX - vr.minX, height: r.height), shade)
+                fill(CGRect(x: r.maxX, y: r.minY, width: vr.maxX - r.maxX, height: r.height), shade)
+                ctx.setStrokeColor(Palette.zoom); ctx.setLineWidth(6 * scale)
+                ctx.stroke(r)
+                tag("ZOOM SHOT: ON AIR", x: r.minX, top: r.maxY, size: 22, fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.zoom)
+            } else {
+                ctx.setStrokeColor(Palette.zoom.copy(alpha: 0.8) ?? Palette.zoom); ctx.setLineWidth(3 * scale)
+                ctx.setLineDash(phase: 0, lengths: [14 * scale, 10 * scale])
+                ctx.stroke(r)
+                ctx.setLineDash(phase: 0, lengths: [])
+                tag("zoom shot (not on air)", x: r.minX, top: r.maxY, size: 18, fg: Palette.white, bg: Palette.panel)
+            }
+        } else if zoomOnAir {
+            let msg = "ZOOM CAMERA ON AIR (tele.mov): showing the wide camera, which is what the director watches"
+            tag(msg, x: vr.midX - measure(msg, 22, bold: true) * scale / 2 - 10 * scale, top: vr.maxY - 200 * scale,
+                size: 22, fg: CGColor(red: 0, green: 0, blue: 0, alpha: 1), bg: Palette.zoom)
+        }
+
+        // The field layout the role classifier learned on its own.
+        if let scene = currentLine(at: f.t)?.features.scene {
+            let need = RoleClassifier.samplesNeeded
+            if let plate = scene.plate {
+                let c = CGPoint(x: vr.minX + plate.x * vr.width, y: vr.maxY - plate.y * vr.height)
+                let d = 12 * scale
+                let diamond = CGMutablePath()
+                diamond.move(to: CGPoint(x: c.x, y: c.y + d)); diamond.addLine(to: CGPoint(x: c.x + d, y: c.y))
+                diamond.addLine(to: CGPoint(x: c.x, y: c.y - d)); diamond.addLine(to: CGPoint(x: c.x - d, y: c.y)); diamond.closeSubpath()
+                fill(diamond, Palette.white)
+                tag(scene.plateSamples >= need ? "home plate (learned)" : "home plate? learning \(scene.plateSamples)/\(need)",
+                    x: c.x + 16 * scale, top: c.y - 12 * scale, size: 14, fg: Palette.white, bg: Palette.panel)
+            }
+            if let mound = scene.mound {
+                let c = CGPoint(x: vr.minX + mound.x * vr.width, y: vr.maxY - mound.y * vr.height)
+                ctx.setFillColor(Palette.white)
+                ctx.fillEllipse(in: CGRect(x: c.x - 9 * scale, y: c.y - 9 * scale, width: 18 * scale, height: 18 * scale))
+                tag(scene.moundSamples >= need ? "mound (learned)" : "mound? learning \(scene.moundSamples)/\(need)",
+                    x: c.x + 14 * scale, top: c.y - 10 * scale, size: 14, fg: Palette.white, bg: Palette.panel)
+            }
+        }
+
+        // People: box and stick figure in the role's colour; thick when they count as running.
+        for b in boxes(at: f.t) {
+            let r = px(b.x, b.y, b.w, b.h)
+            let role = b.role.flatMap(PlayerRole.init(rawValue:))
+            let running = (b.speed ?? 0) >= config.runnerSpeed
+            let color = Self.roleColor(role, running: running)
+
+            if let joints = b.joints {
+                func point(_ i: Int) -> CGPoint? {
+                    guard joints.count > i * 2 + 1, joints[i * 2] >= 0 else { return nil }
+                    return CGPoint(x: vr.minX + CGFloat(joints[i * 2]) * vr.width, y: vr.maxY - CGFloat(joints[i * 2 + 1]) * vr.height)
+                }
+                ctx.setStrokeColor(color.copy(alpha: 0.9) ?? color); ctx.setLineWidth(2.5 * scale)
+                for (i, j) in BodyPose.bones {
+                    guard let p = point(i), let q = point(j) else { continue }
+                    ctx.move(to: p); ctx.addLine(to: q)
+                }
+                ctx.strokePath()
+            }
+
+            if b.speed == nil && role == nil {
+                // Too new to measure.
+                ctx.setStrokeColor(Palette.gray.copy(alpha: 0.7) ?? Palette.gray); ctx.setLineWidth(1.5 * scale)
+                ctx.setLineDash(phase: 0, lengths: [6 * scale, 5 * scale])
+                ctx.stroke(r)
+                ctx.setLineDash(phase: 0, lengths: [])
+                continue
+            }
+            ctx.setStrokeColor(color); ctx.setLineWidth((running ? 4 : (role?.isFixed == true ? 3 : 2)) * scale)
+            ctx.stroke(r)
+
+            var label = role?.label ?? ""
+            if b.crouched == true, role == .catcher || role == .umpire || role == nil { label += label.isEmpty ? "crouched" : " · crouched" }
+            if let speed = b.speed {
+                if running {
+                    label = role == .runner || role == nil ? String(format: "RUNNING %.1f", speed)
+                        : String(format: "%@ RUNNING %.1f", role!.label, speed)
+                } else if role == nil || role == .fielder {
+                    label += String(format: " %.1f", speed)
+                }
+            }
+            let fixed = role?.isFixed == true || running
+            tag(label.trimmingCharacters(in: .whitespaces), x: r.minX, top: r.maxY, size: fixed ? 16 : 14,
+                fg: fixed ? CGColor(red: 0, green: 0, blue: 0, alpha: 1) : Palette.white, bg: fixed ? color : Palette.panel)
+        }
+    }
+
+    static func roleColor(_ role: PlayerRole?, running: Bool) -> CGColor {
+        switch role {
+        case .pitcher: return Palette.green
+        case .catcher: return CGColor(red: 0.78, green: 0.5, blue: 1.0, alpha: 1)
+        case .umpire: return CGColor(red: 0.75, green: 0.8, blue: 0.9, alpha: 1)
+        case .batter: return Palette.yellow
+        case .runner: return Palette.hot
+        case .fielder, .none: return running ? Palette.hot : (Palette.white.copy(alpha: 0.75) ?? Palette.white)
+        }
+    }
+
+    /// The analysis line in effect at `t`.
+    private func currentLine(at t: Double) -> AnalysisLine? {
+        let lines = timeline.analysis
+        let next = firstIndex(atOrAfter: t + 1e-9, in: lines)
+        guard next > 0, t - lines[next - 1].t < 0.5 else { return nil }
+        return lines[next - 1]
+    }
+
+    /// Person boxes at time `t`, moved smoothly between analysed frames (same tracker id).
+    private func boxes(at t: Double) -> [PersonBox] {
+        let lines = timeline.analysis
+        let next = firstIndex(atOrAfter: t + 1e-9, in: lines)
+        guard next > 0 else { return [] }
+        let a = lines[next - 1]
+        guard t - a.t < 0.5, let boxesA = a.features.personBoxes else { return [] }
+        guard next < lines.count, let boxesB = lines[next].features.personBoxes, lines[next].t - a.t < 0.5 else { return boxesA }
+        let k = (t - a.t) / max(lines[next].t - a.t, 1e-6)
+        func lerp(_ p: Double, _ q: Double) -> Double { p + (q - p) * k }
+        let byID = Dictionary(boxesB.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return boxesA.map { box in
+            guard let other = byID[box.id] else { return box }
+            var out = box
+            out.x = lerp(box.x, other.x); out.y = lerp(box.y, other.y)
+            out.w = lerp(box.w, other.w); out.h = lerp(box.h, other.h)
+            if let ja = box.joints, let jb = other.joints, ja.count == jb.count {
+                out.joints = zip(ja, jb).map { p, q in p < 0 || q < 0 ? p : lerp(p, q) }
+            }
+            return out
+        }
+    }
 
     private func drawBorder(_ f: OverlayFrame) {
         let b = Layout.border * scale
@@ -295,6 +484,30 @@ final class OverlayPainter {
         }
         y += 36
 
+        // Who is who.
+        label("Players", x: x, top: y)
+        if let scene = feat.scene {
+            let need = RoleClassifier.samplesNeeded
+            if scene.plateSamples < need || scene.moundSamples < need {
+                text("learning where home plate (\(min(scene.plateSamples, need))/\(need)) and the mound (\(min(scene.moundSamples, need))/\(need)) are, from still frames between plays",
+                     x: x + 130, top: y, size: 20, color: Palette.gray)
+            } else {
+                var cx = x + 130
+                let present: [(PlayerRole, Bool, Double?)] = [(.pitcher, scene.pitcher, scene.pitcherSpeed), (.catcher, scene.catcher, nil),
+                                                              (.umpire, scene.umpire, nil), (.batter, scene.batter, scene.batterSpeed)]
+                for (role, here, speed) in present {
+                    var s = (here ? "✓ " : "– ") + role.label.lowercased()
+                    let running = here && (speed ?? 0) >= config.runnerSpeed
+                    if running, let speed { s += String(format: " RUNNING %.1f", speed) }
+                    cx += text(s + "    ", x: cx, top: y, size: 22,
+                               color: here ? Self.roleColor(role, running: false) : Palette.dim, bold: running)
+                }
+            }
+        } else {
+            text("off (identifyRoles), or not in this analysis", x: x + 130, top: y, size: 20, color: Palette.gray)
+        }
+        y += 34
+
         // What is holding things back / ignored frames.
         if let why, why.ignored {
             text(String(format: "IGNORING THIS FRAME: %.0f%% of the picture changed at once (camera shake or exposure jump)",
@@ -302,6 +515,10 @@ final class OverlayPainter {
                  x: x, top: y, size: 22, color: Palette.yellow, bold: true)
         } else if let blocker = why?.blocker {
             text("SWITCH DUE BUT HELD BACK: \(blocker)", x: x, top: y, size: 22, color: Palette.red, bold: true)
+        } else if let context = why?.context {
+            // What the player roles mean for the director right now.
+            let color = why?.batterRunningFor != nil ? Palette.hot : (why?.pitchLikely == true ? Palette.green : Palette.gray)
+            text("Game: " + context, x: x, top: y, size: 20, color: color, bold: why?.batterRunningFor != nil)
         } else if let shift = feat.brightnessShift, abs(shift) > 0.02 {
             text(String(format: "Brightness changed %+.0f%% (exposure/clouds), compensated", shift * 100), x: x, top: y, size: 20, color: Palette.gray)
         }
@@ -392,6 +609,27 @@ final class OverlayPainter {
     }
 
     // MARK: Drawing helpers (all sizes in 1080p units, `top` measured from the top edge)
+
+    /// A small label with a background, its bottom-left corner just above `top` (pixels, bottom-left origin).
+    private func tag(_ s: String, x: CGFloat, top: CGFloat, size: CGFloat, fg: CGColor, bg: CGColor) {
+        let line = ctLine(s, size, bold: true, color: fg)
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let pad = 5 * scale
+        let box = CGRect(x: x, y: top, width: width + 2 * pad, height: ascent + descent + 2 * pad)
+        fill(box, bg)
+        ctx.textPosition = CGPoint(x: x + pad, y: top + pad + descent)
+        CTLineDraw(line, ctx)
+    }
+
+    /// Text at a pixel position (bottom-left origin baseline area), optionally right-aligned on `x`.
+    private func textAt(_ s: String, x: CGFloat, rightAligned: Bool, y: CGFloat, size: CGFloat, color: CGColor) {
+        let line = ctLine(s, size, bold: false, color: color)
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, &descent, nil))
+        ctx.textPosition = CGPoint(x: rightAligned ? x - width : x, y: y + descent)
+        CTLineDraw(line, ctx)
+    }
 
     private func label(_ s: String, x: CGFloat, top: CGFloat) {
         text(s, x: x, top: top, size: 22, color: Palette.white, bold: true)

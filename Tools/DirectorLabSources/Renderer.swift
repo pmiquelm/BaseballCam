@@ -10,6 +10,8 @@ final class ProgramRenderer {
         /// nil = pick from resolution and fps.
         var bitrate: Int?
         var codec: AVVideoCodecType = .h264
+        /// Debug overlay. The picture is then always the wide camera (what the director watches),
+        /// with the zoom shot drawn as a rectangle; without it you get the switched program.
         var overlay = true
         /// Use `detectedAt` instead of the back-dated `t`: what a zero-delay live stream would show.
         var liveTiming = false
@@ -25,7 +27,7 @@ final class ProgramRenderer {
                 options: Options, progress: (Double) -> Void) async throws {
         let wide = try await SegmentedSource.open(wideSequence, start: start, length: length, maxWidth: 3840)
         var teleSource: SyncedSource?
-        if case .file(let sequence) = tele {
+        if case .file(let sequence) = tele, !options.overlay { // the debug view always shows the wide camera
             teleSource = SyncedSource(try await SegmentedSource.open(sequence, start: start, length: length, maxWidth: 3840))
         }
 
@@ -79,8 +81,15 @@ final class ProgramRenderer {
                 shotStart = cut.t
             }
             shots.append((shotStart, .infinity, current))
+            // Where fit() puts the wide picture in the output frame.
+            let s = min(outputSize.width / wide.size.width, outputSize.height / wide.size.height)
+            let videoRect = CGRect(x: (outputSize.width - wide.size.width * s) / 2, y: (outputSize.height - wide.size.height * s) / 2,
+                                   width: wide.size.width * s, height: wide.size.height * s)
+            var crop: CGRect?
+            if case .fake(let fake) = tele { crop = fake.rect }
             painter = OverlayPainter(size: outputSize, config: config, timeline: OverlayTimeline(
-                shots: shots, cuts: cuts.map { $0.t }, vetoes: vetoTimes, analysis: analysis, liveTiming: options.liveTiming))
+                shots: shots, cuts: cuts.map { $0.t }, vetoes: vetoTimes, analysis: analysis, liveTiming: options.liveTiming,
+                crop: crop, videoRect: videoRect))
             explanations = cuts.map { cut in
                 explainSwitch(cut.event, camera: cut.camera, line: lastLine(atOrBefore: cut.event.detectedAt + 1e-6, in: analysis),
                               config: config)
@@ -97,7 +106,7 @@ final class ProgramRenderer {
                 let camera = cameraAt(frame.t, cuts: cuts, initial: document.initialCamera)
 
                 var image: CIImage
-                switch camera {
+                switch painter == nil ? camera : .wide {
                 case .wide:
                     image = fit(frame.image, to: outputSize)
                 case .tele:

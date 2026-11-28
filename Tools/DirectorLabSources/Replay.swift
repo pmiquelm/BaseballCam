@@ -50,8 +50,14 @@ struct ReplayResult {
 
 enum Replay {
     /// Runs the analyzer + director over a video, at the same analysis rate as the app.
-    static func analyze(wide: SegmentedSource, tele: SyncedSource?, config: DirectorConfig, progress: (Double) -> Void) -> ReplayResult {
+    /// With `fakeTele`, `wide` should be read at full resolution (LabCameras.sourceWidth): the wide frame is
+    /// scaled down from it and the zoom picture cut from it. `teleNominal` is the analyser's starting
+    /// estimate of where the zoom picture sits (top-left origin).
+    static func analyze(wide: SegmentedSource, tele: SyncedSource?, fakeTele: FakeTele? = nil, teleNominal: CGRect? = nil,
+                        config: DirectorConfig, progress: (Double) -> Void) -> ReplayResult {
         let analyzer = FrameAnalyzer(config: config)
+        analyzer.recordBoxes = true // for the debug overlay's runner boxes
+        analyzer.teleNominal = teleNominal
         let director = DirectorEngine(config: config)
         let renderer = AnalysisRenderer()
         var collector = SwitchCollector(initialCamera: director.programCamera)
@@ -66,10 +72,13 @@ enum Replay {
             lastAnalysis = frame.t
 
             autoreleasepool {
-                if let tele, let teleImage = tele.image(at: frame.t), let pb = renderer.pixelBuffer(from: teleImage) {
-                    analyzer.updateTeleMotion(pb)
+                let cameras = LabCameras.split(frame.image, fake: fakeTele)
+                if let fake = cameras.tele, let pb = renderer.pixelBuffer(from: fake) {
+                    analyzer.updateTeleMotion(pb, time: frame.t)
+                } else if let tele, let teleImage = tele.image(at: frame.t), let pb = renderer.pixelBuffer(from: teleImage) {
+                    analyzer.updateTeleMotion(pb, time: frame.t)
                 }
-                guard let pb = renderer.pixelBuffer(from: frame.image) else { return }
+                guard let pb = renderer.pixelBuffer(from: cameras.wide) else { return }
                 let features = analyzer.analyzeWideFrame(pb, time: frame.t)
                 if let d = director.process(features) { collector.add(d) }
                 lines.append(AnalysisLine(t: frame.t, features: features, state: director.state.rawValue,

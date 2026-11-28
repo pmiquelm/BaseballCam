@@ -35,7 +35,17 @@ USAGE
       audio and no overlay. Writes <folder>/program-export.mov. Upload that to YouTube.
       Options: --switches <file>  (e.g. a retuned switches.json; default: the folder's)
                --codec hevc|h264  (default hevc)   --bitrate <Mbps>   --size 1920x1080
-               --overlay          (burn in the debug overlay)   --start / --duration
+               --overlay          (debug view: wide camera + overlay)   --start / --duration
+
+  directorlab detect <video | recording-folder> [options]
+      The fast loop for people detection and roles: analyses sampled moments only and writes
+      stills to look at (full frame with boxes/roles/pose, a zoomed plate crop, contact sheets),
+      detect.json and a summary. Each sample gets the --warmup seconds before it (default 2) so
+      the tracker and roles are warm, as in the app.
+      Options: --times 612.4,640,10:41   (or --times-file times.txt, one per line, # comments)
+               --every <sec>  with --start/--duration (default every 10 s)
+               --crop x,y,w,h  plate crop, normalised, top-left (default: around the learned plate)
+               --warmup <sec>  --save-frames (also save the raw frames as JPEG)
 
   directorlab config
       Prints the default director settings as JSON (edit it and pass it with --config).
@@ -49,12 +59,19 @@ OPTIONS
   --tele <file>           The real zoom-camera video (same timeline as the wide one)
   --fake-tele x,y,w,h     Simulate the zoom camera by cropping the wide video. The rect is
                           normalised with a top-left origin. Default 0.375,0.3,0.25,0.25
-                          (the middle quarter, slightly high: the mound seen from behind the plate)
-  --render                Also render program.mov: the switched video with a debug overlay
+                          (the middle quarter, slightly high: the mound seen from behind the plate).
+                          analyze/detect: the analyser also gets this zoom picture, cut from the
+                          video at full resolution (a 4K video gives it real extra detail)
+  --tele-nominal x,y,w,h  analyze/detect: the analyser's starting guess of where the zoom picture sits
+                          (default: the --fake-tele rect, or from session.json). Give a wrong one to
+                          check it corrects itself (features.teleRegion in analysis.jsonl)
+  --render                Also render program.mov, the debug view: always the wide camera (what the
+                          director watches), the zoom shot as a rectangle, boxes around people,
+                          and an overlay explaining every cut. Add --no-overlay for the switched video
   --video <file>          (retune) wide video to render from, if not in the recording folder
   --live-timing           Render cuts at detection time (a zero-delay stream) instead of
                           back-dated cuts (the recorded edit / delayed stream)
-  --no-overlay            Render without the debug overlay
+  --no-overlay            Render the switched video (wide/zoom cuts) without the debug overlay
   --no-radar              Don't show pitch speeds from radar.jsonl (shown by default when present)
 """
 
@@ -71,8 +88,9 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video",
-                                   "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser"]
+        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+                                   "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
+                                   "--times", "--times-file", "--every", "--crop", "--warmup"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -196,7 +214,9 @@ func loadConfig(_ args: Arguments) throws -> DirectorConfig {
         guard dict[parts[0]] != nil else {
             throw LabError("Unknown setting \(parts[0]). Known: \(dict.keys.sorted().joined(separator: ", "))")
         }
-        if let i = Int(parts[1]) { dict[parts[0]] = i } else if let d = Double(parts[1]) { dict[parts[0]] = d } else { dict[parts[0]] = parts[1] }
+        // Booleans must be JSON booleans: the tolerant decoder silently keeps the default for "false".
+        if let b = ["true": true, "on": true, "false": false, "off": false][parts[1].lowercased()] { dict[parts[0]] = b }
+        else if let i = Int(parts[1]) { dict[parts[0]] = i } else if let d = Double(parts[1]) { dict[parts[0]] = d } else { dict[parts[0]] = parts[1] }
     }
     return try JSONDecoder().decode(DirectorConfig.self, from: JSONSerialization.data(withJSONObject: dict))
 }
@@ -344,13 +364,19 @@ func run() async throws {
         let start = try args.double("--start") ?? 0
         let length = try args.double("--duration")
 
-        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length)
+        let fake = try args.options["--fake-tele"].map(FakeTele.init(parsing:))
+        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length,
+                                                  maxWidth: fake != nil ? LabCameras.sourceWidth : LabCameras.wideWidth)
         var tele: SyncedSource?
-        if let t = args.options["--tele"].map({ singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }) ?? inputs.tele {
+        if fake == nil, let t = args.options["--tele"].map({ singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }) ?? inputs.tele {
             tele = SyncedSource(try await SegmentedSource.open(t, start: start, length: length))
         }
+        let nominal = try args.options["--tele-nominal"].map { try FakeTele(parsing: $0).rect }
+            ?? fake?.rect ?? (tele != nil ? LabCameras.nominalFromSession(inputs.base) : nil)
         print("Analysing \(wide.url.lastPathComponent) (\(Int(wide.size.width))x\(Int(wide.size.height)) @ \(Int(wide.fps)) fps, \(timecode(wide.duration)))")
-        let result = Replay.analyze(wide: wide, tele: tele, config: config, progress: progressBar("Analysing"))
+        if let fake { print("Fake zoom camera: \(fake.rect), analyser starts from \(nominal ?? fake.rect)") }
+        let result = Replay.analyze(wide: wide, tele: tele, fakeTele: fake, teleNominal: nominal, config: config,
+                                    progress: progressBar("Analysing"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         try write(result, config: config, to: folder)
         try await renderIfRequested(args, inputs: inputs, result: result, config: config, folder: folder)
@@ -431,6 +457,33 @@ func run() async throws {
             to: out, options: options, progress: progressBar("Exporting"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         print("Done: \(out.path)")
+
+    case "detect":
+        guard let input = args.input else { throw LabError("detect needs a video or recording folder") }
+        let inputs = try resolveInputs(input)
+        guard let wideSequence = inputs.wide else { throw LabError("No wide video found in \(input)") }
+        let config = try loadConfig(args)
+        var times: [Double] = []
+        if let t = args.options["--times"] { times += try Detect.parseTimes(t) }
+        if let f = args.options["--times-file"] { times += try Detect.readTimes(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
+        if times.isEmpty {
+            let start = try args.double("--start") ?? 0
+            let every = try args.double("--every") ?? 10
+            guard every > 0 else { throw LabError("--every must be more than 0") }
+            var end = try args.double("--duration").map { start + $0 } ?? 0
+            if try args.double("--duration") == nil { end = try await SegmentedSource.open(wideSequence, start: start).duration }
+            times = Array(stride(from: start + (try args.double("--warmup") ?? 2), through: end, by: every))
+        }
+        var options = Detect.Options(times: times)
+        options.warmup = try args.double("--warmup") ?? 2
+        options.saveFrames = args.flags.contains("--save-frames")
+        if let c = args.options["--crop"] { options.crop = try FakeTele(parsing: c).rect }
+        options.fakeTele = try args.options["--fake-tele"].map(FakeTele.init(parsing:))
+        options.teleNominal = try args.options["--tele-nominal"].map { try FakeTele(parsing: $0).rect }
+        let folder = args.options["--out"] != nil ? try outputFolder(args, inputs: inputs)
+            : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
+        print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
+        try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
 
     case "make-test-video":
         guard let input = args.input else { throw LabError("make-test-video needs an output path") }

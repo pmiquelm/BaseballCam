@@ -126,6 +126,13 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
+    /// Tells the analyser roughly where the zoom picture sits in the wide one (it refines that itself).
+    private func updateTeleNominal() {
+        analyzer.teleNominal = configuration.flatMap {
+            TeleView.nominalRegion(opticalRatio: $0.opticalZoomRatio, wideZoom: settings.wideZoom, teleZoom: settings.teleZoom)
+        }
+    }
+
     private func configureCamera() {
         let wideLens = settings.wideLens
         let quality = settings.quality
@@ -141,6 +148,7 @@ final class AppModel: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.configuration = config
                     self.setupError = nil
+                    self.updateTeleNominal()
                 }
             } catch {
                 DispatchQueue.main.async { self.setupError = error.localizedDescription }
@@ -296,6 +304,7 @@ final class AppModel: NSObject, ObservableObject {
         if settings.thermal != old.thermal { governor.settings = settings.thermal }
         if settings.wideZoom != old.wideZoom { camera.setZoom(CGFloat(settings.wideZoom), for: .wide) }
         if settings.teleZoom != old.teleZoom { camera.setZoom(CGFloat(settings.teleZoom), for: .tele) }
+        if settings.wideZoom != old.wideZoom || settings.teleZoom != old.teleZoom { updateTeleNominal() }
         if (settings.wideLens != old.wideLens || settings.quality != old.quality) && !isRecording {
             configuration = nil
             configureCamera()
