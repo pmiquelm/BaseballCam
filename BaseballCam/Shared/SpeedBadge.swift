@@ -1,4 +1,5 @@
 import CoreImage
+import CoreVideo
 
 /// The pitch-speed graphic: an opaque box with e.g. "PITCH  72 mph".
 /// Used on the delayed live stream (app) and in exports (DirectorLab).
@@ -18,6 +19,16 @@ enum SpeedBadge {
         let text = textImage.transformed(by: CGAffineTransform(translationX: pad - textImage.extent.minX,
                                                                y: pad - textImage.extent.minY))
         return text.composited(over: background).cropped(to: box)
+    }
+
+    /// Draws the (opaque) badge into the bottom-left corner of `pixelBuffer`, touching only the badge's own
+    /// rectangle. The buffer must be one the caller owns, never a camera's capture buffer.
+    static func draw(_ badge: CIImage, into pixelBuffer: CVPixelBuffer, context: CIContext) {
+        let margin = CGFloat(CVPixelBufferGetHeight(pixelBuffer)) * 0.04
+        let destination = CIRenderDestination(pixelBuffer: pixelBuffer)
+        _ = try? context.startTask(toRender: badge, from: badge.extent, to: destination,
+                                   at: CGPoint(x: margin, y: margin))
+            .waitUntilCompleted()
     }
 
     static func label(speed: Double, unit: SpeedUnit) -> String {

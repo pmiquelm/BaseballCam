@@ -489,7 +489,11 @@ replay an encrypted login like the Smart Coach's.
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
 - On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
-- `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
+- **Show speed in saved video** (on by default) draws the same graphic into both cameras' files (`wide.mov` and
+  `tele.mov`), so it's there in any player or editor. It can't be removed afterwards. Turn it off to keep the footage
+  clean. Only the frames that show a speed are copied and drawn on, a few seconds per pitch.
+- `directorlab export` and `--render` draw the graphic for pitches that aren't already in the video. Use `--no-radar`
+  to leave it out.
 
 ## Code map
 

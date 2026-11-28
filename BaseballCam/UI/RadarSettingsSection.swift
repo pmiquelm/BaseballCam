@@ -16,15 +16,16 @@ struct RadarSettingsSection: View {
             LabeledContent("Radar", value: model.settings.radar.deviceName.isEmpty ? "None. Pick one in \(model.settings.radar.kind == .smartCoach ? "Find radar" : "the explorer")" : model.settings.radar.deviceName)
             RadarStatusRows(radar: model.radar)
             Toggle("Show speed on live stream", isOn: $model.settings.radar.showOnStream)
+            Toggle("Show speed in saved video", isOn: $model.settings.radar.showInRecording)
             Stepper(String(format: "Show speed for %.0f s", model.settings.radar.badgeSeconds),
                     value: $model.settings.radar.badgeSeconds, in: 2...15)
         } header: {
             Text("Pitch radar")
         } footer: {
             if model.settings.radar.kind == .smartCoach {
-                Text("Close the Pocket Radar app first: the radar takes one phone at a time. Then open Find radar, tap the SC-… radar and tap Use as my radar. There is no pairing code: the app logs in to the radar itself. Use the radar's Constant-on mode (hold MODE until it shows Con) so it measures every pitch. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch.")
+                Text("Close the Pocket Radar app first: the radar takes one phone at a time. Then open Find radar, tap the SC-… radar and tap Use as my radar. There is no pairing code: the app logs in to the radar itself. Use the radar's Constant-on mode (hold MODE until it shows Con) so it measures every pitch. Speeds are saved to radar.jsonl in each recording. They can be shown on the live stream and drawn into the saved video (both cameras' files) right after each pitch.")
             } else {
-                Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them below. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch (with a stream delay, viewers see it at the right moment).")
+                Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them below. Speeds are saved to radar.jsonl in each recording. They can be shown on the live stream (with a stream delay, viewers see them at the right moment) and drawn into the saved video.")
             }
         }
 

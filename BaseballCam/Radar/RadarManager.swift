@@ -33,6 +33,8 @@ struct RadarSettings: Codable, Equatable {
     var decoder = RadarDecoderConfig()
     /// Burn the last speed into the (delayed) live stream.
     var showOnStream = true
+    /// Burn the last speed into the recorded video files too.
+    var showInRecording = true
     /// How long a speed stays on screen.
     var badgeSeconds: Double = 6
 
@@ -53,6 +55,7 @@ struct RadarSettings: Codable, Equatable {
         initWrites = value(.initWrites, d.initWrites)
         self.decoder = value(.decoder, d.decoder)
         showOnStream = value(.showOnStream, d.showOnStream)
+        showInRecording = value(.showInRecording, d.showInRecording)
         badgeSeconds = value(.badgeSeconds, d.badgeSeconds)
     }
 }

@@ -1344,7 +1344,15 @@ out:
 Each reading is logged to `radar.jsonl` on the shared timeline. On the stream, `addBadge` schedules a "PITCH 72 mph"
 graphic from the reading's host time. Because the badge is drawn when frames are released from the delay buffer,
 it appears at the right moment in the delayed picture. It's drawn only into the buffer's own copy of the frame,
-never into the camera's buffer, so recordings stay clean.
+never into the camera's buffer.
+
+With *Show speed in saved video* on, `RecordingSession` also keeps the badge's time window, and `CameraFileWriter`
+draws the badge into frames inside it (`BadgeStamper`). Each such frame is copied at full size into the writer's own
+pool, the badge is drawn on the copy, and the copy is encoded. The camera's buffer is shared with the preview, the
+director and the stream, so it is never drawn on. If the pool is exhausted the original frame is written without the
+badge, rather than dropped. Those readings get `"burnedIn": true` in `radar.jsonl`, so DirectorLab exports don't
+draw them a second time. Re-analysing such a recording with DirectorLab means the director sees the badge in the
+bottom-left corner for a few seconds after each pitch.
 
 ---
 

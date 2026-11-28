@@ -163,8 +163,12 @@ func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
     guard !args.flags.contains("--no-radar"), let url = inputs.radar else { return [] }
     let readings = jsonlLines(url).compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
         .sorted { $0.t < $1.t }
-    if !readings.isEmpty { print("Showing \(readings.count) pitch speeds from radar.jsonl") }
-    return readings
+    // Speeds the app already drew into the video files aren't drawn again.
+    let burned = readings.filter { $0.burnedIn == true }.count
+    if burned > 0 { print("\(burned) pitch speeds are already in the video (\"Show speed in saved video\")") }
+    let toDraw = readings.filter { $0.burnedIn != true }
+    if !toDraw.isEmpty { print("Showing \(toDraw.count) pitch speeds from radar.jsonl") }
+    return toDraw
 }
 
 func resolveInputs(_ path: String) throws -> Inputs {

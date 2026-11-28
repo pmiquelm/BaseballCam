@@ -8,6 +8,9 @@ struct RadarReading: Codable {
     var unit: SpeedUnit
     /// Raw packet, for re-decoding later if the decoder settings were wrong.
     var hex: String
+    /// True when the speed graphic was drawn into the video files themselves, so exports
+    /// (DirectorLab) don't draw it a second time.
+    var burnedIn: Bool? = nil
 }
 
 enum SpeedUnit: String, Codable, CaseIterable, Identifiable {

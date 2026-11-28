@@ -55,6 +55,8 @@ final class RecordingSession {
     private var initialCamera: CameraRole
     private var switches: [SwitchEvent] = []
     private var stopped = false
+    /// Pitch speeds to draw into the video files (host-clock seconds). Guarded by `lock`.
+    private var badges: [(from: Double, until: Double, text: String)] = []
 
     private var switchLog: JSONLWriter
     private var analysisLog: JSONLWriter
@@ -166,8 +168,10 @@ final class RecordingSession {
             }
         }
         let writer = writers[role]
+        let seconds = pts.seconds
+        let badge = badges.last { seconds >= $0.from && seconds < $0.until }?.text
         lock.unlock()
-        writer?.appendVideo(sampleBuffer)
+        writer?.appendVideo(sampleBuffer, badge: badge)
     }
 
     /// Caller holds `lock`.
@@ -306,9 +310,19 @@ final class RecordingSession {
         log.write(event)
     }
 
-    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
+    /// `burnIn`: the text to draw into both cameras' files for `duration` seconds (nil = log only).
+    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnIn: String?, duration: Double) {
         guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
-        currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
+        if let burnIn {
+            lock.lock()
+            badges.removeAll { $0.until < hostTime }
+            // A new pitch replaces the previous graphic.
+            badges = badges.map { (from: $0.from, until: min($0.until, hostTime), text: $0.text) }
+            badges.append((from: hostTime, until: hostTime + duration, text: burnIn))
+            lock.unlock()
+        }
+        currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString,
+                                               burnedIn: burnIn != nil ? true : nil))
     }
 
     /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.

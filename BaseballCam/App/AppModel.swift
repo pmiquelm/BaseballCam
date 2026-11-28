@@ -286,7 +286,9 @@ final class AppModel: NSObject, ObservableObject {
     private func handleRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
         let text = SpeedBadge.label(speed: speed, unit: unit)
         lastPitch = text
-        recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw)
+        recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw,
+                                     burnIn: settings.radar.showInRecording ? text : nil,
+                                     duration: settings.radar.badgeSeconds)
         if settings.radar.showOnStream {
             delayBuffer.get()?.addBadge(text, at: hostTime, duration: settings.radar.badgeSeconds)
         }
