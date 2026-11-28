@@ -23,7 +23,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Name | YouTube id | Camera | Director slice |
 | --- | --- | --- | --- |
-| Nov 28 | (this commit) | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
+| Nov 28 | 2660855 | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
 | keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1000 s |
