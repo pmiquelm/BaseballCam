@@ -491,6 +491,10 @@ func run() async throws {
         try await TestVideo.write(to: url)
         print("Wrote \(url.path)")
 
+    case "smartcoach-selftest":
+        guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }
+        try SmartCoachSelfTest.run(URL(fileURLWithPath: (input as NSString).expandingTildeInPath))
+
     case "config":
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

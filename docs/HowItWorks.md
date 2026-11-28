@@ -178,7 +178,7 @@ BaseballCam/
   Recording/  CameraFileWriter, RecordingSession, StorageLocation
   Streaming/  StreamDelayBuffer, YouTubeStreamer
   Radar/      RadarManager
-  Shared/     CameraRole, SwitchLog (file formats), Radar, SpeedBadge
+  Shared/     CameraRole, SwitchLog (file formats), Radar, SmartCoach, SpeedBadge
   UI/         SwiftUI screens
 Tools/
   DirectorLabSources/  Mac tool that runs the same analyzer + director over video files
@@ -1291,8 +1291,46 @@ idle ──arm──► standby ──(start − warm-up)──► warmingUp ─
 
 ## Part 11: Pitch radar
 
-The Pocket Radar Smart Coach talks Bluetooth LE but its protocol isn't published. `RadarManager` is both the
-reader and a tool for working the protocol out:
+### The Smart Coach login
+
+The Pocket Radar Smart Coach (SR1100) doesn't use Bluetooth pairing or bonding. It has its own login on top of plain
+BLE, so an app that only subscribes to its characteristics gets nothing. `SmartCoach.swift` (in `Shared/`, so
+DirectorLab can test it) implements it. It was worked out from the official Android app by
+[python-pocketradar-smartcoach](https://github.com/laszlof/python-pocketradar-smartcoach):
+
+1. **Advertisement.** The radar advertises as `SC-…`. Its manufacturer data has company ID `0xCDAB`, then a status
+   byte (`1` = free, otherwise another phone has it), then a **9-byte password**. The password is only in the
+   advertisement, so the app scans before every connection, reconnects included. It can't just reconnect from the
+   saved device ID.
+2. **Channel.** Service `6E0FFFF0-19C8-039B-B046-B395E3A2A3B4`. The radar notifies on `…FFF1` and takes commands
+   on `…FFF2`. Every message is 16 bytes: byte 2 is the type, byte 3 the subtype. Only `FFF1` is touched before
+   the login. Reading other characteristics could trigger an iOS pairing prompt the radar doesn't use.
+3. **Key exchange.** Turn on `FFF1` notifications, wait about 0.4 s, then write `[0,0,37,0,0, password…, 0,0]`.
+   The radar answers with three type-7 messages (subtypes 0, 1, 2), each carrying 8 bytes at offsets 6–13. The app
+   acknowledges the first two with type 14/5 and 14/6. Type 12 means wrong password.
+4. **Session key.** The 24 bytes go through a 3-branch Feistel network with AES-128-ECB decryption as the round
+   function: 12 rounds under a key built into the official app, with a round counter XOR'd into byte 7. The last
+   8-byte branch must come out as a fixed magic value, which checks the derivation. The other two branches are the
+   16-byte session key. The app then sends 14/7, encrypted.
+5. **Session.** From then on every message, both ways, is AES-128-ECB with the session key. The app sends an
+   encrypted status request (type 1) every second, otherwise the radar drops the link. Type 1/0 carries the speed
+   in byte 13, in the radar's display unit. Type 3/0 is status: battery (byte 10), USB power (11), unit (12:
+   0 = mph, 1 = km/h), and measuring/idle (13). Type 9 pushes changes (byte 13: 1 measuring, 2 idle, 3 mph,
+   4 km/h). Type 3/1 and 3/2 start and stop measuring.
+
+`SmartCoachSession` is the phone's side as a plain state machine: notifications in, writes and events out. There's
+no Bluetooth in it, so CI can test it. `Tools/ci/make_smartcoach_vectors.py` is an independent Python version. It
+also plays the radar's side (the key derivation run backwards) and writes `smartcoach_vectors.json`, and
+`DirectorLab smartcoach-selftest` checks the Swift code against those vectors.
+
+A speed message that repeats exactly is treated as the same reading. A new pitch is a changed message, or any reading
+after a zero. If two pitches in a row really are the same speed, and the radar sends identical messages for them
+without a zero in between, the second is missed. A capture logs every decrypted message, so this can be checked.
+
+### Other radars
+
+For anything else (*Radar type* › *Other*), `RadarManager` is both the reader and a tool for working the protocol
+out:
 
 - **Explorer.** Connect to any device, subscribe to every notifying characteristic, read every readable one, and
   log every byte with host-clock timestamps.
@@ -1300,7 +1338,8 @@ reader and a tool for working the protocol out:
   characteristic, byte offset, number format and scale for the one that matches your markers.
 - **Decoding.** The result is entered in Settings as a `RadarDecoderConfig` (format, offset, scale, prefix, unit,
   valid range), and `decode(_:)` applies it to each packet. No code change needed.
-- **De-duplication.** Radars repeat a reading in several packets; the same speed within 2 s is ignored.
+- **De-duplication.** Radars repeat a reading in several packets; the same speed within 2 s is ignored (this applies
+  to the Smart Coach too).
 
 Each reading is logged to `radar.jsonl` on the shared timeline. On the stream, `addBadge` schedules a "PITCH 72 mph"
 graphic from the reading's host time. Because the badge is drawn when frames are released from the delay buffer,

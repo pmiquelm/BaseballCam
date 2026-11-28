@@ -1,0 +1,72 @@
+{
+  "derive": [
+    {
+      "cipher": "7da3045e0664b5dfda02606ecf69c69b57f44e422a3f9f9e",
+      "key": "a54dca182530bb1d6d132cded6237b2e",
+      "valid": true
+    },
+    {
+      "cipher": "37a5eab37a73aa2678468af3fd3c669ddd04dfe9b0c3e2a5",
+      "key": "d91e3f721fcb1971174494d6493c9d5c",
+      "valid": true
+    },
+    {
+      "cipher": "bc4e65ff3c05c8332d70f284df789d41f6ad92d8aa2fb055",
+      "key": "3460be31201e69fedaa0eee8b9997f5c",
+      "valid": true
+    },
+    {
+      "cipher": "7c2999fdafe593253cd654af4dfad71427a0aeb3fee9232f",
+      "key": "489b5ac0d061b3835053be1fed46fb58",
+      "valid": false
+    },
+    {
+      "cipher": "8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe29",
+      "key": "703bd67e8b7f1cbf580db6f9609c20f0",
+      "valid": false
+    }
+  ],
+  "session": {
+    "password": "55e5cd8e46dc8ed4b7",
+    "packets": [
+      "0000070000009d89d2dcbb02b83a0000",
+      "00000701000036f715407eacd7660000",
+      "000007020000ea20c03482fc077f0000",
+      "a50ff4938589db7e9b8558355b4623d7",
+      "810f0451d8cf15bd737eceff0882e954",
+      "3b4a34ab5d97e5e1d9b60d2d30703f50",
+      "3b4a34ab5d97e5e1d9b60d2d30703f50",
+      "c9430ed13a2dcd91f4a75f5f89785ee5",
+      "3b4a34ab5d97e5e1d9b60d2d30703f50",
+      "e914607f41ad584e9e0efc4d0d8ac28f",
+      "20d4a21171068c94da92bf6d2ef2e6a4"
+    ],
+    "expectedWrites": [
+      "000025000055e5cd8e46dc8ed4b70000",
+      "00000e05000000000000000000000000",
+      "00000e06000000000000000000000000",
+      "721516af7ea0dc22e9cc64efe8efc50a"
+    ],
+    "expectedHeartbeat": "c9430ed13a2dcd91f4a75f5f89785ee5",
+    "expectedSpeeds": [
+      {
+        "speed": 72,
+        "unit": "mph"
+      },
+      {
+        "speed": 72,
+        "unit": "mph"
+      },
+      {
+        "speed": 118,
+        "unit": "kmh"
+      }
+    ],
+    "expectedBattery": 80
+  },
+  "advertisement": {
+    "hex": "abcd0155e5cd8e46dc8ed4b7000000",
+    "password": "55e5cd8e46dc8ed4b7",
+    "available": true
+  }
+}
