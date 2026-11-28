@@ -79,6 +79,9 @@ struct ContentView: View {
                     Label("Saving…", systemImage: "hourglass")
                 }
                 streamBadge
+                if model.settings.radar.enabled || !model.settings.radar.deviceIdentifier.isEmpty {
+                    RadarStatusBadge(radar: model.radar, enabled: model.settings.radar.enabled)
+                }
             }
             .padding(8)
             .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
@@ -217,6 +220,41 @@ struct ContentView: View {
     private func timeString(_ seconds: Double) -> String {
         let s = Int(seconds)
         return String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+    }
+}
+
+/// Radar connection on the main screen, so you know before the first pitch whether speeds will come in.
+/// Tap it to look for the radar again.
+struct RadarStatusBadge: View {
+    @ObservedObject var radar: RadarManager
+    let enabled: Bool
+
+    var body: some View {
+        let current = state
+        Button { radar.connectSaved() } label: {
+            Label(current.text, systemImage: "speedometer")
+                .font(.caption.bold())
+                .foregroundStyle(current.color)
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private var state: (text: String, color: Color) {
+        guard enabled else { return ("Radar off", .gray) }
+        switch radar.status {
+        case .connected:
+            let battery = radar.battery.map { " · battery \($0)%" } ?? ""
+            return ("Radar connected" + battery, .green)
+        case .loggingIn: return ("Radar: logging in…", .yellow)
+        case .connecting: return ("Radar: connecting…", .yellow)
+        case .searching: return ("Radar: looking… (switched on?)", .orange)
+        case .scanning: return ("Radar: scanning…", .yellow)
+        case .poweredOff: return ("Radar: Bluetooth off", .red)
+        case .unauthorized: return ("Radar: Bluetooth not allowed", .red)
+        case .idle: return ("Radar not connected · tap to retry", .red)
+        }
     }
 }
 
