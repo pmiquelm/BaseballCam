@@ -685,6 +685,14 @@ case .action:
     }
 ```
 
+A pitch and a swing (with a foul tip, or the catcher chasing the ball a step) don't always calm the whole frame
+in time, though: the batter is still waggling the bat and the catcher is standing up. So with the roles
+(`roleVeto`, on by default) the window also counts as "calm" when, right after a pitch, the pitcher and batter
+have stayed set (4.15) since before the "play" started, nobody counts as running and the batter isn't
+running. A real ball in play breaks that almost at once: the batter leaves the box. A play started by the
+batter running (`ballInPlay:batter`) is never vetoed this way. On five test videos this vetoed seven false
+cuts (swings, a foul tip, between batters, someone walking past the camera) and no real play.
+
 A veto returns to resting and produces a special decision:
 
 ```swift
@@ -1365,6 +1373,7 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `batterRunHold` | 0.3 s | the batter running this long right after a pitch starts a play |
 | `setReturnHold` | 1.5 s | pitcher and batter set and still this long ends a play |
 | `nearCameraFactor` | 3 | someone this many batter-heights tall is in front of the camera: not a runner |
+| `roleVeto` | on | the hindsight veto also fires when the pitcher and batter stayed set and nobody runs (4.10) |
 | `restingCamera` | tele | the shot between plays |
 
 Rules of thumb for tuning:

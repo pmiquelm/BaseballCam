@@ -89,6 +89,9 @@ struct DirectorConfig: Codable, Equatable {
     /// Someone this many times taller than a batter at the plate is right in front of the camera (nearer
     /// than the umpire), not a player: they don't count as running.
     var nearCameraFactor: Double = 3
+    /// Hindsight veto using the roles: a motion trigger right after a pitch, with the pitcher and batter
+    /// still set and nobody running, was the pitch and swing, not a ball in play.
+    var roleVeto: Bool = true
 
     /// The shot used between plays (pitcher/batter).
     var restingCamera: CameraRole = .tele
@@ -135,6 +138,7 @@ extension DirectorConfig {
         load(.batterRunHold, &batterRunHold)
         load(.setReturnHold, &setReturnHold)
         load(.nearCameraFactor, &nearCameraFactor)
+        load(.roleVeto, &roleVeto)
         load(.restingCamera, &restingCamera)
     }
 }
@@ -232,6 +236,7 @@ final class DirectorEngine {
     private var lastSwitch: Double = -.infinity
     private var actionStartedAt: Double = 0
     private var actionDetectedAt: Double = 0
+    private var actionReason = ""
     private var actionCutAt: Double = 0
     private var actionCutEmitted = false
     private var lastSwitchBeforeAction: Double = -.infinity
@@ -332,7 +337,12 @@ final class DirectorEngine {
             // Hindsight veto: the "play" died almost immediately.
             if config.vetoWindow > 0, t - actionDetectedAt <= config.vetoWindow {
                 trace.vetoLeft = config.vetoWindow - (t - actionDetectedAt)
-                if isCalm {
+                // With the roles: the pitcher and batter have stayed set since before the "play" began and
+                // nobody is running. A pitch and a swing make plenty of motion but end exactly like this.
+                let battery = config.roleVeto && game.reliable && game.pitchLikely && actionReason != "ballInPlay:batter"
+                    && (game.settledFor ?? 0) >= t - actionStartedAt && game.batterRunningFor == nil
+                    && f.movers == 0 && !runnersHot
+                if isCalm || battery {
                     if vetoCalmSince == nil { vetoCalmSince = t }
                     if let since = vetoCalmSince, t - since >= config.vetoCalmHold {
                         decision = veto(at: t)
@@ -390,6 +400,7 @@ final class DirectorEngine {
         let previousSwitch = lastSwitch
         let decision = autoSwitch(to: actionCamera, at: t, cutAt: since - config.cutLeadTime, reason: reason, confidence: confidence)
         actionDetectedAt = t
+        actionReason = reason
         actionCutAt = decision?.cutHostTime ?? t
         actionCutEmitted = decision != nil
         lastSwitchBeforeAction = previousSwitch
