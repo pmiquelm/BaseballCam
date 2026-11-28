@@ -45,6 +45,15 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         return ("BALL IN PLAY: BURST OF MOTION",
                 String(format: "Motion %@ the calm baseline (trigger %.1f×) across %@ of the field (min %.0f%%) for %.1f s",
                        ratio, config.actionMotionRatio, active, config.actionActiveFraction * 100, hold))
+    case "ballInPlay:batter":
+        let run = why?.batterRunningFor ?? config.batterRunHold
+        var detail = String(format: "The batter ran (faster than %.1f body heights/s) for %.1f s right after a pitch", config.runnerSpeed, run)
+        if let speed = f?.scene?.batterSpeed { detail += String(format: " · %.1f body h/s", speed) }
+        return ("BALL IN PLAY: BATTER RUNNING", detail)
+    case "deadBall:set":
+        var detail = String(format: "Pitcher on the mound and a batter at the plate, both still, for %.1f s", config.setReturnHold)
+        if let play = why?.playFor { detail += String(format: " · the play lasted %.0f s", play) }
+        return ("PLAY OVER: PITCHER AND BATTER SET", detail)
     case "deadBall":
         var detail = String(format: "Calm for %.1f s: motion under %.1f× baseline and nobody running",
                             why?.calmFor ?? config.settleHold, config.calmMotionRatio)
@@ -66,6 +75,7 @@ func vetoedWhat(_ reason: String) -> String {
     switch reason {
     case "ballInPlay:runners": return "\"players running\""
     case "ballInPlay:motion": return "\"burst of motion\""
+    case "ballInPlay:batter": return "\"batter running\""
     default: return "\"\(reason)\""
     }
 }
@@ -499,6 +509,10 @@ final class OverlayPainter {
                  x: x, top: y, size: 22, color: Palette.yellow, bold: true)
         } else if let blocker = why?.blocker {
             text("SWITCH DUE BUT HELD BACK: \(blocker)", x: x, top: y, size: 22, color: Palette.red, bold: true)
+        } else if let context = why?.context {
+            // What the player roles mean for the director right now.
+            let color = why?.batterRunningFor != nil ? Palette.hot : (why?.pitchLikely == true ? Palette.green : Palette.gray)
+            text("Game: " + context, x: x, top: y, size: 20, color: color, bold: why?.batterRunningFor != nil)
         } else if let shift = feat.brightnessShift, abs(shift) > 0.02 {
             text(String(format: "Brightness changed %+.0f%% (exposure/clouds), compensated", shift * 100), x: x, top: y, size: 20, color: Palette.gray)
         }

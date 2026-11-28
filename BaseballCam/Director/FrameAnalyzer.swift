@@ -145,16 +145,35 @@ final class MotionGrid {
 /// heights per second (the person's own box height), so a sprinting outfielder far away and a
 /// runner near the plate read alike. Speeds are measured over ~0.4 s, not frame to frame,
 /// so box jitter on small, distant people doesn't look like running.
+///
+/// Matching uses each track's predicted position (constant velocity over the speed window), so a
+/// runner isn't lost between frames. A track that isn't matched keeps going on its prediction
+/// ("coasting") for `maxCoast`, or for `occludedCoast` when it was still and is now behind a much
+/// bigger person (the crouched catcher behind the umpire). Coasting tracks are reported in `coasting`.
 final class PersonTracker {
     private struct Sample { var t: Double; var x: Double; var y: Double; var h: Double }
-    private struct Track { var id: Int; var history: [Sample]; var lastSeen: Double }
+    private struct Track {
+        var id: Int
+        var history: [Sample]
+        var lastSeen: Double
+        /// Last matched box, Vision-normalised.
+        var box: CGRect
+        /// Frames matched so far; one-frame tracks aren't reported while coasting.
+        var hits: Int
+        /// Hidden behind a bigger person at the last update.
+        var occluded = false
+    }
 
     /// Speed is measured over this much history (seconds).
     var window: Double = 0.4
     /// Speed needs at least this much history (seconds), so brand-new tracks report nothing.
     var minSpan: Double = 0.25
     /// A track survives this long without a matching box (Vision missing a frame or two).
-    var maxCoast: Double = 0.4
+    var maxCoast: Double = 0.8
+    /// A still person hidden behind a bigger one survives this long.
+    var occludedCoast: Double = 4
+    /// Tracks not matched this update, at their predicted box (Vision-normalised).
+    private(set) var coasting: [(id: Int, box: CGRect)] = []
 
     private var tracks: [Track] = []
     private var nextID = 0
@@ -164,18 +183,20 @@ final class PersonTracker {
     func update(boxes: [CGRect], time: Double, aspect: Double) -> [(id: Int, speed: Double?)] {
         // Work in frame-height units on both axes.
         let samples = boxes.map { Sample(t: time, x: Double($0.midX) * aspect, y: Double($0.midY), h: max(Double($0.height), 0.005)) }
-        tracks.removeAll { time - $0.lastSeen > maxCoast || time < $0.lastSeen }
+        tracks.removeAll { time < $0.lastSeen || time - $0.lastSeen > ($0.occluded ? occludedCoast : maxCoast) }
 
-        // Greedy one-to-one matching, closest pairs first. A box can't jump further than the
-        // person could plausibly run since the track was last seen.
+        // Greedy one-to-one matching, closest pairs first, against where each track should be now.
+        // A box can't jump further than the person could plausibly run since the track was last seen.
         var pairs: [(track: Int, box: Int, distance: Double)] = []
         for (ti, track) in tracks.enumerated() {
             guard let last = track.history.last else { continue }
             let dt = time - track.lastSeen
+            let v = Self.velocity(of: track.history, minSpan: minSpan)
+            let px = last.x + v.x * min(dt, 1), py = last.y + v.y * min(dt, 1)
             for (bi, s) in samples.enumerated() {
                 let height = max(last.h, s.h)
                 guard min(last.h, s.h) / height > 0.5 else { continue } // very different size: someone else
-                let d = hypot(s.x - last.x, s.y - last.y)
+                let d = hypot(s.x - px, s.y - py)
                 if d <= height * max(1.0, 8 * dt) { pairs.append((ti, bi, d)) }
             }
         }
@@ -187,15 +208,44 @@ final class PersonTracker {
             boxTaken.insert(p.box)
             tracks[p.track].history.append(samples[p.box])
             tracks[p.track].lastSeen = time
+            tracks[p.track].box = boxes[p.box]
+            tracks[p.track].hits += 1
+            tracks[p.track].occluded = false
             tracks[p.track].history.removeAll { time - $0.t > window + 0.05 }
             result[p.box] = (id: tracks[p.track].id, speed: Self.speed(of: tracks[p.track].history, minSpan: minSpan))
         }
+
+        // Unmatched tracks coast. Standing still behind someone bigger, they're hidden, not gone.
+        coasting = []
+        for ti in tracks.indices where !trackTaken.contains(ti) {
+            let t = tracks[ti]
+            let still = (Self.speed(of: t.history, minSpan: minSpan) ?? 0) < 0.6
+            // Much smaller than whoever covers them: a crouched catcher behind the umpire, not a batter
+            // who walked off past them.
+            tracks[ti].occluded = still && boxes.contains { b in
+                t.box.height < b.height * 0.75 && PersonTracker.covered(t.box, by: b) > 0.5
+            }
+            if t.hits >= 3 { coasting.append((id: t.id, box: t.box)) }
+        }
+
         for (bi, s) in samples.enumerated() where !boxTaken.contains(bi) {
-            tracks.append(Track(id: nextID, history: [s], lastSeen: time))
+            tracks.append(Track(id: nextID, history: [s], lastSeen: time, box: boxes[bi], hits: 1))
             result[bi] = (id: nextID, speed: nil)
             nextID += 1
         }
         return result
+    }
+
+    /// Share of `a`'s area inside `b`.
+    static func covered(_ a: CGRect, by b: CGRect) -> Double {
+        let i = a.intersection(b)
+        guard !i.isNull, a.width * a.height > 0 else { return 0 }
+        return Double(i.width * i.height / (a.width * a.height))
+    }
+
+    private static func velocity(of history: [Sample], minSpan: Double) -> (x: Double, y: Double) {
+        guard let first = history.first, let last = history.last, last.t - first.t >= minSpan else { return (0, 0) }
+        return ((last.x - first.x) / (last.t - first.t), (last.y - first.y) / (last.t - first.t))
     }
 
     private static func speed(of history: [Sample], minSpan: Double) -> Double? {
@@ -204,7 +254,7 @@ final class PersonTracker {
         return hypot(last.x - first.x, last.y - first.y) / (last.t - first.t) / meanHeight
     }
 
-    func reset() { tracks = []; nextID = 0 }
+    func reset() { tracks = []; nextID = 0; coasting = [] }
 }
 
 /// Runs Vision + motion analysis on throttled frames from both cameras, off the capture queue.
@@ -295,6 +345,12 @@ final class FrameAnalyzer {
     func analyzeWideFrame(_ pixelBuffer: CVPixelBuffer, time: Double) -> FrameFeatures {
         wideGrid.ignoreTopFraction = config.ignoreTopFraction
         let grid = wideGrid.update(with: pixelBuffer)
+        // Most of the picture changed at once: the camera was moved or bumped, or the video cut to another
+        // shot. What was learned about the field and who is where no longer holds: start again.
+        if grid.activeFraction > config.globalChangeFraction {
+            tracker.reset()
+            roles.reset()
+        }
 
         let w = Double(CVPixelBufferGetWidth(pixelBuffer))
         let h = Double(CVPixelBufferGetHeight(pixelBuffer))
@@ -316,9 +372,12 @@ final class FrameAnalyzer {
             detections += detectPeople(in: image, region: unit, source: "rect")
         }
         var poseRegion = unit
-        if config.plateZoom, let zoom = plateZoomRegion() {
+        if config.plateZoom, let zoom = plateZoomRegion(aspect: aspect) {
             detections += detectPeople(in: image, region: zoom, source: "zoom")
             poseRegion = zoom
+            if let mound = moundZoomRegion(aspect: aspect) {
+                detections += detectPeople(in: image, region: mound, source: "zoom")
+            }
         }
         detections = Self.suppressOverlaps(detections
             .filter { $0.confidence >= config.personMinConfidence && $0.box.midY < top })
@@ -336,16 +395,29 @@ final class FrameAnalyzer {
             }
         }
         let boxes = detections.map(\.box)
-        let confidences = detections.map(\.confidence)
 
         let tracked = tracker.update(boxes: boxes, time: time, aspect: aspect)
-        let speeds = tracked.compactMap { $0.speed }
+        // Someone far taller than the plate group (the nearest players) is in front of the camera, not on
+        // the field: their walking past isn't anyone running.
+        let nearCamera = config.useRoles && roles.plateSamples >= RoleClassifier.samplesNeeded && roles.plateHeight > 0
+            ? config.nearCameraFactor * roles.plateHeight : .infinity
+        let playerSpeeds = zip(boxes, tracked).filter { Double($0.0.height) < nearCamera }.compactMap { $0.1.speed }
 
-        // Who is who: pose per box, then roles.
+        // Who is who: pose per box, then roles. People the tracker is carrying through a short gap or
+        // while hidden behind someone (the catcher behind the umpire) count too, at their last box.
+        // Someone cut off by the bottom of the frame (the umpire, with the camera right behind them) gets
+        // their full height estimated, so their feet, size and stance aren't misread.
         var people = zip(boxes, tracked).map { box, track in
-            PersonObservation(id: track.id, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height),
+            PersonObservation(id: track.id, box: Self.uncut(CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height),
+                                                            aspect: aspect),
                               speed: track.speed, pose: nil)
         }
+        for c in tracker.coasting {
+            people.append(PersonObservation(id: c.id, box: CGRect(x: c.box.minX, y: 1 - c.box.maxY, width: c.box.width, height: c.box.height),
+                                            speed: 0, pose: nil))
+            detections.append(Detection(box: c.box, confidence: 0, source: "track"))
+        }
+        let confidences = detections.map(\.confidence)
         var playerRoles: [PlayerRole]?
         var scene: SceneFeatures?
         if config.identifyRoles {
@@ -374,8 +446,8 @@ final class FrameAnalyzer {
             wideActiveFraction: grid.activeFraction,
             teleMotion: teleMotion,
             people: boxes.count,
-            movers: speeds.filter { $0 >= config.runnerSpeed }.count,
-            maxPersonSpeed: speeds.max() ?? 0,
+            movers: playerSpeeds.filter { $0 >= config.runnerSpeed }.count,
+            maxPersonSpeed: playerSpeeds.max() ?? 0,
             brightnessShift: grid.brightnessShift,
             globalChange: grid.activeFraction > config.globalChangeFraction,
             personBoxes: personBoxes,
@@ -422,15 +494,51 @@ final class FrameAnalyzer {
         return (poseRequest.results ?? []).compactMap { Self.bodyPose($0, region: region, aspect: aspect) }
     }
 
-    /// Around the learned plate and up to the mound: the batter, catcher, umpire and pitcher.
-    /// About 0.4 × 0.5 of the frame, a shape Vision handles well. nil until the plate is learned.
-    private func plateZoomRegion() -> CGRect? {
-        guard let plate = roles.plate, roles.plateSamples >= 10 else { return nil }
-        let w = 0.4, h = 0.5
-        let x = min(max(Double(plate.x) - w / 2, 0), 1 - w)
-        // Top-left plate.y → bottom-left; the crop reaches a little below the plate and up past the mound.
-        let bottom = min(max(1 - Double(plate.y) - 0.1, 0), 1 - h)
-        return CGRect(x: x, y: bottom, width: w, height: h)
+    /// A ~4:3 crop (Vision-normalised) centred on a point given top-left-normalised, `height` tall.
+    private static func crop(centre: CGPoint, height: Double, aspect: Double) -> CGRect {
+        let h = min(max(height, 0.12), 1), w = min(h * 4 / 3 / aspect, 1)
+        let x = min(max(Double(centre.x) - w / 2, 0), 1 - w)
+        let top = min(max(Double(centre.y) - h / 2, 0), 1 - h)
+        return CGRect(x: x, y: 1 - top - h, width: w, height: h)
+    }
+
+    /// Around the learned plate: the batter, catcher and umpire, sized from the plate group's learned
+    /// height so it fits any zoom or camera distance. nil until the plate is learned.
+    private func plateZoomRegion(aspect: Double) -> CGRect? {
+        guard let plate = roles.plate, roles.plateSamples >= 10, roles.plateHeight > 0 else { return nil }
+        let h = roles.plateHeight // a standing person at the plate
+        return Self.crop(centre: CGPoint(x: Double(plate.x), y: Double(plate.y) - 0.3 * h), height: 2.6 * h, aspect: aspect)
+    }
+
+    private var moundScan = 0
+
+    /// Around the mound, where the pitcher is small (far away). Once the mound is learned, a crop about
+    /// six pitcher-heights tall on it. Before that, the line above the plate where the mound must be is
+    /// scanned, one crop per frame, at three scales: how small the pitcher looks next to the plate group
+    /// depends on the lens and how far behind the plate the camera is (≈1/3 from close behind a backstop,
+    /// ≈1/10 with a wide-angle lens right behind the catcher).
+    private func moundZoomRegion(aspect: Double) -> CGRect? {
+        guard let plate = roles.plate, roles.plateSamples >= 10, roles.plateHeight > 0 else { return nil }
+        if let mound = roles.mound, roles.moundSamples >= 10, roles.moundHeight > 0 {
+            return Self.crop(centre: CGPoint(x: Double(mound.x), y: Double(mound.y) - 0.5 * roles.moundHeight),
+                             height: 6 * roles.moundHeight, aspect: aspect)
+        }
+        let h = roles.plateHeight
+        let topLimit = config.ignoreTopFraction
+        var regions: [(y: Double, height: Double)] = []
+        for scale in [1.8, 0.9, 0.45] {
+            let height = scale * h
+            // Centres from just above the plate group up to the top of the field, half a crop apart.
+            var y = Double(plate.y) - 0.5 * h - height / 2
+            while y - height / 2 > topLimit - height / 2 && regions.count < 24 {
+                regions.append((y, height))
+                y -= height / 2
+            }
+        }
+        guard !regions.isEmpty else { return nil }
+        moundScan = (moundScan + 1) % regions.count
+        let r = regions[moundScan]
+        return Self.crop(centre: CGPoint(x: Double(plate.x), y: r.y), height: r.height, aspect: aspect)
     }
 
     /// Non-maximum suppression across tiles and passes: of two boxes that are mostly the same person,
@@ -451,6 +559,15 @@ final class FrameAnalyzer {
             if !duplicate { kept.append(d) }
         }
         return kept
+    }
+
+    /// A box (top-left origin) cut off by the bottom of the frame, extended down to a standing person's
+    /// usual shape (about 2.4 times as tall as wide); other boxes unchanged. The result can reach below
+    /// the frame (y > 1).
+    static func uncut(_ box: CGRect, aspect: Double) -> CGRect {
+        guard box.maxY > 0.985 else { return box }
+        let fullHeight = max(Double(box.height), 2.4 * Double(box.width) * aspect)
+        return CGRect(x: box.minX, y: box.minY, width: box.width, height: CGFloat(fullHeight))
     }
 
     /// Intersection over the smaller box's area.
