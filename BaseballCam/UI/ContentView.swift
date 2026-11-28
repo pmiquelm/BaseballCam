@@ -17,6 +17,7 @@ struct ContentView: View {
                     wideLayer: model.camera.widePreviewLayer,
                     teleLayer: model.camera.telePreviewLayer,
                     program: model.programCamera,
+                    single: model.configuration?.single,
                     onTapPiP: { model.forceCamera($0) }
                 )
                 .ignoresSafeArea()
@@ -84,26 +85,35 @@ struct ContentView: View {
 
             Spacer()
 
-            Picker("Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
-                ForEach(DirectorMode.allCases) { Text($0.label).tag($0) }
+            if let single = model.configuration?.single {
+                Text("Single camera: \(single.label)")
+                    .font(.callout.bold())
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.black.opacity(0.45), in: Capsule())
+            } else {
+                Picker("Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                    ForEach(DirectorMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 240)
             }
-            .pickerStyle(.segmented)
-            .frame(width: 240)
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(model.programCamera.label).bold()
-                    Text(model.playState == .action ? "BALL IN PLAY" : "resting")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(model.playState == .action ? Color.orange : Color.gray.opacity(0.6), in: Capsule())
+                if model.configuration?.single == nil {
+                    HStack(spacing: 6) {
+                        Text(model.programCamera.label).bold()
+                        Text(model.playState == .action ? "BALL IN PLAY" : "resting")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(model.playState == .action ? Color.orange : Color.gray.opacity(0.6), in: Capsule())
+                    }
+                    MotionMeter(ratio: model.motionRatio, threshold: model.settings.director.actionMotionRatio)
+                        .frame(width: 140, height: 6)
+                    Text("people \(model.people) · running \(model.movers) · cuts \(model.switchCount)")
+                        .font(.caption2.monospacedDigit())
                 }
-                MotionMeter(ratio: model.motionRatio, threshold: model.settings.director.actionMotionRatio)
-                    .frame(width: 140, height: 6)
-                Text("people \(model.people) · running \(model.movers) · cuts \(model.switchCount)")
-                    .font(.caption2.monospacedDigit())
                 if let pitch = model.lastPitch {
                     Text("Last pitch \(pitch)").font(.caption.bold().monospacedDigit())
                 }

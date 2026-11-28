@@ -43,6 +43,8 @@ final class RecordingSession {
     private var writers: [CameraRole: CameraFileWriter]
     private var videoSegments: [CameraRole: [VideoSegment]] = [:]
     private let format: FormatChoice
+    /// The cameras being recorded (one in a single-camera setup).
+    private let roles: [CameraRole]
     private let audioSettings: [String: Any]?
     /// Writers being finished after a resolution change.
     private let finishing = DispatchGroup()
@@ -55,6 +57,8 @@ final class RecordingSession {
     private var initialCamera: CameraRole
     private var switches: [SwitchEvent] = []
     private var stopped = false
+    /// Pitch speeds to draw into the video files (host-clock seconds). Guarded by `lock`.
+    private var badges: [(from: Double, until: Double, text: String)] = []
 
     private var switchLog: JSONLWriter
     private var analysisLog: JSONLWriter
@@ -88,11 +92,12 @@ final class RecordingSession {
         self.fallbackRoot = fallbackRoot
 
         format = configuration.format
+        roles = configuration.roles
         audioSettings = configuration.audioRecordingSettings
         self.initialCamera = initialCamera
 
         var writers: [CameraRole: CameraFileWriter] = [:]
-        for role in CameraRole.allCases {
+        for role in configuration.roles {
             writers[role] = try CameraFileWriter(
                 role: role,
                 url: folder.appendingPathComponent("\(role.rawValue).mov"),
@@ -109,7 +114,7 @@ final class RecordingSession {
         radarLog = JSONLWriter(url: folder.appendingPathComponent("radar.jsonl"))
         eventLog = JSONLWriter(url: folder.appendingPathComponent("events.jsonl"))
 
-        for role in CameraRole.allCases {
+        for role in roles {
             let first = VideoSegment(camera: role, file: "\(role.rawValue).mov", start: 0, end: nil,
                                      width: format.width, height: format.height)
             videoSegments[role] = [first]
@@ -166,8 +171,10 @@ final class RecordingSession {
             }
         }
         let writer = writers[role]
+        let seconds = pts.seconds
+        let badge = badges.last { seconds >= $0.from && seconds < $0.until }?.text
         lock.unlock()
-        writer?.appendVideo(sampleBuffer)
+        writer?.appendVideo(sampleBuffer, badge: badge)
     }
 
     /// Caller holds `lock`.
@@ -235,7 +242,7 @@ final class RecordingSession {
         if let sessionInfo { try? sessionInfo.write(to: continued.appendingPathComponent("session.json")) }
 
         // New files for both cameras, same size as their current ones.
-        for role in CameraRole.allCases {
+        for role in roles {
             let last = videoSegments[role]?.last
             startNewSegment(role: role, width: last?.width ?? format.width, height: last?.height ?? format.height,
                             at: pts, t0: t0, sampleBuffer: nil, finishOld: false)
@@ -306,9 +313,19 @@ final class RecordingSession {
         log.write(event)
     }
 
-    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
+    /// `burnIn`: the text to draw into both cameras' files for `duration` seconds (nil = log only).
+    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnIn: String?, duration: Double) {
         guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
-        currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString))
+        if let burnIn {
+            lock.lock()
+            badges.removeAll { $0.until < hostTime }
+            // A new pitch replaces the previous graphic.
+            badges = badges.map { (from: $0.from, until: min($0.until, hostTime), text: $0.text) }
+            badges.append((from: hostTime, until: hostTime + duration, text: burnIn))
+            lock.unlock()
+        }
+        currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString,
+                                               burnedIn: burnIn != nil ? true : nil))
     }
 
     /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.
@@ -335,7 +352,7 @@ final class RecordingSession {
         stopped = true
         let endTime = lastPTS
         let duration = (t0 != nil && lastPTS != nil) ? (lastPTS! - t0!).seconds : 0
-        for role in CameraRole.allCases {
+        for role in roles {
             if var list = videoSegments[role], !list.isEmpty {
                 list[list.count - 1].end = duration
                 videoSegments[role] = list
@@ -345,7 +362,7 @@ final class RecordingSession {
         var doc = SwitchDocument(
             createdAt: startedAt,
             // The first file per camera (older readers). The full list is in videoSegments.
-            files: Dictionary(uniqueKeysWithValues: CameraRole.allCases.map { ($0.rawValue, "\($0.rawValue).mov") }),
+            files: Dictionary(uniqueKeysWithValues: roles.map { ($0.rawValue, "\($0.rawValue).mov") }),
             video: .init(width: format.width, height: format.height, fps: format.fps),
             duration: duration,
             initialCamera: initialCamera,
@@ -386,6 +403,7 @@ final class RecordingSession {
             "format": ["width": format.width, "height": format.height, "fps": format.fps],
             "wideDevice": configuration.pair.wide.localizedName,
             "teleDevice": configuration.pair.tele.localizedName,
+            "cameras": configuration.roles.map(\.rawValue),
             "opticalZoomRatio": configuration.opticalZoomRatio,
             "hardwareCost": configuration.hardwareCost,
             "systemPressureCost": configuration.systemPressureCost,

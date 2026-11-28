@@ -8,6 +8,8 @@ struct DualPreviewView: UIViewRepresentable {
     let wideLayer: AVCaptureVideoPreviewLayer
     let teleLayer: AVCaptureVideoPreviewLayer
     let program: CameraRole
+    /// Set with a single camera: that camera full screen, no picture-in-picture.
+    var single: CameraRole? = nil
     let onTapPiP: (CameraRole) -> Void
 
     func makeUIView(context: Context) -> DualPreviewUIView {
@@ -18,7 +20,8 @@ struct DualPreviewView: UIViewRepresentable {
 
     func updateUIView(_ view: DualPreviewUIView, context: Context) {
         view.onTapPiP = onTapPiP
-        view.program = program
+        view.single = single
+        view.program = single ?? program
     }
 }
 
@@ -30,6 +33,9 @@ final class DualPreviewUIView: UIView {
 
     var program: CameraRole = .tele {
         didSet { if program != oldValue { setNeedsLayout() } }
+    }
+    var single: CameraRole? {
+        didSet { if single != oldValue { setNeedsLayout() } }
     }
 
     init(wide: AVCaptureVideoPreviewLayer, tele: AVCaptureVideoPreviewLayer) {
@@ -73,11 +79,14 @@ final class DualPreviewUIView: UIView {
         pip.zPosition = 1
         pipBorder.frame = pipFrame
         pipBorder.zPosition = 2
+        pip.isHidden = single != nil
+        pipBorder.isHidden = single != nil
+        main.isHidden = false
         CATransaction.commit()
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        if pipFrame.contains(gesture.location(in: self)) {
+        if single == nil, pipFrame.contains(gesture.location(in: self)) {
             onTapPiP?(pipRole)
         }
     }

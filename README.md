@@ -49,6 +49,10 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    In Settings you can add digital zoom on either lens, e.g. so the zoom shot frames pitcher and batter tightly.
 3. Tap **Record**. Both cameras record at the best format the phone can sustain on both at once.
 4. Mode: **Auto** (Vision director), or **Wide** / **Zoom** to force a shot. Tapping the small view also forces that camera.
+   **Single camera:** Settings › Cameras › **Record** › *Wide only* or *Zoom only* records just that camera, full
+   screen. You get one file (`wide.mov` or `tele.mov`), roughly half the storage and less heat, and the best format one
+   camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
+   work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
 5. **Go live**: paste your YouTube *Stream URL* and *Stream key* (YouTube Studio › Go Live › Stream) into Settings first.
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
@@ -489,7 +493,11 @@ replay an encrypted login like the Smart Coach's.
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
 - On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
-- `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
+- **Show speed in saved video** (on by default) draws the same graphic into both cameras' files (`wide.mov` and
+  `tele.mov`), so it's there in any player or editor. It can't be removed afterwards. Turn it off to keep the footage
+  clean. Only the frames that show a speed are copied and drawn on, a few seconds per pitch.
+- `directorlab export` and `--render` draw the graphic for pitches that aren't already in the video. Use `--no-radar`
+  to leave it out.
 
 ## Code map
 

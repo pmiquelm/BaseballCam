@@ -175,14 +175,9 @@ final class StreamDelayBuffer {
         if a > 0 { audio.removeFirst(a) }
     }
 
-    /// Draws the (opaque) badge into the bottom-left corner of our own copy of the frame.
+    /// Draws the badge into our own copy of the frame (never the camera's buffer).
     private func drawBadge(_ badge: CIImage, into pixelBuffer: CVPixelBuffer) {
-        let margin = CGFloat(height) * 0.04
-        let rect = CGRect(x: margin, y: margin, width: badge.extent.width, height: badge.extent.height)
-        // Draw only the badge's own rectangle; the rest of the frame is left untouched.
-        let destination = CIRenderDestination(pixelBuffer: pixelBuffer)
-        _ = try? ciContext.startTask(toRender: badge, from: badge.extent, to: destination, at: rect.origin)
-            .waitUntilCompleted()
+        SpeedBadge.draw(badge, into: pixelBuffer, context: ciContext)
     }
 
     // MARK: - Scaling
