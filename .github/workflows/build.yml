@@ -85,8 +85,17 @@ jobs:
             echo "::error::App Store Connect API key secrets are missing (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8)."
             exit 1
           fi
+          # Tolerate paste damage: stray spaces/newlines around the IDs, and a key pasted with lost or
+          # Windows line breaks. The key is rebuilt as a clean PEM from its base64 body.
+          ASC_KEY_ID="$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]')"
+          ASC_ISSUER_ID="$(printf '%s' "$ASC_ISSUER_ID" | tr -d '[:space:]')"
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          BODY="$(printf '%s' "$ASC_KEY_P8" | sed -e 's/-----[A-Z ]*-----//g' | tr -d '[:space:]')"
+          { echo "-----BEGIN PRIVATE KEY-----"; printf '%s' "$BODY" | fold -w 64; echo; echo "-----END PRIVATE KEY-----"; } > "$KEY"
+          if ! openssl pkey -in "$KEY" -noout 2>/dev/null; then
+            echo "::error::ASC_KEY_P8 is not a valid private key (${#BODY} base64 characters after cleanup; a real .p8 key has about 200). Paste the whole AuthKey_XXXX.p8 file again."
+            exit 1
+          fi
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
