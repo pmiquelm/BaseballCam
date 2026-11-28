@@ -908,6 +908,9 @@ the plate. `GameContext` turns each frame's `scene` into three things for the di
   within `pitchContextWindow` (12 s). Otherwise, motion must be `offPitchFactor` (2×) above its trigger and twice as
   many people must be running before the director calls it a play. That's what stops cuts to wide on a mound visit,
   a pitching change, the teams swapping between innings, warm-up pitches with nobody batting, or a timeout.
+  A batter hidden behind the umpire and catcher (common from a backstop camera) doesn't stop it: the pitcher on
+  the mound with the catcher and umpire at the plate counts as the set-up too, as long as a batter was seen at
+  the plate in the last 45 s. Whether the roles are reliable at all still needs the batter found.
 - **Batter running:** the batter faster than `runnerSpeed` for `batterRunHold` (0.3 s) right after a pitch is the
   clearest sign of a ball in play, and it fires before whole-frame motion does (reason `ballInPlay:batter`).
   The batter has to have left the plate (feet at least 0.8 batter heights from it), so stepping out of the box

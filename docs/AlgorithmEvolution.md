@@ -23,6 +23,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Name | YouTube id | Camera | Director slice |
 | --- | --- | --- | --- |
+| Nov 28 | (this commit) | A pitch is coming even when the batter is hidden: pitcher on the mound with catcher and umpire at the plate counts as the set-up, if a batter was seen at the plate in the last 45 s (keeps warm-ups between innings out). Reliability still needs the full set-up. | SDBM (fresh analysis with b25f2d2's roles): 11:29.7 hit caught again; before, its "set-up" had come from the catcher mislabelled batter, which b25f2d2 fixed. keR0, Tke, edR unchanged; UZQ: one cut during a stoppage 4 s earlier. |
 | Nov 28 | b25f2d2 | Someone who was the catcher or umpire for 2 s never becomes the batter or pitcher (the catcher standing up after a play, at the batter's depth and size). | Six-video role check, the 11 frames that changed, checked by eye: 4 better (SDBM 648.8 and Tke 540: umpire no longer "batter"; Tke 600: batter no longer "catcher"; UZQ 1919.9: crouched catcher found), 1 worse (Tke 780: standing catcher right in front of the camera now "batter"), the rest neutral. Present counts within ±2 per role. |
 | Nov 28 | 996f6c9 | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
@@ -71,7 +72,8 @@ frame, but crops about 0.4×0.5 of the frame work.
 An annotated video is the `program.mov` that `--render` writes into a run's `-lab` folder. It shows the
 wide camera with every person boxed and labelled, stick figures, plate and mound marks, and which camera is
 on air. `summary.txt` beside it lists each cut's timecode. Renders stay on the Mac that made them (about
-0.6 GB per 5 minutes). Any test run can be rendered from its log without re-analysis:
+0.6 GB per 5 minutes); on the owner's Mac they're in `~/DirectorLab/renders/`, with the test videos, runs and
+scripts alongside (see that folder's README). Any test run can be rendered from its log without re-analysis:
 
 ```
 Tools/directorlab retune <run>/analysis.jsonl --render --video <source video> --start 497 --duration 300

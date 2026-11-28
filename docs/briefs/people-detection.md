@@ -89,16 +89,17 @@ Work through these, reporting briefly to the owner as you go. Stop and ask only 
    - Trigger a build of the branch: `gh workflow run build.yml --ref claude/eager-hawking-x2wgz2`, then
      `gh run list --workflow build.yml --branch claude/eager-hawking-x2wgz2 --limit 1` and
      `gh run watch <run-id>`. A run takes about 5 minutes.
-   - Download it: `gh run download <run-id> --pattern 'DirectorLab-mac-*' --dir ~/DirectorLab-ci`, unzip
+   - Download it: `gh run download <run-id> --pattern 'DirectorLab-mac-*' --dir ~/DirectorLab/ci`, unzip
      `DirectorLab-mac.zip`, then `xattr -cr .` in that folder and run `./directorlab help`.
    - In this mode each code change costs a push and a CI run, so batch changes and make each run count. Tell the
      owner, because installing Xcode 26 would make the loop much faster.
 5. **Get test footage.** Ask the owner where their test videos are. They said some don't have the pitcher and
    batter centred. Single-camera video from behind home plate works; so do recording folders from the app.
    `analyze` also accepts YouTube links (needs `yt-dlp`, which the CI zip includes). Keep all outputs **outside the
-   repo** (e.g. `~/DirectorLab-work/`) and never commit video.
+   repo** and never commit video. On the owner's Mac that's `~/DirectorLab/` (videos, runs, renders, tools and
+   scripts; its README says what's where).
 6. **Smoke-check end to end** on a short slice before changing anything:
-   `Tools/directorlab analyze <video> --start <s> --duration 60 --render --out ~/DirectorLab-work/baseline`.
+   `Tools/directorlab analyze <video> --start <s> --duration 60 --render --out ~/DirectorLab/runs/director/baseline`.
    Look at a few frames (next section) and confirm you see what the owner described. That's your baseline.
 
 ## 4. Build the fast loop first

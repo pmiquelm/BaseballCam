@@ -56,9 +56,11 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         if let speed = f?.scene?.pitcherSpeed { detail += String(format: " · %.1f body h/s", speed) }
         return ("BALL IN PLAY: PITCHER FIELDING", detail)
     case "deadBall:set":
-        var detail = String(format: "Pitcher on the mound and a batter at the plate, both still, for %.1f s", config.setReturnHold)
+        let who = config.returnNeedsSet && config.returnNeedsUmpire ? "a batter in the box and the umpire behind the plate, all still"
+                                                                     : "a batter at the plate, both still"
+        var detail = String(format: "Pitcher on the mound, %@, for %.1f s", who, config.setReturnHold)
         if let play = why?.playFor { detail += String(format: " · the play lasted %.0f s", play) }
-        return ("PLAY OVER: PITCHER AND BATTER SET", detail)
+        return ("PLAY OVER: NEXT PITCH SET UP", detail)
     case "deadBall":
         var detail = String(format: "Calm for %.1f s: motion under %.1f× baseline and nobody running",
                             why?.calmFor ?? config.settleHold, config.calmMotionRatio)
