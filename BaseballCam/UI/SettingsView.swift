@@ -19,6 +19,8 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .onAppear { OrientationLock.set([.landscapeRight, .portrait]) }
+        .onDisappear { OrientationLock.set(.landscapeRight) }
     }
 
     // MARK: - Stream
