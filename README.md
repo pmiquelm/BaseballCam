@@ -6,7 +6,8 @@ the same time, uses on-device Vision to decide which shot is live, saves both
 full-length videos plus the switch data, and can stream the auto-switched feed to YouTube.
 
 For a step-by-step explanation of how everything works, from the basics up to the auto-switching rules, see
-**[docs/HowItWorks.md](docs/HowItWorks.md)**.
+**[docs/HowItWorks.md](docs/HowItWorks.md)**. Each change to people detection and the director, and what it did
+to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md)**.
 
 ## Install without a Mac (free)
 
@@ -249,7 +250,8 @@ classifier on the recorded games, without recording again.
 
 You don't need a live game to test the switching. **DirectorLab** is a Mac command-line tool that replays video files
 through the *same* `FrameAnalyzer` and `DirectorEngine` code the app runs. It writes `switches.json`, and it can render
-the switched result as a video you can watch, with a debug overlay.
+the switched result as a video you can watch, with a debug overlay. The test videos and results so far are in
+[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md).
 
 ```bash
 Tools/directorlab analyze ~/Movies/last-season-game.mov --render

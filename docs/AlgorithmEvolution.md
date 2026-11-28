@@ -1,0 +1,70 @@
+# Algorithm evolution: people detection, roles and the director
+
+A log of each change to people detection, player roles and the auto director, and what it did to the tests.
+Newest first. Add a row with every change that affects detection or cuts.
+
+In two days (Nov 27–28, 2026), detection went from almost nobody (0.2 people per frame) to naming the
+pitcher, catcher, umpire and batter in most frames on six different cameras. The director now catches
+plays the old version missed and drops most pitch-and-swing false cuts.
+
+## How changes are tested
+
+- **Detection and roles** (`FrameAnalyzer`, `RoleClassifier`, tracking): `directorlab detect` samples 16
+  between-pitch moments per video. Each role is checked by eye on contact sheets: is the box on the right
+  person? Results are written **P/C/U/B** = pitcher/catcher/umpire/batter right, out of 16. Cost is ms per
+  frame on the Intel Mac; the phone is much faster, but the ratios carry over.
+- **Director** (`DirectorEngine`, `GameContext`): `directorlab analyze` runs a clip through the app's code.
+  `retune` replays the logged analysis with new rules in seconds. Each cut is checked by eye on stills:
+  real play, false alarm, or a correct/late return.
+
+## Test set
+
+Public YouTube games, picked to differ in angle, height, light and lens. Video and frames are never committed.
+
+| Name | YouTube id | Camera | Director slice |
+| --- | --- | --- | --- |
+| SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
+| keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
+| Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1000 s |
+| UZQ | UZQYW1iTT5w | Handheld, dusk into night | 2000–2400 s |
+| edR | edRaHp1Kv2U | Fixed fisheye, high | 1400–1800 s |
+| 5KA | 5KABwVf0ELk | 9U, off to the 3B side, zoomed (out of scope: roles should stand down) | — |
+| QmSA | (4K) | Far action cam, 4K, for the zoom-camera tests | — |
+| 7whY | (4K) | Backstop, 4K, cuts to other cameras | — |
+
+## Timeline
+
+| Date | Commit | Change | Effect on tests |
+| --- | --- | --- | --- |
+| Nov 28 | 2cf8fad | Detect people in the zoom camera's picture too; the zoom's place in the wide frame is learned from people seen in both. Optional `wideTileEvery` searches the wide frame only every Nth frame. | SDBM pitcher 10 → 15. Other cameras equal or better. Every 3rd frame: about 25% less Mac time (1600 → 1200 ms). 4K far cam: same roles at 40% less time (1097 → 641 ms). Calibration converges from a wrong guess to within 0.3% (position) and 3% (scale). Every-3rd made one SDBM cut 1.7 s late, so it stays off. |
+| Nov 28 | 9e4230e | Role-aware hindsight veto: undo a cut if the pitcher and batter stay set and nobody runs. | 7 false cuts removed (Tke 3, edR 2, UZQ 1, plus one between batters); no real play lost. SDBM, keR0 unchanged. |
+| Nov 28 | fd640f1 | Batter must be ≥ 0.8 batter heights from the plate to count as running; feet moving > 5 heights/s are a label jump, not a sprint. | keR0 false play at 21:26 removed; real play at 23:47.6 kept. SDBM unchanged. |
+| Nov 28 | d37aa6c | No umpire unless clearly bigger than the catcher (≥ 1.1×); ignore boxes cut by the frame's side. | SDBM 10/6/14/12, keR0 10/3/13/13, Tke 17/4/15/17, UZQ 12/7/12/17, edR 16/2/14/13. 5KA roles stand down (batter 3). |
+| Nov 28 | 6f38e75 | Roles across cameras: multi-scale mound scan, batter height as yardstick, plate placed from its neighbours, catcher/batter size limits. Tracking through occlusion. Director uses roles (batter running = ball in play; pitcher and batter set = play over). | Tke batter 9 → 17, UZQ batter 10 → 15, keR0 catcher 1 → 4. SDBM: +2 real plays (9:32.6, 10:05.0), returns 1–1.7 s sooner. Tke +2, UZQ +1 real plays; edR returns 1–7 s sooner. One new keR0 false play (fixed in fd640f1). |
+| Nov 28 | 757c45c | Find the people Vision misses: detect on two halves of the frame, a zoomed plate crop and pose boxes. New umpire, catcher and batter rules. Drop boxes cut by tile seams. | SDBM 0.2 → 2.6 people per frame; roles 0/0/0/0 → 8/4/16/11; 239 → 347 ms per frame. |
+| Nov 28 | b291ab1 | `directorlab detect`, a fast still-frame loop for detection tests. | Tooling. Baseline SDBM: 0.2 people per frame, no role right (4 "batters" were the umpire). |
+| Nov 27 | 42805c2 | First automatic roles (pitcher, catcher, umpire, batter, runners). | Starting point. |
+| Nov 27 | 2c79bf9 | Debug view: always the wide camera, zoom crop as a rectangle, boxes around tracked people. | Tooling. |
+
+The biggest single jump was 757c45c. Vision's person detector finds almost nobody on a whole 1920×1080
+frame, but crops about 0.4×0.5 of the frame work.
+
+## Open questions
+
+- [ ] Why did `wideTileEvery=3` delay the SDBM 9:13.3 cut to 9:15.0? Suspected: a missed set-up, so the
+  stricter off-pitch rule applied. Answer this before turning it on to save phone time.
+- [ ] Catcher is the weakest role (2–7 of 16 on most cameras); a catcher fully hidden behind the umpire
+  isn't found by any crop.
+- [ ] With no batter at the plate, a standing catcher can be labelled batter (Tke 16:20).
+- [ ] Nothing is tested on real iPhone footage yet; the zoom camera is simulated by cutting it from 4K video.
+
+## Annotated videos
+
+An annotated video is the `program.mov` that `--render` writes into a run's `-lab` folder. It shows the
+wide camera with every person boxed and labelled, stick figures, plate and mound marks, and which camera is
+on air. `summary.txt` beside it lists each cut's timecode. Renders stay on the Mac that made them (about
+0.6 GB per 5 minutes). Any test run can be rendered from its log without re-analysis:
+
+```
+Tools/directorlab retune <run>/analysis.jsonl --render --video <source video> --start 497 --duration 300
+```

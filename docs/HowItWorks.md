@@ -1314,6 +1314,9 @@ camera session, but only when not recording.
 `BaseballCam/Shared` folders (see `project.yml`). It's the same code, not a copy, so what you tune on the Mac is what
 runs on the phone.
 
+[AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
+videos, and what each change did to the results.
+
 - **`analyze`** decodes a video, feeds wide frames to the analyzer at the app's analysis rate, feeds features to
   the director, and collects decisions exactly as `RecordingSession` does:
 
