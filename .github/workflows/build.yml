@@ -167,6 +167,9 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+      - name: Test the Pocket Radar Smart Coach handshake
+        run: .build/xcode/Build/Products/Release/DirectorLab smartcoach-selftest Tools/ci/smartcoach_vectors.json
+
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
 

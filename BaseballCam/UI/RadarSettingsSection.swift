@@ -5,11 +5,36 @@ struct RadarSettingsSection: View {
 
     var body: some View {
         Section {
-            NavigationLink("Bluetooth explorer") { RadarExplorerView(radar: model.radar) }
+            Picker("Radar type", selection: $model.settings.radar.kind) {
+                ForEach(RadarKind.allCases) { Text($0.label).tag($0) }
+            }
+            NavigationLink(model.settings.radar.kind == .smartCoach ? "Find radar" : "Bluetooth explorer") {
+                RadarExplorerView(radar: model.radar)
+            }
             Toggle("Use radar", isOn: $model.settings.radar.enabled)
                 .disabled(model.settings.radar.deviceIdentifier.isEmpty)
-            LabeledContent("Radar", value: model.settings.radar.deviceName.isEmpty ? "None. Pick one in the explorer" : model.settings.radar.deviceName)
+            LabeledContent("Radar", value: model.settings.radar.deviceName.isEmpty ? "None. Pick one in \(model.settings.radar.kind == .smartCoach ? "Find radar" : "the explorer")" : model.settings.radar.deviceName)
+            RadarStatusRows(radar: model.radar)
+            Toggle("Show speed on live stream", isOn: $model.settings.radar.showOnStream)
+            Stepper(String(format: "Show speed for %.0f s", model.settings.radar.badgeSeconds),
+                    value: $model.settings.radar.badgeSeconds, in: 2...15)
+        } header: {
+            Text("Pitch radar")
+        } footer: {
+            if model.settings.radar.kind == .smartCoach {
+                Text("Close the Pocket Radar app first: the radar takes one phone at a time. Then open Find radar, tap the SC-… radar and tap Use as my radar. There is no pairing code: the app logs in to the radar itself. Use the radar's Constant-on mode (hold MODE until it shows Con) so it measures every pitch. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch.")
+            } else {
+                Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them below. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch (with a stream delay, viewers see it at the right moment).")
+            }
+        }
 
+        if model.settings.radar.kind == .generic {
+            decoderSection
+        }
+    }
+
+    private var decoderSection: some View {
+        Section {
             TextField("Speed characteristic UUID (empty = any)", text: $model.settings.radar.characteristicUUID)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
@@ -30,10 +55,6 @@ struct RadarSettingsSection: View {
             Picker("Unit", selection: $model.settings.radar.decoder.unit) {
                 ForEach(SpeedUnit.allCases) { Text($0.label).tag($0) }
             }
-            Toggle("Show speed on live stream", isOn: $model.settings.radar.showOnStream)
-            Stepper(String(format: "Show speed for %.0f s", model.settings.radar.badgeSeconds),
-                    value: $model.settings.radar.badgeSeconds, in: 2...15)
-
             ForEach($model.settings.radar.initWrites) { $write in
                 VStack(alignment: .leading) {
                     TextField("Characteristic UUID", text: $write.characteristicUUID)
@@ -48,9 +69,21 @@ struct RadarSettingsSection: View {
             .onDelete { model.settings.radar.initWrites.remove(atOffsets: $0) }
             Button("Add start-up write") { model.settings.radar.initWrites.append(RadarInitWrite()) }
         } header: {
-            Text("Pitch radar")
+            Text("Radar decoder")
         } footer: {
-            Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them here. Start-up writes are sent after connecting, for radars that only stream after a command. Speeds are saved to radar.jsonl in each recording and shown on the live stream right after the pitch (with a stream delay, viewers see it at the right moment).")
+            Text("Start-up writes are sent after connecting, for radars that only stream after a command.")
+        }
+    }
+}
+
+/// Live connection status (observes the radar itself, not just the settings).
+private struct RadarStatusRows: View {
+    @ObservedObject var radar: RadarManager
+
+    var body: some View {
+        LabeledContent("Status", value: radar.status.label)
+        if !radar.detail.isEmpty {
+            Text(radar.detail).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

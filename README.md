@@ -39,8 +39,8 @@ the bundle identifier if it's taken. Then build to your phone. Xcode fetches
 [HaishinKit](https://github.com/HaishinKit/HaishinKit.swift) (RTMP streaming) via Swift Package Manager.
 
 **CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app (unsigned) and DirectorLab on every push and
-pull request on a macOS runner. It also runs DirectorLab end to end on a generated test video and tests
-`ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
+pull request on a macOS runner. It also runs DirectorLab end to end on a generated test video, checks the Smart Coach
+login against test vectors, and tests `ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
 
 ## Using it
 
@@ -418,12 +418,41 @@ it to trigger a little more easily than on a real field. A scrimmage or batting 
 
 ## Pitch radar (Pocket Radar Smart Coach)
 
-The Smart Coach talks Bluetooth LE to Pocket Radar's own app, but its protocol isn't published. BaseballCam has the
-tools to work it out once. After that, a few fields in Settings are all it takes, with no code change.
+The Smart Coach doesn't use normal Bluetooth pairing. There's no PIN, and it never shows up in iOS Settings ›
+Bluetooth. Its own app logs in over Bluetooth LE instead. The password is in the radar's advertisement, and a key
+exchange then sets up AES-128 encryption. Until that login is done, the radar sends nothing useful. BaseballCam now
+does the login itself. The protocol was worked out from the official Android app by
+[python-pocketradar-smartcoach](https://github.com/laszlof/python-pocketradar-smartcoach); details are in
+[HowItWorks › Part 11](docs/HowItWorks.md#part-11-pitch-radar).
 
-**1. Capture.** Force-quit the Pocket Radar app, then turn the radar on and open
-**Settings › Pitch radar › Bluetooth explorer** and scan. If iOS asks for a pairing code, enter the 3-digit code
-shown on the radar. Then:
+**Set up (once):**
+
+1. **Force-quit the Pocket Radar app.** The radar takes one phone at a time. If it's connected elsewhere, the scan
+   list shows *in use by another phone*.
+2. Switch the radar on. Open **Settings › Pitch radar**, leave *Radar type* on **Pocket Radar Smart Coach**, and
+   open **Find radar**. Tap **Scan for devices**, then tap the **SC-…** device (marked *Smart Coach*).
+3. The status goes *Connecting → Logging in → Connected*, and the battery level appears. Tap
+   **Use SC-… as my radar**. That also turns on **Use radar**.
+4. Test it: throw a ball past the radar (or tap **Start measuring**). The speed appears under the buttons.
+
+After that, the app looks for the radar every time it starts, and again whenever the connection drops, so you just
+switch the radar on. For games, use the radar's **Constant-on** mode (hold MODE until the screen shows `Con`), so it
+measures every pitch without a button press. Run it from a USB power pack: AAA batteries won't last a game.
+
+**If it won't connect:**
+
+- *Logging in to SC-…* stays on, or it says the radar rejected the login: switch the radar off and on. The app
+  scans again and retries with the new password by itself.
+- *Looking for SC-…* stays on: the radar is off, out of range, or connected to another phone.
+- If speeds never appear, start a **capture** in Find radar (below) while you throw a few balls, and share the file.
+  The capture logs each message both as received and decrypted (`"kind": "decrypted"`).
+
+### Other radars (or if the Smart Coach protocol changes)
+
+Set *Radar type* to **Other (custom decoder)**. The explorer then subscribes to every characteristic and decodes speeds
+with settings you find from a capture:
+
+**1. Capture.** Force-quit the radar's own app, open **Settings › Pitch radar › Bluetooth explorer** and scan. Then:
 
 - Connect to the radar and tap *Use … as my radar*.
 - Tap **Start capture**. The app subscribes to every characteristic and logs every byte.
@@ -440,21 +469,22 @@ python3 Tools/ble_decode.py ble-2026-03-01_14-02-11.jsonl
 The script tries every characteristic, byte offset, number format and scale (tenths, km/h, m/s, …) against your logged
 speeds. It prints the settings to enter: speed characteristic, format, offset, scale and, if needed, a packet prefix.
 
-**3. Enter the settings** in Settings › Pitch radar and turn on **Use radar**. The explorer's
+**3. Enter the settings** in Settings › Radar decoder and turn on **Use radar**. The explorer's
 *Decoded with current settings* box confirms it works.
 
-**If nothing changes when the radar measures,** the radar probably waits for a "start" command from its app.
-Capture the official app's traffic and copy its writes:
+**If nothing changes when the radar measures,** the radar probably waits for a "start" command or a login from its
+app, as the Smart Coach does. Capture the official app's traffic and copy its writes:
 
 - **iPhone:** install Apple's Bluetooth logging profile from developer.apple.com, then record with PacketLogger
-  (in *Additional Tools for Xcode*) while the Pocket Radar app connects and measures.
+  (in *Additional Tools for Xcode*) while the radar's app connects and measures.
 - **Android:** turn on *Developer options › Bluetooth HCI snoop log*, then open the bug report's log in Wireshark
   with the filter `btatt`.
 
 Look for ATT *Write Request* or *Write Command* packets right after it connects. Try them with the explorer's
-**Write** section. Once the radar starts sending, add them as **start-up writes** in Settings.
+**Write** section. Once the radar starts sending, add them as **start-up writes** in Settings. Fixed writes can't
+replay an encrypted login like the Smart Coach's.
 
-**What you get once it's decoded:**
+**What you get:**
 
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
@@ -470,7 +500,7 @@ BaseballCam/
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
   Shared/     CameraRole, switch-log types (shared by the app and DirectorLab)
-  Radar/      RadarManager (CoreBluetooth: explorer, capture log, configurable speed decoder)
+  Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
 Tools/
