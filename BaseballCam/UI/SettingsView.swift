@@ -72,6 +72,10 @@ struct SettingsView: View {
 
     private var cameraSection: some View {
         Section {
+            Picker("Record", selection: $model.settings.cameraSetup) {
+                ForEach(CameraSetup.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(model.isRecording || model.isStreaming)
             Picker("Wide lens", selection: $model.settings.wideLens) {
                 ForEach(WideLensPreference.allCases) { Text($0.label).tag($0) }
             }
@@ -94,7 +98,7 @@ struct SettingsView: View {
         } header: {
             Text("Cameras")
         } footer: {
-            Text("Digital zoom is applied before recording, so it is baked into the files. Lens and quality can't be changed while recording. When the phone gets hot, the app first halves the Vision analysis rate and dims the screen, then lowers frame rate (zoom camera first, then wide), then resolution (same order). Quality comes back after the phone has cooled down. Files stay one continuous recording; changes are logged to events.jsonl.")
+            Text("Record both cameras with automatic switching, or just one (wide or zoom) for a single file, less heat and storage, and no switching. With one camera, the other camera's settings are ignored. Digital zoom is applied before recording, so it is baked into the files. Cameras, lens and quality can't be changed while recording (or streaming, for Record). When the phone gets hot, the app first halves the Vision analysis rate and dims the screen, then lowers frame rate (zoom camera first, then wide), then resolution (same order). Quality comes back after the phone has cooled down. Files stay one continuous recording; changes are logged to events.jsonl.")
         }
     }
 
@@ -141,7 +145,7 @@ struct SettingsView: View {
                     LabeledContent("Heat savings active", value: model.thermalSteps.joined(separator: ", "))
                 }
                 LabeledContent("Hardware cost", value: String(format: "%.2f", c.hardwareCost))
-                LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (both files)", model.estimatedGBPerHour))
+                LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (all files)", model.estimatedGBPerHour))
                 LabeledContent("Free space", value: String(format: "%.0f GB", model.freeSpaceGB))
             } else {
                 Text(model.setupError ?? "Cameras not configured yet")

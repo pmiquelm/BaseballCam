@@ -3,6 +3,7 @@ import Security
 
 struct AppSettings: Codable, Equatable {
     var wideLens: WideLensPreference = .wide
+    var cameraSetup: CameraSetup = .dual
     var quality: QualityPreference = .max
     /// Extra digital zoom on top of each lens (1 = none).
     var wideZoom: Double = 1.0
@@ -27,6 +28,7 @@ struct AppSettings: Codable, Equatable {
         }
         let d = AppSettings.defaults
         wideLens = value(.wideLens, d.wideLens)
+        cameraSetup = value(.cameraSetup, d.cameraSetup)
         quality = value(.quality, d.quality)
         wideZoom = value(.wideZoom, d.wideZoom)
         teleZoom = value(.teleZoom, d.teleZoom)
