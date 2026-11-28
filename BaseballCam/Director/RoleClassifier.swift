@@ -75,6 +75,8 @@ struct SceneFeatures: Codable {
     /// e.g. the batter running to first). nil in recordings from older versions.
     var batterAtPlate: Bool? = nil
     var pitcherOnMound: Bool? = nil
+    /// How far the batter's feet are from the plate, in heights of a standing person there; nil if unknown.
+    var batterFromPlate: Double? = nil
 }
 
 /// Works out who is who from a fixed camera behind home plate, with no setup.
@@ -178,7 +180,12 @@ final class RoleClassifier {
                              umpire: roles.contains(.umpire), batter: roles.contains(.batter),
                              batterSpeed: speed(of: .batter), pitcherSpeed: speed(of: .pitcher),
                              batterAtPlate: near(person(.batter), plate, within: 1.1 * plateHeight),
-                             pitcherOnMound: near(person(.pitcher), mound, within: 1.2 * moundHeight))
+                             pitcherOnMound: near(person(.pitcher), mound, within: 1.2 * moundHeight),
+                             batterFromPlate: person(.batter).flatMap { b in
+                                 plate.map { p in
+                                     (hypot(Double(b.feet.x - p.x) * lastAspect, Double(b.feet.y - p.y)) / max(plateHeight, 0.01) * 100).rounded() / 100
+                                 }
+                             })
     }
 
     // MARK: - Learning the field

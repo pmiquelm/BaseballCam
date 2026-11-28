@@ -307,7 +307,7 @@ final class DirectorEngine {
 
             hot.update(on: isHot, at: t, tolerance: tolerance)
             // The batter running right after a pitch is the surest sign of a ball in play, and quick.
-            if batterHot, let running = game.batterRunningFor, running >= config.batterRunHold {
+            if batterHot, let running = game.batterRunningFor, running + 1e-6 >= config.batterRunHold { // frame times are sums of 0.1 s steps
                 if !canSwitch {
                     trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
                 } else {

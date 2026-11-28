@@ -209,7 +209,9 @@ func loadConfig(_ args: Arguments) throws -> DirectorConfig {
         guard dict[parts[0]] != nil else {
             throw LabError("Unknown setting \(parts[0]). Known: \(dict.keys.sorted().joined(separator: ", "))")
         }
-        if let i = Int(parts[1]) { dict[parts[0]] = i } else if let d = Double(parts[1]) { dict[parts[0]] = d } else { dict[parts[0]] = parts[1] }
+        // Booleans must be JSON booleans: the tolerant decoder silently keeps the default for "false".
+        if let b = ["true": true, "on": true, "false": false, "off": false][parts[1].lowercased()] { dict[parts[0]] = b }
+        else if let i = Int(parts[1]) { dict[parts[0]] = i } else if let d = Double(parts[1]) { dict[parts[0]] = d } else { dict[parts[0]] = parts[1] }
     }
     return try JSONDecoder().decode(DirectorConfig.self, from: JSONSerialization.data(withJSONObject: dict))
 }

@@ -870,6 +870,10 @@ the plate. `GameContext` turns each frame's `scene` into three things for the di
   a pitching change, the teams swapping between innings, warm-up pitches with nobody batting, or a timeout.
 - **Batter running:** the batter faster than `runnerSpeed` for `batterRunHold` (0.3 s) right after a pitch is the
   clearest sign of a ball in play, and it fires before whole-frame motion does (reason `ballInPlay:batter`).
+  The batter has to have left the plate (feet at least 0.8 batter heights from it), so stepping out of the box
+  doesn't count. If the batter's feet move more than 5 batter heights a second (twice a sprint), the label has
+  jumped onto someone else: running is ignored for half a second, and a jump away from the plate also restarts
+  the clock.
 - **Settled:** after a play, the pitcher back on the mound and a batter in the box, both still, for
   `setReturnHold` (1.5 s), ends it (reason `deadBall:set`), even while fielders and runners are still jogging back
   and the motion never quite calms down.

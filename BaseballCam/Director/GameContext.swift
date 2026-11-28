@@ -18,6 +18,8 @@ struct GameContext {
     private(set) var lastSetup: Double = -.infinity
     private var setupFrames: [Double] = []
     private var batterRun = Run()
+    private var lastBatterDistance: (d: Double, t: Double)?
+    private var batterGlitchUntil = -Double.infinity
     private var settled = Run()
 
     struct Reading {
@@ -52,7 +54,22 @@ struct GameContext {
         let since = lastSetup.isFinite ? t - lastSetup : nil
         let reliable = learned && (since ?? .infinity) <= config.contextReliableWindow
 
+        // A real runner moves away from the plate a little each frame: a sprint is about 2.5 batter heights a
+        // second. Moving more than twice that is the "batter" label landing on someone else, and the speed
+        // measured across that jump is junk too, so running is ignored for a moment. A jump away from the plate
+        // also restarts the clock (that someone else was never the batter); a jump back towards it means the
+        // label lost the runner, so the run so far still counts and just pauses.
+        if let d = s.batterFromPlate {
+            if let last = lastBatterDistance, t > last.t, abs(d - last.d) / max(t - last.t, 0.1) > 5 {
+                if d > last.d { batterRun = Run() }
+                batterGlitchUntil = t + 0.5
+            }
+            lastBatterDistance = (d, t)
+        }
+        // Running and leaving the plate: a batter stepping out, or their box jumping onto the umpire next to
+        // them for a frame, can look fast but stays at the plate.
         let running = s.batter && (s.batterSpeed ?? 0) >= config.runnerSpeed
+            && (s.batterFromPlate ?? .infinity) >= 0.8 && t >= batterGlitchUntil
         batterRun.update(on: running, at: t, tolerance: config.dropoutTolerance)
         let still = setup && (s.pitcherSpeed ?? 0) < 0.6 && (s.batterSpeed ?? 0) < 0.6
         settled.update(on: still, at: t, tolerance: config.dropoutTolerance)
