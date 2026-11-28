@@ -114,15 +114,10 @@ final class RoleClassifier {
 
     private struct Memory { var role: PlayerRole; var since: Double; var lastSeen: Double; var disagree: Int }
     private var memory: [Int: Memory] = [:]
-    /// People who were the catcher or umpire for a while, and when they were last seen. When the catcher
-    /// stands up and walks out after a play, they're at the batter's depth and full size, but they never
-    /// become the batter (or the pitcher): those are other people.
-    private var served: [Int: Double] = [:]
-    private static let servedHold = 2.0
 
     func reset() {
         plate = nil; mound = nil; plateHeight = 0; moundHeight = 0
-        plateSamples = 0; moundSamples = 0; memory = [:]; served = [:]
+        plateSamples = 0; moundSamples = 0; memory = [:]
         plateHistory = []; moundHistory = []; heightHistory = []
     }
 
@@ -141,7 +136,6 @@ final class RoleClassifier {
         for id in remembered {
             guard var m = memory[id] else { continue }
             m.lastSeen = time
-            if (m.role == .catcher || m.role == .umpire), time - m.since >= Self.servedHold { served[id] = time }
             let mine = computed[id]
             let someoneElseIs = computed.contains { $0.key != id && $0.value == m.role }
             if mine == m.role {
@@ -158,14 +152,11 @@ final class RoleClassifier {
             claimed.insert(m.role)
         }
         for (id, role) in computed where final[id] == nil && !claimed.contains(role) {
-            if (role == .batter || role == .pitcher), served[id] != nil { continue }
             final[id] = role
             claimed.insert(role)
             memory[id] = Memory(role: role, since: time, lastSeen: time, disagree: 0)
         }
         memory = memory.filter { time - $0.value.lastSeen < 2 }
-        for id in people.map(\.id) where served[id] != nil { served[id] = time }
-        served = served.filter { time - $0.value < 2 && time >= $0.value }
 
         return people.map { p in
             final[p.id] ?? ((p.speed ?? 0) >= runnerSpeed ? .runner : .fielder)
