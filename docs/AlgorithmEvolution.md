@@ -16,6 +16,8 @@ plays the old version missed and drops most pitch-and-swing false cuts.
 - **Director** (`DirectorEngine`, `GameContext`): `directorlab analyze` runs a clip through the app's code.
   `retune` replays the logged analysis with new rules in seconds. Each cut is checked by eye on stills:
   real play, false alarm, or a correct/late return.
+- **Final check**, once a change looks right: every test game is analysed and rendered as an annotated video,
+  squeezed to 480p, 3× speed, 30 fps, and watched (on the owner's Mac: `~/DirectorLab/scripts/final-check.sh`).
 
 ## Test set
 
