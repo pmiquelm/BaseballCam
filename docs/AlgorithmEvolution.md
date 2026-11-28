@@ -23,7 +23,8 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Name | YouTube id | Camera | Director slice |
 | --- | --- | --- | --- |
-| Nov 28 | 2660855 | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
+| Nov 28 | (this commit) | Someone who was the catcher or umpire for 2 s never becomes the batter or pitcher (the catcher standing up after a play, at the batter's depth and size). | Six-video role check, the 11 frames that changed, checked by eye: 4 better (SDBM 648.8 and Tke 540: umpire no longer "batter"; Tke 600: batter no longer "catcher"; UZQ 1919.9: crouched catcher found), 1 worse (Tke 780: standing catcher right in front of the camera now "batter"), the rest neutral. Present counts within ±2 per role. |
+| Nov 28 | 996f6c9 | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
 | keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1000 s |
@@ -37,18 +38,18 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Date | Commit | Change | Effect on tests |
 | --- | --- | --- | --- |
-| Nov 28 | 0b5e7d9 | Pitcher fielding: the pitcher sprinting off the mound for 0.5 s right after a pitch starts a play, even when the batter is hidden. | SDBM +1 real play (11:29.7, a hit with the batter hidden behind umpire and catcher); UZQ +1 real play (38:15.8). keR0, Tke, edR unchanged; no false cuts. The SDBM play returns after 3 s while the batter is still running: the runner is lost (blurred, dark), see open questions. |
-| Nov 28 | 2cf8fad | Detect people in the zoom camera's picture too; the zoom's place in the wide frame is learned from people seen in both. Optional `wideTileEvery` searches the wide frame only every Nth frame. | SDBM pitcher 10 → 15. Other cameras equal or better. Every 3rd frame: about 25% less Mac time (1600 → 1200 ms). 4K far cam: same roles at 40% less time (1097 → 641 ms). Calibration converges from a wrong guess to within 0.3% (position) and 3% (scale). Every-3rd made one SDBM cut 1.7 s late, so it stays off. |
-| Nov 28 | 9e4230e | Role-aware hindsight veto: undo a cut if the pitcher and batter stay set and nobody runs. | 7 false cuts removed (Tke 3, edR 2, UZQ 1, plus one between batters); no real play lost. SDBM, keR0 unchanged. |
-| Nov 28 | fd640f1 | Batter must be ≥ 0.8 batter heights from the plate to count as running; feet moving > 5 heights/s are a label jump, not a sprint. | keR0 false play at 21:26 removed; real play at 23:47.6 kept. SDBM unchanged. |
-| Nov 28 | d37aa6c | No umpire unless clearly bigger than the catcher (≥ 1.1×); ignore boxes cut by the frame's side. | SDBM 10/6/14/12, keR0 10/3/13/13, Tke 17/4/15/17, UZQ 12/7/12/17, edR 16/2/14/13. 5KA roles stand down (batter 3). |
-| Nov 28 | 6f38e75 | Roles across cameras: multi-scale mound scan, batter height as yardstick, plate placed from its neighbours, catcher/batter size limits. Tracking through occlusion. Director uses roles (batter running = ball in play; pitcher and batter set = play over). | Tke batter 9 → 17, UZQ batter 10 → 15, keR0 catcher 1 → 4. SDBM: +2 real plays (9:32.6, 10:05.0), returns 1–1.7 s sooner. Tke +2, UZQ +1 real plays; edR returns 1–7 s sooner. One new keR0 false play (fixed in fd640f1). |
-| Nov 28 | 757c45c | Find the people Vision misses: detect on two halves of the frame, a zoomed plate crop and pose boxes. New umpire, catcher and batter rules. Drop boxes cut by tile seams. | SDBM 0.2 → 2.6 people per frame; roles 0/0/0/0 → 8/4/16/11; 239 → 347 ms per frame. |
-| Nov 28 | b291ab1 | `directorlab detect`, a fast still-frame loop for detection tests. | Tooling. Baseline SDBM: 0.2 people per frame, no role right (4 "batters" were the umpire). |
-| Nov 27 | 42805c2 | First automatic roles (pitcher, catcher, umpire, batter, runners). | Starting point. |
-| Nov 27 | 2c79bf9 | Debug view: always the wide camera, zoom crop as a rectangle, boxes around tracked people. | Tooling. |
+| Nov 28 | 358ff25 | Pitcher fielding: the pitcher sprinting off the mound for 0.5 s right after a pitch starts a play, even when the batter is hidden. | SDBM +1 real play (11:29.7, a hit with the batter hidden behind umpire and catcher); UZQ +1 real play (38:15.8). keR0, Tke, edR unchanged; no false cuts. The SDBM play returns after 3 s while the batter is still running: the runner is lost (blurred, dark), see open questions. |
+| Nov 28 | e1bd6d1 | Detect people in the zoom camera's picture too; the zoom's place in the wide frame is learned from people seen in both. Optional `wideTileEvery` searches the wide frame only every Nth frame. | SDBM pitcher 10 → 15. Other cameras equal or better. Every 3rd frame: about 25% less Mac time (1600 → 1200 ms). 4K far cam: same roles at 40% less time (1097 → 641 ms). Calibration converges from a wrong guess to within 0.3% (position) and 3% (scale). Every-3rd made one SDBM cut 1.7 s late, so it stays off. |
+| Nov 28 | 32fb0dc | Role-aware hindsight veto: undo a cut if the pitcher and batter stay set and nobody runs. | 7 false cuts removed (Tke 3, edR 2, UZQ 1, plus one between batters); no real play lost. SDBM, keR0 unchanged. |
+| Nov 28 | 96154ae | Batter must be ≥ 0.8 batter heights from the plate to count as running; feet moving > 5 heights/s are a label jump, not a sprint. | keR0 false play at 21:26 removed; real play at 23:47.6 kept. SDBM unchanged. |
+| Nov 28 | 025f52d | No umpire unless clearly bigger than the catcher (≥ 1.1×); ignore boxes cut by the frame's side. | SDBM 10/6/14/12, keR0 10/3/13/13, Tke 17/4/15/17, UZQ 12/7/12/17, edR 16/2/14/13. 5KA roles stand down (batter 3). |
+| Nov 28 | 98d7c87 | Roles across cameras: multi-scale mound scan, batter height as yardstick, plate placed from its neighbours, catcher/batter size limits. Tracking through occlusion. Director uses roles (batter running = ball in play; pitcher and batter set = play over). | Tke batter 9 → 17, UZQ batter 10 → 15, keR0 catcher 1 → 4. SDBM: +2 real plays (9:32.6, 10:05.0), returns 1–1.7 s sooner. Tke +2, UZQ +1 real plays; edR returns 1–7 s sooner. One new keR0 false play (fixed in 96154ae). |
+| Nov 28 | 0ffd308 | Find the people Vision misses: detect on two halves of the frame, a zoomed plate crop and pose boxes. New umpire, catcher and batter rules. Drop boxes cut by tile seams. | SDBM 0.2 → 2.6 people per frame; roles 0/0/0/0 → 8/4/16/11; 239 → 347 ms per frame. |
+| Nov 28 | 549df1b | `directorlab detect`, a fast still-frame loop for detection tests. | Tooling. Baseline SDBM: 0.2 people per frame, no role right (4 "batters" were the umpire). |
+| Nov 27 | ca2e023 | First automatic roles (pitcher, catcher, umpire, batter, runners). | Starting point. |
+| Nov 27 | f1d4a4f | Debug view: always the wide camera, zoom crop as a rectangle, boxes around tracked people. | Tooling. |
 
-The biggest single jump was 757c45c. Vision's person detector finds almost nobody on a whole 1920×1080
+The biggest single jump was 0ffd308. Vision's person detector finds almost nobody on a whole 1920×1080
 frame, but crops about 0.4×0.5 of the frame work.
 
 ## Open questions
@@ -59,7 +60,7 @@ frame, but crops about 0.4×0.5 of the frame work.
   as 7.9 heights/s and be thrown away as a label jump (SDBM 11:29). Measure from the last real sighting instead.
 - [ ] Ending a play on the set-up depends on the batter being found at the plate; on cameras where the batter is
   hard to see, plays fall back to the 30 s limit.
-- [ ] Labels jump between people: the catcher who stood up became "batter" once the real batter ran off.
+- [ ] A catcher standing right in front of the camera (Tke 780) can still be labelled batter when their track is new.
 - [ ] Catcher is the weakest role (2–7 of 16 on most cameras); a catcher fully hidden behind the umpire
   isn't found by any crop.
 - [ ] With no batter at the plate, a standing catcher can be labelled batter (Tke 16:20).

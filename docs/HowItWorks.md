@@ -883,7 +883,9 @@ person's usual shape first, so they don't look crouched and their feet aren't ta
 **Memory.** Roles are kept per tracker id. Each frame, a remembered role survives unless the evidence keeps saying
 otherwise (this person computed as another role, or someone else computed as this role) for more than 10 frames.
 Only then does the role move. That's what keeps "batter" on the batter running to first, and moves it to the
-next batter when they step in. Each fixed role is held by one person at a time.
+next batter when they step in. And someone who has been the catcher or umpire for 2 s never becomes the batter or
+the pitcher: when the catcher stands up after a play, they're at the batter's depth and full size, but they're
+still the catcher. Each fixed role is held by one person at a time.
 
 The result is logged as `scene` in every analysis line (with whether the batter is at the plate and the pitcher on
 the mound), and DirectorLab draws it. The director uses it (4.15).
