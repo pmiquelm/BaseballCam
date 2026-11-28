@@ -185,7 +185,10 @@ final class RoleClassifier {
 
     private func learn(_ people: [PersonObservation], aspect: Double, runnerSpeed: Double) {
         guard !people.contains(where: { ($0.speed ?? 0) >= runnerSpeed }) else { return } // a play: don't learn
-        let still = people.filter { ($0.speed ?? .infinity) < 0.6 }
+        // Someone cut off by the side of the frame has an unknown size: no use for measuring the field. (A
+        // camera off to the side, zoomed on the batter with the catcher cut off, learns nothing, and the roles
+        // stay off rather than guess.)
+        let still = people.filter { ($0.speed ?? .infinity) < 0.6 && $0.box.minX > 0.005 && $0.box.maxX < 0.995 }
         guard let near = still.max(by: { $0.box.height < $1.box.height }), near.box.height > 0.03 else { return }
         // The umpire is the nearest of the plate group; the catcher and batter are at the plate just beyond
         // them. Someone alone (a coach or groundskeeper walking by) isn't the plate group.
@@ -200,10 +203,16 @@ final class RoleClassifier {
         // Home plate: in line with the umpire (they stand right behind it), at the depth of the people
         // beside them. The size of a standing person there (the batter) is the scale for everything else:
         // the umpire, nearer the camera, looks 1.2× to 2.5× bigger depending on how close the camera is.
-        let depth = partners.map { Double($0.feet.y) }.reduce(0, +) / Double(partners.count)
+        // The umpire, nearer the camera, looks clearly bigger than the others. If nobody does (no umpire
+        // behind the plate, as in some youth games, or a camera off to the side), the plate is simply
+        // where the group stands.
+        let umpireInView = h >= 1.1 * (partners.map { Double($0.box.height) }.max() ?? 0)
+        let group = umpireInView ? partners : partners + [near]
+        let depth = group.map { Double($0.feet.y) }.reduce(0, +) / Double(group.count)
+        let x = umpireInView ? Double(near.feet.x) : group.map { Double($0.feet.x) }.reduce(0, +) / Double(group.count)
         plateSamples += 1
-        Self.push(&plateHistory, (CGPoint(x: near.feet.x, y: CGFloat(depth)), plateHeight))
-        let standing = partners.filter { Double($0.box.height) / max(Double($0.box.width) * aspect, 1e-6) >= 1.8 }
+        Self.push(&plateHistory, (CGPoint(x: x, y: depth), plateHeight))
+        let standing = group.filter { Double($0.box.height) / max(Double($0.box.width) * aspect, 1e-6) >= 1.8 }
         if let tallest = standing.max(by: { $0.box.height < $1.box.height }) {
             Self.push(&heightHistory, (.zero, Double(tallest.box.height)))
         }
@@ -261,10 +270,12 @@ final class RoleClassifier {
             func dx(_ p: PersonObservation, _ x: CGFloat) -> Double { abs(Double(p.box.midX - x)) * aspect }
             func depth(_ p: PersonObservation) -> Double { Double(p.feet.y - plate.y) } // + = nearer the camera
 
-            // Umpire: right behind the plate, so nearer the camera than the plate and at least as big as a
-            // standing person there; the biggest such. Doesn't need a catcher to be found first.
+            // Umpire: right behind the plate, so nearer the camera and clearly bigger than a standing person
+            // at the plate; the biggest such. Doesn't need a catcher to be found first. Nobody that big:
+            // no umpire in view (youth games, a camera off to the side).
             let umpire = people.filter {
-                dx($0, plate.x) < 0.6 * S && Double($0.box.height) >= 0.85 * S && depth($0) > -0.15 * S && depth($0) < 3 * S
+                // Nearer the camera than the plate, so clearly bigger than a standing person there.
+                dx($0, plate.x) < 0.6 * S && Double($0.box.height) >= 1.1 * S && depth($0) > -0.15 * S && depth($0) < 3 * S
             }.max { a, b in a.box.height == b.box.height ? a.feet.y < b.feet.y : a.box.height < b.box.height }
             if let umpire { roles[umpire.id] = .umpire }
 

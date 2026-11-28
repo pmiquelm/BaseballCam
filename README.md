@@ -169,42 +169,53 @@ written in 10-second fragments, so a crash or dead battery loses at most the las
 
 ### Who is who (no setup)
 
-The analyzer also works out who each person is, with nothing to mark by hand (`RoleClassifier`):
+The analyzer also works out who each person is, with nothing to mark by hand (`RoleClassifier`). It's built to
+work from any camera behind the plate: low behind a backstop, high and far back, a wide-angle lens right behind
+the umpire, day or night.
 
-1. **It learns the field.** Between plays, when nobody is running, the biggest person standing still is in the group
-   at home plate (the catcher, umpire and batter are the people nearest the camera), so their feet are home plate.
-   The biggest other person standing still further up the frame, roughly in line with the plate, is the pitcher,
-   and their feet are the mound. Both are running averages over about 30 still frames, a few seconds of a game,
-   and keep adapting slowly.
-2. **It assigns roles.** At the plate: the crouched person nearest the plate is the catcher, the biggest one right
-   behind the catcher is the umpire, and the one standing beside the plate is the batter (hands held up together
-   helps). The person on the mound is the pitcher. Everyone else is a runner while running, otherwise a fielder.
-   *Crouched* and *hands up* come from Vision's body-pose detection (the knee angle and the wrists); without a
-   visible leg, a box about as wide as it is tall counts as crouched.
+1. **It learns the field.** Between plays, when nobody is running, the biggest person standing still with someone
+   beside them is the umpire, nearest the camera. Home plate is in line with them, at the depth of the people
+   beside them (catcher, batter). The height of a standing person there (the batter) is the yardstick for
+   everything else, so it doesn't matter whether the umpire looks 1.2× or 2.5× bigger. The biggest still person
+   well under half that size, above the plate and roughly in line with it, is the pitcher: their feet are the mound.
+   All of this is the median of the last 300 samples, so a wrong start (people on the field before the game) is
+   forgotten within a minute or so, and it starts again whenever most of the picture changes at once (the camera
+   was moved or bumped).
+2. **It assigns roles.** The umpire is the person behind the plate who looks clearly bigger than a batter there
+   (nobody that big: no umpire in view, as in some youth games). The catcher is in front of the umpire, crouched or
+   small for that depth (half hidden behind the umpire). The batter stands at the plate's depth, full size, beside
+   the catcher/umpire column, or clearly in front of the umpire when the camera is high. Never the only person in
+   the column: an unknown is better than a wrong batter. The person on the mound is the pitcher. Everyone else is a
+   runner while running, otherwise a fielder. *Crouched* and *hands up* come from Vision's body pose.
 3. **Roles stick to the person.** The tracker keeps an id per person, and the role stays with that id, so the batter
-   is still the batter while running to first. It moves to someone else only after about a second of consistent
-   disagreement, for example when the next batter steps in.
+   is still the batter while running to first. A catcher hidden behind the umpire is kept for up to 4 s.
 
-Roles are logged with every frame (`scene` in `analysis.jsonl`: plate, mound, who's there, the batter's speed).
-**The director doesn't use them to switch yet.** The next step is to try the batter running as a ball-in-play
-trigger, and to ignore the pitcher, catcher and umpire's movement between pitches. Turn it off in Settings
-(*Identify players*) to skip the body-pose analysis.
+Roles are logged with every frame (`scene` in `analysis.jsonl`) and the director uses them (below). Turn them off
+in Settings (*Identify players*) to skip the body-pose analysis and the role-based switching.
 
 `FrameAnalyzer` runs on wide-camera frames, throttled to 10 per second, off the capture thread:
 
 - **Motion:** frame-differencing on a 96×54 luma grid. The top 20% of the frame (sky, stands) is ignored.
   A change in overall brightness (auto-exposure, a cloud) is removed first. If more than half the frame changes at
   once, it's the camera (shake, an exposure or focus jump), not a play, and the director ignores that frame.
-- **People:** Vision `VNDetectHumanRectanglesRequest`, plus a tracker that follows each person from frame to frame
-  and measures their speed over about 0.4 s, in **body heights per second** (their own box height). That means the
-  same near the plate and in the outfield: walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5. Running counts from 1.5.
+- **People:** Vision `VNDetectHumanRectanglesRequest`. Vision shrinks its input, so on a whole 16:9 frame it misses
+  most players; it runs on two overlapping halves instead, plus a crop around the plate and one around the mound
+  once they're learned. A body pose that no box explains also counts as a person. A tracker follows each person
+  from frame to frame (on their predicted position) and measures their speed over about 0.4 s, in **body heights
+  per second** (their own box height). That means the same near the plate and in the outfield: walking ≈ 0.8,
+  jogging ≈ 1.7, sprinting ≈ 4.5. Running counts from 1.5.
 - **Tele motion:** the same differencing on the zoom camera. It's logged but not used for decisions yet.
 
 `DirectorEngine` is a two-state machine:
 
 - **resting → action (switch to Wide):** wide-camera motion stays above *N ×* the learned calm baseline over a
-  big enough area, or at least two people are running, for 0.5 s.
-- **action → resting (switch to Zoom):** things stay calm for 3 s, and the wide shot has lasted at least 5 s.
+  big enough area, or at least two people are running, for 0.5 s; or the batter runs for 0.3 s right after a pitch.
+- **action → resting (switch to Zoom):** things stay calm for 3 s, or the pitcher is back on the mound and a batter
+  in the box, both still, for 1.5 s; and the wide shot has lasted at least 5 s.
+- **A ball in play needs a pitch:** when the pitcher and batter haven't been set up in the last 12 s (a mound visit,
+  a pitching change, between innings, warm-up pitches with nobody batting), motion and runners need twice the
+  evidence. This only applies while the roles are reliable (the full set-up seen in the last 2.5 minutes);
+  otherwise the director goes by motion and runners alone.
 - **Baseline:** the 60th percentile of motion while resting, over a rolling 45 s window, so it adapts to wind, flags and crowd movement.
 - **Anti-flicker:** there are at least 2 s between any two cuts.
 - **Dropouts:** a gap of up to 0.3 s, such as Vision losing a runner for a frame, doesn't restart the trigger or calm
@@ -358,6 +369,18 @@ Tools/directorlab config > my-director.json     # all settings, to edit
 It works the same on a real recording folder from the app, which uses the real `tele.mov` instead of a crop:
 `Tools/directorlab retune ~/Downloads/2026-04-12_10-03-22 --set settleHold=4 --render`.
 When you find good values, enter them in the app's Settings, or change the defaults in `DirectorConfig`.
+
+**Checking who is who: `detect`.** To work on people detection and roles, look at stills instead of a video.
+`detect` analyses only sampled moments (each with the 2 s before it, so the tracker and roles behave as in the
+app) and writes, per moment, the frame with boxes, roles, stick figures and the learned plate and mound, a zoomed
+crop of the plate area, contact sheets of 12, `detect.json` and a summary (people per frame, roles found,
+analysis time per frame):
+
+```bash
+Tools/directorlab detect game.mov --start 600 --duration 600 --every 10     # every 10 s
+Tools/directorlab detect game.mov --times 612.4,640,10:41 --save-frames      # exact moments, keep the raw frames
+Tools/directorlab detect game.mov --times-file my-test-moments.txt --warmup 6
+```
 
 **Upload-quality edit for YouTube.** A live stream's saved copy is only as good as what got streamed, and YouTube
 can't replace the file of an existing video. For the good version, export the edit from the full-quality recordings

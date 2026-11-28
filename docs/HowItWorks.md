@@ -404,15 +404,35 @@ doesn't use it yet. It's there for future tuning (for example, "the batter swung
 ### 4.3 Finding people who run: Vision + `PersonTracker`
 
 Motion alone can't tell a sprinting runner from a flag in the wind. So the analyzer also runs Apple's
-`VNDetectHumanRectanglesRequest` on the wide frame. It returns a **bounding box** for each person, in normalised
-coordinates (0…1 across and up the frame). Boxes with confidence below 0.3, or whose centre is in the ignored top
-band, are dropped.
+`VNDetectHumanRectanglesRequest`. It returns a **bounding box** for each person, in normalised coordinates
+(0…1 across and up the frame).
+
+**Where to look.** Vision shrinks whatever it's given to a small square before looking. On a whole 1920×1080 frame
+that makes players so small that it often finds nobody at all, even the umpire filling a third of the frame. On a
+crop of the same frame it finds them. So the analyzer runs it on crops (`personTiles`, `plateZoom`):
+
+- two **halves** of the frame that overlap by 10%. A person on the seam is cut by one half's inner edge; that
+  partial box is dropped, because the other half sees them whole;
+- once home plate is learned (4.14), a **plate crop** about 2.6 batter-heights tall around it;
+- a **mound crop** about six pitcher-heights tall on the learned mound. Before the mound is learned, the line above
+  the plate is scanned at three scales, one crop per frame, because how small the pitcher looks next to the batter
+  depends on the lens and how far back the camera is (about 1/3 from behind a backstop, 1/10 with a wide-angle
+  lens right behind the umpire).
+
+Boxes from all crops are merged with **non-maximum suppression**: of two boxes that are mostly the same person,
+the more confident one stays. A small box inside a big one is kept (the pitcher can stand "inside" the batter's
+box from this angle). Body pose runs on the plate crop, and a pose that no box explains becomes a person too.
+Boxes below `personMinConfidence` (0.3), or whose centre is in the ignored top band, are dropped.
+
+Crops are cheaper than the whole frame, but there are more of them: on an Intel Mac the analysis went from about
+240 to 370 ms per frame.
 
 Boxes don't come with identities: Vision doesn't say "this is the same person as last frame". `PersonTracker`
-keeps a short **track** per person and matches boxes to tracks one to one, closest pairs first:
+keeps a short **track** per person and matches boxes to tracks one to one, closest pairs first, against where each
+track *should* be now (its last position plus its velocity over the last 0.4 s):
 
 ```swift
-// every (track, box) pair that could be the same person, closest first
+// every (track, box) pair that could be the same person, closest to the prediction first
 pairs.sort { $0.distance < $1.distance }
 for p in pairs where !trackTaken.contains(p.track) && !boxTaken.contains(p.box) {
     // this box continues this track; each track and each box is used once
@@ -420,8 +440,11 @@ for p in pairs where !trackTaken.contains(p.track) && !boxTaken.contains(p.box) 
 ```
 
 A pair is only allowed if the box is a similar size (within a factor of 2) and no further away than the person
-could have run since the track was last seen. A box with no match starts a new track. A track with no box survives
-0.4 s, so Vision missing someone for a frame or two doesn't lose them.
+could have run since the track was last seen. A box with no match starts a new track. A track with no box
+**coasts** for 0.8 s, so Vision missing someone for a few frames doesn't lose them. A still person whose last box is
+mostly covered by a much bigger one (the crouched catcher behind the umpire) is *hidden*, not gone, and coasts for
+up to 4 s. Coasting people are passed on to the roles at their last box. If most of the picture changes at once
+(the camera was moved, or the video cut), all tracks are dropped.
 
 **Speed is measured in body heights per second**, using the person's own box height:
 
@@ -433,7 +456,8 @@ return hypot(last.x - first.x, last.y - first.y) / (last.t - first.t) / meanHeig
 Why not frame-widths? Perspective. From behind home plate, an outfielder is tiny and a runner near the plate is
 big. A sprinting outfielder crosses only a sliver of the frame per second, while a catcher standing up moves a lot
 of pixels. Dividing by the person's own height cancels that out: walking is about 0.8, jogging about 1.7,
-sprinting about 4.5, near or far. Anyone at **1.5** or more (`runnerSpeed`) counts as a **mover**.
+sprinting about 4.5, near or far. Anyone at **1.5** or more (`runnerSpeed`) counts as a **mover**, except someone
+far bigger than a batter at the plate (`nearCameraFactor`): they're walking past right in front of the camera.
 
 Speed is measured over the track's last **0.4 s**, not from one frame to the next, and only once a track has at
 least 0.25 s of history. Vision's boxes jitter by a few pixels from frame to frame. On a small, distant player,
@@ -767,39 +791,55 @@ what makes offline retuning possible.
 ### 4.14 Who is who: `RoleClassifier`
 
 The analyzer also labels each tracked person as pitcher, catcher, umpire, batter, runner or fielder, without any
-setup. A fixed camera behind home plate makes this mostly a question of *where* someone is, plus a little body pose.
+setup. From a camera behind home plate this is mostly a question of *where* someone is and *how big* they look,
+plus a little body pose. It has to work from very different cameras: low behind a backstop, high and far back,
+a wide-angle lens right behind the umpire, or off to one side. So nothing is measured in pixels or frame
+fractions; everything is relative to a size learned from the game itself.
+
+**The yardstick.** The umpire's size isn't a good one: they look 1.2× a batter's size from a camera far back, and
+2.5× from right behind them. The height of a **standing person at the plate** (the batter) is. Everything below is
+in units of that height, `S`.
 
 **Learning the field.** Only frames where nobody is running are used:
 
 ```swift
-let still = people.filter { ($0.speed ?? .infinity) < 0.6 }          // standing still, speed known
-guard let near = still.max(by: { $0.box.height < $1.box.height })      // biggest = nearest the camera
-plate = blend(plate, near.feet, max(1 / n, 0.01))                       // running average of their feet
+let still = people.filter { ($0.speed ?? .infinity) < 0.6 }      // standing still, speed known
+guard let near = still.max(by: { $0.box.height < $1.box.height })  // biggest = nearest the camera
+let partners = still.filter { /* beside `near`, within about a body height */ }
 ```
 
-The catcher, umpire and batter are the people nearest the camera, so the biggest still box is one of them, and its
-feet are close enough to home plate. For the mound, the classifier takes the biggest other still person who is
-clearly further up the frame and roughly in line with the plate (smaller than 0.65 × the plate group's height,
-within 0.35 frame-heights to either side). The pitcher is nearer the camera than the infielders behind them, so
-they're the biggest of those. Both averages start as a plain mean and settle to a slow 1% per frame, so they adapt
-over a game but a wrong frame barely moves them. Roles start once each has 10 samples; the overlay calls them
-learned at 30.
+Someone alone (a coach or groundskeeper) isn't the plate group, so a sample needs partners. If `near` looks clearly
+bigger than the partners (1.1×), they're the umpire, and home plate is in line with them at the depth of the
+partners' feet. If not, there's no umpire in view (some youth games, a camera off to the side), and home plate is
+where the group stands. `S` is the height of the tallest standing partner. The mound is the feet of the biggest still
+person who is well under half of `S` (much further away; a batter is about `S`), above the plate and roughly in line
+with it. All of these are the **median of the last 300 samples**: a wrong frame doesn't move them, and a wrong start
+(the field crew before the game, warm-ups) is forgotten within a minute or so of play. When most of the picture
+changes at once (the camera was moved or bumped, or the video cut), everything is learned again. Roles start once
+each has 10 samples; the overlay calls them learned at 30.
 
-**Body pose.** `VNDetectHumanBodyPoseRequest` runs on the same frame as the person boxes. Each pose goes to the box
-that contains most of its joints. Two things are read from it:
+**Body pose.** `VNDetectHumanBodyPoseRequest` runs on the plate crop. Each pose goes to the box that contains most
+of its joints. Two things are read from it:
 
 - the **knee angle** (hip–knee–ankle, with x scaled by the frame's aspect so the angle is true to life). Below
-  115° is crouched: the catcher, and often the umpire.
+  115° is crouched: the catcher, and often the umpire. Without a visible leg, a box about as wide as it is tall
+  counts as crouched;
 - **hands high**: both wrists together and above mid-chest, as in a batting stance or the pitcher's set.
 
-**Assigning roles in a frame.** The *plate group* is everyone whose feet are within 1.1 plate-group heights of
-home plate and who is at least 0.45 × that height (nearby, not a distant fielder seen in line with the plate):
+A box cut off by the bottom of the frame (the umpire, with the camera right behind them) is extended to a standing
+person's usual shape first, so they don't look crouched and their feet aren't taken as the frame's edge.
 
-- **Catcher:** the crouched one nearest the plate.
-- **Umpire:** behind the catcher, so nearer the camera. Horizontally close to the catcher, feet at or below theirs,
-  the biggest such box.
-- **Batter:** of the rest, standing, the one with the best "hands up + standing beside the plate" score.
-- **Pitcher:** the person whose feet are within 1.2 body heights of the mound.
+**Assigning roles in a frame:**
+
+- **Umpire:** in line with the plate, nearer the camera, and clearly bigger than a batter there (at least 1.1 `S`);
+  the biggest such. It doesn't need a catcher to be found first.
+- **Catcher:** in the umpire's column, at the plate's depth, in front of the umpire, and crouched or small for that
+  depth (under 0.8 `S`: half hidden behind the umpire).
+- **Batter:** standing at the plate's depth, full size for it (0.82 to 1.5 `S`; a catcher's crouch is at most about
+  0.75), beside the catcher/umpire column, or clearly in front of the umpire (from a high camera they line up).
+  Never the only person in the column: an unknown is better than a wrong batter.
+- **Pitcher:** the person whose feet are within 1.2 body heights of the mound, and not much bigger than the pitcher
+  usually looks.
 - Everyone else: **runner** while running, otherwise **fielder**.
 
 **Memory.** Roles are kept per tracker id. Each frame, a remembered role survives unless the evidence keeps saying
@@ -807,19 +847,45 @@ otherwise (this person computed as another role, or someone else computed as thi
 Only then does the role move. That's what keeps "batter" on the batter running to first, and moves it to the
 next batter when they step in. Each fixed role is held by one person at a time.
 
-The result is logged as `scene` in every analysis line, and DirectorLab draws it. The director doesn't use it to
-switch yet.
+The result is logged as `scene` in every analysis line (with whether the batter is at the plate and the pitcher on
+the mound), and DirectorLab draws it. The director uses it (4.15).
 
-**Where it struggles:** the catcher, umpire and batter overlap from this angle, and Vision sometimes merges two of
-them into one box or loses one behind the netting. A coach standing in the plate area can be taken for the batter.
-The pitcher and runners are the most reliable.
+**How it was tested.** `directorlab detect` (Part 13) on sampled moments from six videos: a night game under lights
+from low behind a backstop, a daytime game from high and far back with a pre-game crew and cutaways, a wide-angle
+camera clamped right behind the umpire, a handheld camera at dusk, a fixed fisheye security camera, and a youth game
+filmed from off to the side with no umpire behind the plate.
 
-### 4.15 Known weaknesses
+**Where it struggles:** a catcher fully hidden behind the umpire for a long time; a catcher standing up between
+pitches can be taken for the batter; a camera that pans and zooms (the learned plate goes stale until relearned).
+
+### 4.15 Using the roles: `GameContext`
+
+The director's motion and runner triggers can't tell a play from everything else that moves on a ball field. The
+roles can, with one idea: **a ball in play needs a pitch**, and a pitch needs a pitcher on the mound and a batter at
+the plate. `GameContext` turns each frame's `scene` into three things for the director:
+
+- **Pitch likely:** the set-up (pitcher on the mound and a batter at the plate, in 3 of the last 5 frames) was seen
+  within `pitchContextWindow` (12 s). Otherwise, motion must be `offPitchFactor` (2×) above its trigger and twice as
+  many people must be running before the director calls it a play. That's what stops cuts to wide on a mound visit,
+  a pitching change, the teams swapping between innings, warm-up pitches with nobody batting, or a timeout.
+- **Batter running:** the batter faster than `runnerSpeed` for `batterRunHold` (0.3 s) right after a pitch is the
+  clearest sign of a ball in play, and it fires before whole-frame motion does (reason `ballInPlay:batter`).
+- **Settled:** after a play, the pitcher back on the mound and a batter in the box, both still, for
+  `setReturnHold` (1.5 s), ends it (reason `deadBall:set`), even while fielders and runners are still jogging back
+  and the motion never quite calms down.
+
+Roles can be wrong or missing, so all of this only applies while they're **reliable**: the plate and mound are
+learned, and the full set-up has been seen within `contextReliableWindow` (150 s). On a camera angle where the
+roles don't work, or early in a game, the director works exactly as before, from motion and runners. `useRoles`
+turns it off. The overlay's status panel says what the context is on every frame.
+
+### 4.16 Known weaknesses
 
 This is a rule-based director, not a trained model. Expect:
 
-- **False triggers** that last longer than the veto window: a coach walking slowly to the mound, warm-up throws
-  between innings, players jogging on and off the field.
+- **False triggers** that last longer than the veto window when the roles aren't reliable: a coach walking slowly
+  to the mound, warm-up throws between innings, players jogging on and off the field (4.15 handles these when the
+  roles work).
 - **Late cuts back** after long plays with lots of walking at the end.
 - **Missed plays** where little moves: a bunt, or a pop-up caught by the catcher.
 
@@ -1234,6 +1300,14 @@ runs on the phone.
   shows a ±10 s timeline of shots, cuts, vetoes and signals. `--live-timing` uses
   `detectedAt` instead of `t`, to show what a zero-delay stream would have looked like.
 - After a crash, `export` rebuilds the cuts from `switches.jsonl`, applying the `"veto"` lines.
+- **`detect`** is the fast loop for people detection and roles. It decodes only sampled moments (`--every`,
+  `--times`, `--times-file`), feeds the analyzer the 2 s of analysed frames before each one (`--warmup`), so the
+  tracker and role memory are warm as in the app, and keeps one analyzer across all moments in time order, so the
+  learned plate and mound build up as over a game. For each moment it draws the same scene as the overlay
+  (`OverlayPainter.sceneImage`) on the frame and saves it, plus a zoomed plate crop, contact sheets of 12, a
+  `detect.json` with every box (confidence and which detector found it) and role, and a summary: people per frame,
+  how often each role is found, and the analyzer's time per frame. It exists because a person can't watch hours of
+  video to judge a change, but can look at a contact sheet in seconds.
 
 ---
 
@@ -1276,6 +1350,17 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `vetoWindow` | 1.5 s | how long after a cut to wide a veto is still possible (0 = off) |
 | `vetoCalmHold` | 0.5 s | calm this long inside the window to veto |
 | `globalChangeFraction` | 0.5 | more than this share of the picture changing at once is the camera, not a play: frame ignored (1 = off) |
+| `identifyRoles` | on | work out who is who (4.14); adds body pose |
+| `personMinConfidence` | 0.3 | person boxes below this confidence are dropped |
+| `personTiles` | on | detect people on two halves of the frame instead of the whole frame (4.3) |
+| `plateZoom` | on | also detect on crops around the learned plate and mound (4.3) |
+| `useRoles` | on | let the roles steer the director (4.15) |
+| `pitchContextWindow` | 12 s | a play needs a pitch set-up seen within this long |
+| `offPitchFactor` | 2 | with no pitch set up recently, motion and runners need this many times the evidence |
+| `contextReliableWindow` | 150 s | the roles count as reliable while the set-up was seen within this long |
+| `batterRunHold` | 0.3 s | the batter running this long right after a pitch starts a play |
+| `setReturnHold` | 1.5 s | pitcher and batter set and still this long ends a play |
+| `nearCameraFactor` | 3 | someone this many batter-heights tall is in front of the camera: not a runner |
 | `restingCamera` | tele | the shot between plays |
 
 Rules of thumb for tuning:
