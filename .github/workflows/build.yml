@@ -46,6 +46,7 @@ jobs:
             -destination 'generic/platform=iOS' -configuration Release \
             -clonedSourcePackagesDirPath .build/spm \
             -archivePath .build/BaseballCam.xcarchive \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|ARCHIVE (SUCCEEDED|FAILED)" || true
           if ! grep -q "ARCHIVE SUCCEEDED" build-ios.log; then
@@ -67,6 +68,49 @@ jobs:
           path: .build/ipa/BaseballCam.ipa
           retention-days: 30
           compression-level: 0
+
+      # Signs the same archive with Apple's cloud-managed distribution certificate and uploads it.
+      # Runs on merges to main and manual runs, not on pull requests. Needs the repository secrets
+      # ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (an App Store Connect team API key with Admin access).
+      # The build number is "<run number>.<attempt>", so every run and re-run gets a new one.
+      - name: Upload to TestFlight
+        if: github.event_name != 'pull_request'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -o pipefail
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::App Store Connect API key secrets are missing (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8)."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>YOUR_TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath .build/BaseballCam.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath .build/testflight \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee build-testflight.log
+          rm -f "$KEY"
+          grep -q "EXPORT SUCCEEDED" build-testflight.log
 
       - name: Build DirectorLab (macOS tool)
         run: |
