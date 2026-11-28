@@ -8,6 +8,13 @@ full-length videos plus the switch data, and can stream the auto-switched feed t
 For a step-by-step explanation of how everything works, from the basics up to the auto-switching rules, see
 **[docs/HowItWorks.md](docs/HowItWorks.md)**.
 
+## Install with TestFlight
+
+Every merge to `main` (and every manual run of the **Build** workflow) is signed in CI and uploaded to TestFlight.
+After Apple finishes processing it (usually 5–15 minutes), the TestFlight app on the iPhone offers the update.
+Signing uses an App Store Connect team API key with Admin access, stored as the repository secrets `ASC_KEY_ID`,
+`ASC_ISSUER_ID` and `ASC_KEY_P8`. Team `J9HGJW87YJ`, bundle ID `com.pmiquelm.baseballcam`.
+
 ## Install without a Mac (free)
 
 Every CI run produces **BaseballCam.ipa**. Install it with SideStore and a free Apple ID. A computer is needed only

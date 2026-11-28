@@ -1,6 +1,6 @@
 name: BaseballCam
 options:
-  bundleIdPrefix: com.example.baseballcam
+  bundleIdPrefix: com.pmiquelm
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -14,7 +14,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    DEVELOPMENT_TEAM: "" # set your Apple team ID here, or pick it in Xcode > Signing & Capabilities
+    DEVELOPMENT_TEAM: J9HGJW87YJ
 
 targets:
   BaseballCam:
@@ -29,7 +29,9 @@ targets:
         product: RTMPHaishinKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.baseballcam.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.pmiquelm.baseballcam
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1" # CI overrides this with the run number
         PRODUCT_NAME: BaseballCam
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
