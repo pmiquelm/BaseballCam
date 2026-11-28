@@ -439,6 +439,9 @@ does the login itself. The protocol was worked out from the official Android app
    **Use SC-… as my radar**. That also turns on **Use radar**.
 4. Test it: throw a ball past the radar (or tap **Start measuring**). The speed appears under the buttons.
 
+The main screen shows the radar's state under the stream status: green *Radar connected · battery 80%*, yellow
+while connecting, red *Radar not connected* (tap it to look for the radar again). Check it before the first pitch.
+
 After that, the app looks for the radar every time it starts, and again whenever the connection drops, so you just
 switch the radar on. For games, use the radar's **Constant-on** mode (hold MODE until the screen shows `Con`), so it
 measures every pitch without a button press. Run it from a USB power pack: AAA batteries won't last a game.
@@ -473,7 +476,7 @@ python3 Tools/ble_decode.py ble-2026-03-01_14-02-11.jsonl
 The script tries every characteristic, byte offset, number format and scale (tenths, km/h, m/s, …) against your logged
 speeds. It prints the settings to enter: speed characteristic, format, offset, scale and, if needed, a packet prefix.
 
-**3. Enter the settings** in Settings › Radar decoder and turn on **Use radar**. The explorer's
+**3. Enter the settings** in Settings › Pitch radar › *Radar decoder* and turn on **Use radar**. The explorer's
 *Decoded with current settings* box confirms it works.
 
 **If nothing changes when the radar measures,** the radar probably waits for a "start" command or a login from its
@@ -529,7 +532,7 @@ From there:
 ## Known limitations and things to test
 
 - **Format "Max":** the phone tries each 16:9 format, best first (resolution × fps, up to 4K60), and keeps the first one
-  whose multi-cam `hardwareCost` is ≤ 1. Check **Settings › Device** to see what it picked. If you see frame drops or
+  whose multi-cam `hardwareCost` is ≤ 1. Check **Settings › Device info** to see what it picked. If you see frame drops or
   "HOT", switch to 1080p60 or 1080p30.
 - **Storage:** 4K30 on both cameras is roughly 25–30 GB per hour. Settings shows an estimate and the free space.
 - **Heat and battery:** two cameras, three encoders and Vision running for 2–3 hours in the sun is a lot.

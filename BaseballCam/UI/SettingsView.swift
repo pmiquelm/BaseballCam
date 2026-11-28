@@ -1,26 +1,89 @@
 import SwiftUI
 
+/// Settings: one row per area, each opening its own page.
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form {
-                streamSection
-                cameraSection
-                StorageSettingsSection(storage: model.storage)
-                directorSection
-                RadarSettingsSection()
-                infoSection
+            List {
+                Section {
+                    row(.cameras, value: model.settings.cameraSetup.label)
+                    row(.storage, value: model.settings.recordToDrive ? "External drive" : "iPhone")
+                    row(.stream, value: model.settings.stream.streamKey.isEmpty ? "Not set up" : "\(model.settings.stream.height)p")
+                    row(.radar, value: model.settings.radar.enabled ? (model.settings.radar.deviceName.isEmpty ? "On" : model.settings.radar.deviceName) : "Off")
+                    row(.director, value: model.configuration?.single == nil ? "Auto switching" : "Off (one camera)")
+                }
+                Section {
+                    row(.device, value: model.configuration?.format.description ?? "")
+                }
             }
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsPage.self) { SettingsPageView(page: $0) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
         .onAppear { OrientationLock.set([.landscapeRight, .portrait]) }
         .onDisappear { OrientationLock.set(.landscapeRight) }
+    }
+
+    private func row(_ page: SettingsPage, value: String) -> some View {
+        NavigationLink(value: page) {
+            LabeledContent {
+                Text(value).lineLimit(1)
+            } label: {
+                Label(page.title, systemImage: page.icon)
+            }
+        }
+    }
+}
+
+enum SettingsPage: Hashable, CaseIterable {
+    case cameras, storage, stream, radar, director, device
+
+    var title: String {
+        switch self {
+        case .cameras: return "Cameras"
+        case .storage: return "Recording location"
+        case .stream: return "YouTube live"
+        case .radar: return "Pitch radar"
+        case .director: return "Auto director"
+        case .device: return "Device info"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cameras: return "camera"
+        case .storage: return "externaldrive"
+        case .stream: return "antenna.radiowaves.left.and.right"
+        case .radar: return "speedometer"
+        case .director: return "wand.and.stars"
+        case .device: return "info.circle"
+        }
+    }
+}
+
+/// One settings page. Its own view (not a closure in SettingsView), so it updates live.
+struct SettingsPageView: View {
+    @EnvironmentObject var model: AppModel
+    let page: SettingsPage
+
+    var body: some View {
+        Form {
+            switch page {
+            case .cameras: cameraSection
+            case .storage: StorageSettingsSection(storage: model.storage)
+            case .stream: streamSection
+            case .radar: RadarSettingsSection()
+            case .director: directorSection
+            case .device: infoSection
+            }
+        }
+        .navigationTitle(page.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - Stream

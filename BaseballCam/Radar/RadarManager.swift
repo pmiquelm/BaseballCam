@@ -134,6 +134,8 @@ final class RadarManager: NSObject, ObservableObject {
     @Published private(set) var lastSpeed: (speed: Double, unit: SpeedUnit, date: Date)?
     /// Smart Coach status, e.g. "Battery 80% · measuring".
     @Published private(set) var detail = ""
+    /// Smart Coach battery level (percent), once it has reported one.
+    @Published private(set) var battery: Int?
 
     var settings = RadarSettings() {
         didSet {
@@ -351,6 +353,7 @@ final class RadarManager: NSObject, ObservableObject {
                 lastMessage = Data(m)
                 log(kind: "decrypted", service: SmartCoach.serviceUUID, char: SmartCoach.notifyUUID, hex: lastMessage.hexString)
             case .status(let measuring, let battery, let usb):
+                self.battery = battery
                 var parts = ["Battery \(battery)%"]
                 if usb { parts.append("USB power") }
                 if let measuring { parts.append(measuring ? "measuring" : "idle") }
@@ -372,6 +375,7 @@ final class RadarManager: NSObject, ObservableObject {
     }
 
     private func endSession() {
+        battery = nil
         heartbeat?.invalidate()
         heartbeat = nil
         loginTimeout?.cancel()
