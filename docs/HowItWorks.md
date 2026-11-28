@@ -912,6 +912,12 @@ the plate. `GameContext` turns each frame's `scene` into three things for the di
   doesn't count. If the batter's feet move more than 5 batter heights a second (twice a sprint), the label has
   jumped onto someone else: running is ignored for half a second, and a jump away from the plate also restarts
   the clock.
+- **Pitcher fielding:** the pitcher sprinting off the mound (faster than `runnerSpeed`, starting within 1.5 s of
+  standing on it) for `pitcherRunHold` (0.5 s) right after a pitch starts a play too (reason `ballInPlay:pitcher`).
+  That's a bunt, a comebacker or the pitcher covering first, and it works even when the batter was hidden behind
+  the umpire and catcher and never found. Between pitches a pitcher walks; one jogging off after the third out
+  has walked off the mound first. Turn it off with `pitcherFielding`. On five test videos it added two real plays
+  the other rules missed and no false ones.
 - **Settled:** after a play, the pitcher back on the mound and a batter in the box, both still, for
   `setReturnHold` (1.5 s), ends it (reason `deadBall:set`), even while fielders and runners are still jogging back
   and the motion never quite calms down.
@@ -1410,6 +1416,8 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `offPitchFactor` | 2 | with no pitch set up recently, motion and runners need this many times the evidence |
 | `contextReliableWindow` | 150 s | the roles count as reliable while the set-up was seen within this long |
 | `batterRunHold` | 0.3 s | the batter running this long right after a pitch starts a play |
+| `pitcherFielding` | on | the pitcher sprinting off the mound right after a pitch starts a play |
+| `pitcherRunHold` | 0.5 s | how long that sprint must last |
 | `setReturnHold` | 1.5 s | pitcher and batter set and still this long ends a play |
 | `nearCameraFactor` | 3 | someone this many batter-heights tall is in front of the camera: not a runner |
 | `roleVeto` | on | the hindsight veto also fires when the pitcher and batter stayed set and nobody runs (4.10) |

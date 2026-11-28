@@ -90,6 +90,10 @@ struct DirectorConfig: Codable, Equatable {
     var contextReliableWindow: Double = 150
     /// The batter running this long right after a pitch starts a play.
     var batterRunHold: Double = 0.3
+    /// The pitcher sprinting off the mound for `pitcherRunHold` seconds right after a pitch (fielding a bunt
+    /// or comebacker, covering first) starts a play, even with the batter hidden.
+    var pitcherFielding: Bool = true
+    var pitcherRunHold: Double = 0.5
     /// After a play, the pitcher and batter set and still for this long ends it (even with fielders
     /// still jogging back).
     var setReturnHold: Double = 1.5
@@ -145,6 +149,8 @@ extension DirectorConfig {
         load(.offPitchFactor, &offPitchFactor)
         load(.contextReliableWindow, &contextReliableWindow)
         load(.batterRunHold, &batterRunHold)
+        load(.pitcherFielding, &pitcherFielding)
+        load(.pitcherRunHold, &pitcherRunHold)
         load(.setReturnHold, &setReturnHold)
         load(.nearCameraFactor, &nearCameraFactor)
         load(.roleVeto, &roleVeto)
@@ -220,6 +226,8 @@ struct DirectorTrace: Codable {
     var pitchLikely: Bool? = nil
     /// The batter has been running this long (seconds).
     var batterRunningFor: Double? = nil
+    /// The pitcher has been sprinting off the mound this long (seconds).
+    var pitcherRunningFor: Double? = nil
 }
 
 /// State machine that turns per-frame features into camera switches.
@@ -300,6 +308,8 @@ final class DirectorEngine {
             && f.wideActiveFraction >= config.actionActiveFraction * factor
         let runnersHot = !ignored && Double(f.movers) >= Double(config.actionMovers) * factor
         let batterHot = !ignored && game.reliable && game.pitchLikely && game.batterRunningFor != nil
+        let pitcherHot = !ignored && game.reliable && game.pitchLikely
+            && (game.pitcherRunningFor ?? 0) + 1e-6 >= config.pitcherRunHold
         let isHot = motionHot || runnersHot
         let isCalm = !ignored && ratio <= config.calmMotionRatio && f.movers == 0
 
@@ -311,6 +321,7 @@ final class DirectorEngine {
             trace.context = Self.describe(game, config: config)
             trace.pitchLikely = game.reliable && game.pitchLikely
             trace.batterRunningFor = game.batterRunningFor
+            trace.pitcherRunningFor = game.pitcherRunningFor
         }
         let tolerance = config.dropoutTolerance
 
@@ -326,6 +337,12 @@ final class DirectorEngine {
                     trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
                 } else {
                     decision = startAction(at: t, since: t - running, reason: "ballInPlay:batter", confidence: 0.95)
+                }
+            } else if pitcherHot, let running = game.pitcherRunningFor {
+                if !canSwitch {
+                    trace.blocker = String(format: "min shot length %.1f / %.1f s", t - lastSwitch, config.minShotDuration)
+                } else {
+                    decision = startAction(at: t, since: t - running, reason: "ballInPlay:pitcher", confidence: 0.9)
                 }
             } else if let since = hot.since {
                 trace.hotFor = t - since
@@ -423,6 +440,7 @@ final class DirectorEngine {
                                        : "roles: set-up not seen for a while, using motion and runners only"
         }
         if let run = g.batterRunningFor { return String(format: "BATTER RUNNING %.1f s", run) }
+        if let run = g.pitcherRunningFor { return String(format: "PITCHER FIELDING %.1f s", run) }
         if g.pitchLikely, let s = g.sinceSetup {
             if let settled = g.settledFor { return String(format: "pitcher and batter set %.1f s", settled) }
             return String(format: "pitch set up %.0f s ago: a play is possible", s)

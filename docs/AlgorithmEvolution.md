@@ -36,6 +36,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Date | Commit | Change | Effect on tests |
 | --- | --- | --- | --- |
+| Nov 28 | (this commit) | Pitcher fielding: the pitcher sprinting off the mound for 0.5 s right after a pitch starts a play, even when the batter is hidden. | SDBM +1 real play (11:29.7, a hit with the batter hidden behind umpire and catcher); UZQ +1 real play (38:15.8). keR0, Tke, edR unchanged; no false cuts. The SDBM play returns after 3 s while the batter is still running: the runner is lost (blurred, dark), see open questions. |
 | Nov 28 | 2cf8fad | Detect people in the zoom camera's picture too; the zoom's place in the wide frame is learned from people seen in both. Optional `wideTileEvery` searches the wide frame only every Nth frame. | SDBM pitcher 10 → 15. Other cameras equal or better. Every 3rd frame: about 25% less Mac time (1600 → 1200 ms). 4K far cam: same roles at 40% less time (1097 → 641 ms). Calibration converges from a wrong guess to within 0.3% (position) and 3% (scale). Every-3rd made one SDBM cut 1.7 s late, so it stays off. |
 | Nov 28 | 9e4230e | Role-aware hindsight veto: undo a cut if the pitcher and batter stay set and nobody runs. | 7 false cuts removed (Tke 3, edR 2, UZQ 1, plus one between batters); no real play lost. SDBM, keR0 unchanged. |
 | Nov 28 | fd640f1 | Batter must be ≥ 0.8 batter heights from the plate to count as running; feet moving > 5 heights/s are a label jump, not a sprint. | keR0 false play at 21:26 removed; real play at 23:47.6 kept. SDBM unchanged. |
@@ -53,6 +54,9 @@ frame, but crops about 0.4×0.5 of the frame work.
 
 - [ ] Why did `wideTileEvery=3` delay the SDBM 9:13.3 cut to 9:15.0? Suspected: a missed set-up, so the
   stricter off-pitch rule applied. Answer this before turning it on to save phone time.
+- [ ] Speed is measured against a guessed (coasted) position after a person is hidden, so a real sprint can read
+  as 7.9 heights/s and be thrown away as a label jump (SDBM 11:29). Measure from the last real sighting instead.
+- [ ] Labels jump between people: the catcher who stood up became "batter" once the real batter ran off.
 - [ ] Catcher is the weakest role (2–7 of 16 on most cameras); a catcher fully hidden behind the umpire
   isn't found by any crop.
 - [ ] With no batter at the plate, a standing catcher can be labelled batter (Tke 16:20).

@@ -50,6 +50,11 @@ func explainSwitch(_ event: SwitchEvent?, camera: CameraRole, line: AnalysisLine
         var detail = String(format: "The batter ran (faster than %.1f body heights/s) for %.1f s right after a pitch", config.runnerSpeed, run)
         if let speed = f?.scene?.batterSpeed { detail += String(format: " · %.1f body h/s", speed) }
         return ("BALL IN PLAY: BATTER RUNNING", detail)
+    case "ballInPlay:pitcher":
+        let run = why?.pitcherRunningFor ?? config.pitcherRunHold
+        var detail = String(format: "The pitcher sprinted off the mound (faster than %.1f body heights/s) for %.1f s right after a pitch", config.runnerSpeed, run)
+        if let speed = f?.scene?.pitcherSpeed { detail += String(format: " · %.1f body h/s", speed) }
+        return ("BALL IN PLAY: PITCHER FIELDING", detail)
     case "deadBall:set":
         var detail = String(format: "Pitcher on the mound and a batter at the plate, both still, for %.1f s", config.setReturnHold)
         if let play = why?.playFor { detail += String(format: " · the play lasted %.0f s", play) }
@@ -76,6 +81,7 @@ func vetoedWhat(_ reason: String) -> String {
     case "ballInPlay:runners": return "\"players running\""
     case "ballInPlay:motion": return "\"burst of motion\""
     case "ballInPlay:batter": return "\"batter running\""
+    case "ballInPlay:pitcher": return "\"pitcher fielding\""
     default: return "\"\(reason)\""
     }
 }

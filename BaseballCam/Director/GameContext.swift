@@ -21,6 +21,8 @@ struct GameContext {
     private var lastBatterDistance: (d: Double, t: Double)?
     private var batterGlitchUntil = -Double.infinity
     private var settled = Run()
+    private var pitcherRun = Run()
+    private var pitcherOnMoundAt = -Double.infinity
 
     struct Reading {
         /// The context can be trusted on this footage.
@@ -33,6 +35,8 @@ struct GameContext {
         var batterRunningFor: Double?
         /// Pitcher on the mound and batter at the plate, both still, for this long (seconds).
         var settledFor: Double?
+        /// The pitcher has been sprinting off the mound for this long (seconds), nil if not.
+        var pitcherRunningFor: Double? = nil
     }
 
     mutating func update(_ f: FrameFeatures, config: DirectorConfig) -> Reading {
@@ -71,6 +75,17 @@ struct GameContext {
         let running = s.batter && (s.batterSpeed ?? 0) >= config.runnerSpeed
             && (s.batterFromPlate ?? .infinity) >= 0.8 && t >= batterGlitchUntil
         batterRun.update(on: running, at: t, tolerance: config.dropoutTolerance)
+        // The pitcher sprinting off the mound right after a pitch is fielding the ball: a bunt, a comebacker,
+        // covering first. It counts even when the batter is hidden behind the umpire and catcher. The sprint
+        // must start within moments of standing on the mound: walking around between pitches is slow, and a
+        // pitcher jogging off after the third out has walked off the mound first. More than 5 heights a second
+        // is the label landing on someone else.
+        if s.pitcher && (s.pitcherOnMound ?? false) { pitcherOnMoundAt = t }
+        if t < pitcherOnMoundAt { pitcherOnMoundAt = -.infinity }
+        let pitcherSpeed = s.pitcher ? (s.pitcherSpeed ?? 0) : 0
+        let sprinting = pitcherSpeed >= config.runnerSpeed && pitcherSpeed <= 5
+            && (pitcherRun.since != nil || t - pitcherOnMoundAt <= 1.5)
+        pitcherRun.update(on: config.pitcherFielding && sprinting, at: t, tolerance: config.dropoutTolerance)
         let still = setup && (s.pitcherSpeed ?? 0) < 0.6 && (s.batterSpeed ?? 0) < 0.6
         settled.update(on: still, at: t, tolerance: config.dropoutTolerance)
 
@@ -78,7 +93,8 @@ struct GameContext {
                        pitchLikely: (since ?? .infinity) <= config.pitchContextWindow,
                        sinceSetup: since,
                        batterRunningFor: batterRun.since.map { t - $0 },
-                       settledFor: settled.since.map { t - $0 })
+                       settledFor: settled.since.map { t - $0 },
+                       pitcherRunningFor: pitcherRun.since.map { t - $0 })
     }
 
     mutating func reset() { self = GameContext() }
