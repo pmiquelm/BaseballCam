@@ -17,6 +17,10 @@ enum Detect {
         /// Plate crop, normalised, top-left origin. nil = around the learned plate.
         var crop: CGRect?
         var saveFrames = false
+        /// Simulated zoom camera, cut from the video at full resolution (see LabCameras).
+        var fakeTele: FakeTele?
+        /// The analyser's starting estimate of where the zoom picture sits (default: the fake rect).
+        var teleNominal: CGRect?
     }
 
     struct Sample: Codable {
@@ -31,6 +35,9 @@ enum Detect {
         var boxes: [PersonBox]
         /// Mean analyzer time per frame over the warm-up (ms).
         var msPerFrame: Double
+        /// Where the analyser thinks the zoom picture is (x, y, w, h, top-left origin) and from how many matches.
+        var tele: [Double]? = nil
+        var teleSamples: Int? = nil
     }
 
     static func run(video: VideoSequence, config: DirectorConfig, options: Options, out: URL) async throws {
@@ -40,6 +47,7 @@ enum Detect {
         }
         let analyzer = FrameAnalyzer(config: config)
         analyzer.recordBoxes = true
+        analyzer.teleNominal = options.teleNominal ?? options.fakeTele?.rect
         let renderer = AnalysisRenderer()
         let ci = CIContext(options: [.cacheIntermediates: false])
         let interval = 1.0 / config.analysisFPS
@@ -54,7 +62,8 @@ enum Detect {
         for (n, t) in times.enumerated() {
             // Overlapping warm-ups (dense sampling): continue from where the last one ended.
             let from = max(0, max(t - options.warmup, lastEnd + interval / 2))
-            let source = try await SegmentedSource.open(video, start: from, length: t - from + interval / 2)
+            let source = try await SegmentedSource.open(video, start: from, length: t - from + interval / 2,
+                                                        maxWidth: options.fakeTele != nil ? LabCameras.sourceWidth : LabCameras.wideWidth)
             var lastAnalysis = -Double.infinity
             var last: (t: Double, image: CIImage, features: FrameFeatures)?
             var sampleTime = 0.0, sampleFrames = 0
@@ -62,12 +71,16 @@ enum Detect {
                 guard frame.t - lastAnalysis >= interval - 0.001, frame.t <= t + 0.001 else { continue }
                 lastAnalysis = frame.t
                 autoreleasepool {
-                    guard let pb = renderer.pixelBuffer(from: frame.image) else { return }
+                    let cameras = LabCameras.split(frame.image, fake: options.fakeTele)
                     let start = CFAbsoluteTimeGetCurrent()
+                    if let tele = cameras.tele, let tpb = renderer.pixelBuffer(from: tele) {
+                        analyzer.updateTeleMotion(tpb, time: frame.t)
+                    }
+                    guard let pb = renderer.pixelBuffer(from: cameras.wide) else { return }
                     let f = analyzer.analyzeWideFrame(pb, time: frame.t)
                     let dt = CFAbsoluteTimeGetCurrent() - start
                     sampleTime += dt; sampleFrames += 1
-                    last = (frame.t, frame.image, f)
+                    last = (frame.t, cameras.wide, f)
                 }
             }
             lastEnd = t
@@ -106,7 +119,8 @@ enum Detect {
             let inPlate = boxes.filter { crop.contains(CGPoint(x: $0.x + $0.w / 2, y: $0.y + $0.h / 2)) }.count
             samples.append(Sample(t: last.t, people: boxes.count, plateGroup: inPlate, roles: roles,
                                   plate: last.features.scene?.plate, mound: last.features.scene?.mound, crop: crop, boxes: boxes,
-                                  msPerFrame: sampleFrames > 0 ? (sampleTime / Double(sampleFrames) * 1000).rounded() : 0))
+                                  msPerFrame: sampleFrames > 0 ? (sampleTime / Double(sampleFrames) * 1000).rounded() : 0,
+                                  tele: last.features.teleRegion, teleSamples: last.features.teleSamples))
             FileHandle.standardError.write("\rDetecting \(n + 1)/\(times.count)   ".data(using: .utf8)!)
         }
         FileHandle.standardError.write("\n".data(using: .utf8)!)

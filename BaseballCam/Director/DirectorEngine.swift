@@ -68,6 +68,13 @@ struct DirectorConfig: Codable, Equatable {
     /// Once home plate is learned, also detect people on a crop around the plate (batter, catcher,
     /// umpire; body pose runs there too) and one around the mound (the pitcher).
     var plateZoom: Bool = true
+    /// Also detect people in the zoom camera's picture (sharper and bigger there), placed in the wide frame;
+    /// the plate and mound crops are skipped while the zoom picture covers them.
+    var teleDetect: Bool = true
+    /// Detect on the two halves of the wide frame only every this many analysed frames (1 = every frame).
+    /// The tracker carries people through the frames in between; the plate, mound and zoom picture still
+    /// run every frame.
+    var wideTileEvery: Int = 1
 
     /// Use the player roles to direct (see GameContext): the batter running starts a play, motion away
     /// from a pitch needs stronger evidence, and the pitcher and batter set again ends a play. Falls
@@ -131,6 +138,8 @@ extension DirectorConfig {
         load(.personMinConfidence, &personMinConfidence)
         load(.personTiles, &personTiles)
         load(.plateZoom, &plateZoom)
+        load(.teleDetect, &teleDetect)
+        load(.wideTileEvery, &wideTileEvery)
         load(.useRoles, &useRoles)
         load(.pitchContextWindow, &pitchContextWindow)
         load(.offPitchFactor, &offPitchFactor)

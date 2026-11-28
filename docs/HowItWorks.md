@@ -427,6 +427,36 @@ Boxes below `personMinConfidence` (0.3), or whose centre is in the ignored top b
 Crops are cheaper than the whole frame, but there are more of them: on an Intel Mac the analysis went from about
 240 to 370 ms per frame.
 
+**The zoom camera helps (`teleDetect`, `TeleView`).** The phone already films the zoom shot. Seen from behind the
+plate it usually frames the mound, where people are smallest in the wide frame. So people are detected on the
+zoom camera's latest frame too and placed in the wide frame. Where the mound (or plate) crop is inside the zoom
+picture, that crop is skipped: one detection instead of two, on a sharper picture.
+
+Placing them needs to know where the zoom picture sits in the wide one. Both lenses point the same way, so the
+app starts from a centred rectangle sized from the lenses' fields of view and the zoom settings
+(`TeleView.nominalRegion`, set by `AppModel` at camera setup and on every zoom change). That's only approximate:
+the lenses are a centimetre or two apart and not perfectly parallel. `TeleView` corrects it from people seen by
+both cameras at the same moment:
+
+- a person in the zoom picture is matched to a wide-frame box (from the halves, plate or mound crop) in about the
+  same place, of about the same size **and shape**. A box around two people standing together is wider and its
+  centre sits between them, which used to pull the estimate sideways; only unambiguous matches count;
+- where that person's centre is in each picture says where the zoom picture is, and their height (and the distance
+  between two people) says how big it is. Medians over the last 60 keep a bad match from moving it.
+
+**Until 10 people have been matched, the zoom picture's boxes aren't used** (they could land beside the right
+person and become phantom players), and the crops run as without it. So a zoom camera framed somewhere useless,
+or a wrong starting estimate, costs one detection per frame and nothing else. In DirectorLab, from a starting
+guess shifted by 3% of the frame and 10% too small, it found the true position to within 0.3% and the size to
+within 3% in about ten seconds of play.
+
+**Fewer wide-frame passes (`wideTileEvery`).** The two halves can run only every Nth analysed frame; the tracker
+carries people through the frames in between, while the plate crop, mound crop and zoom picture still run every
+frame. With the zoom camera and `wideTileEvery = 3`, detection costs about 3.7 Vision requests per frame instead
+of 5. On five test videos (1080p, zoom picture simulated) the roles were found as often or more (the pitcher on
+one night game went from 10 to 16 of 16), at about 25% less analysis time. It's off (1) by default until its effect
+on the director has been checked.
+
 Boxes don't come with identities: Vision doesn't say "this is the same person as last frame". `PersonTracker`
 keeps a short **track** per person and matches boxes to tracks one to one, closest pairs first, against where each
 track *should* be now (its last position plus its velocity over the last 0.4 s):
@@ -1296,7 +1326,11 @@ runs on the phone.
   }
   ```
 
-  With only a single video, the zoom shot is simulated by cropping (`--fake-tele`).
+  With only a single video, the zoom shot is simulated by cropping (`--fake-tele`). In `analyze` and `detect` the
+  analyser gets that zoom picture too, cut from the video at full resolution, so a 4K video gives it real extra
+  detail (the wide frame is scaled down to 1080p, as the app records it). `--tele-nominal` gives the analyser a
+  different starting guess of where it is, to check `TeleView` finds the right place (logged as
+  `features.teleRegion`). A recording from the app uses its real `tele.mov` and the lens ratio in `session.json`.
 - **`retune`** skips the video entirely and replays a saved `analysis.jsonl` through a new `DirectorEngine` with
   different settings. A whole game takes seconds, which is what makes tuning thresholds practical.
 - **`--render` / `export`** build the switched video from the full-quality files and the switch list: a debug
@@ -1366,6 +1400,8 @@ All are in `DirectorConfig` and can be changed in Settings or with `directorlab 
 | `personMinConfidence` | 0.3 | person boxes below this confidence are dropped |
 | `personTiles` | on | detect people on two halves of the frame instead of the whole frame (4.3) |
 | `plateZoom` | on | also detect on crops around the learned plate and mound (4.3) |
+| `teleDetect` | on | also detect people in the zoom camera's picture, once its place in the wide frame is learned (4.3) |
+| `wideTileEvery` | 1 | detect on the wide frame's two halves only every this many analysed frames (4.3) |
 | `useRoles` | on | let the roles steer the director (4.15) |
 | `pitchContextWindow` | 12 s | a play needs a pitch set-up seen within this long |
 | `offPitchFactor` | 2 | with no pitch set up recently, motion and runners need this many times the evidence |

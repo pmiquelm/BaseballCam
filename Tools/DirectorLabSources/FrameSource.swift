@@ -227,3 +227,32 @@ struct LabError: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
+
+/// What the phone's two cameras would give the analyser, made from one video.
+enum LabCameras {
+    /// The wide camera's frame width (the app records and analyses 1080p).
+    static let wideWidth: CGFloat = 1920
+    /// Read sources this wide when faking the zoom camera, so its picture has real detail (4K).
+    static let sourceWidth: CGFloat = 3840
+
+    /// The wide frame (at most `wideWidth` wide) and, with a fake zoom camera, its picture cut from the
+    /// full-resolution frame at the same size: from a 4K video, a crop a quarter wide has twice the wide
+    /// frame's detail, like a real zoom lens; from a 1080p one it has none extra.
+    static func split(_ full: CIImage, fake: FakeTele?) -> (wide: CIImage, tele: CIImage?) {
+        let e = full.extent
+        let s = min(1, wideWidth / e.width)
+        let wide = full.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY).scaledBy(x: s, y: s))
+        let size = CGSize(width: (e.width * s).rounded(), height: (e.height * s).rounded())
+        let wideOut = wide.cropped(to: CGRect(origin: .zero, size: size))
+        return (wideOut, fake.map { $0.image(from: full, outputSize: size) })
+    }
+
+    /// The zoom picture's rough place from a recording's session.json (lens field-of-view ratio; assumes
+    /// no extra digital zoom), as the app's starting estimate.
+    static func nominalFromSession(_ folder: URL) -> CGRect? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("session.json")),
+              let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ratio = info["opticalZoomRatio"] as? Double else { return nil }
+        return TeleView.nominalRegion(opticalRatio: ratio, wideZoom: 1, teleZoom: 1)
+    }
+}

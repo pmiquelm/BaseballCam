@@ -33,6 +33,10 @@ struct FrameFeatures: Codable {
     /// Learned home plate and mound, and which roles are on the field (see RoleClassifier).
     /// nil when role identification is off, and in recordings from older versions.
     var scene: SceneFeatures? = nil
+    /// Where the zoom picture is estimated to sit in the wide frame (x, y, w, h, top-left origin) and how many
+    /// people have been matched to learn it. Logged with `recordBoxes`; nil otherwise and in older files.
+    var teleRegion: [Double]? = nil
+    var teleSamples: Int? = nil
 }
 
 /// One detected person, for DirectorLab's debug overlay.
@@ -55,7 +59,8 @@ struct PersonBox: Codable {
     /// Detector confidence (0...1); nil in older files.
     var conf: Double? = nil
     /// Which detector found the person: "rect" (human rectangles), "pose" (body pose only),
-    /// "zoom" (second pass on the plate area); nil in older files.
+    /// "zoom" (second pass on the plate area or mound), "tele" (the zoom camera's picture),
+    /// "track" (not seen this frame, carried by the tracker); nil in older files.
     var src: String? = nil
 }
 
@@ -276,6 +281,18 @@ final class FrameAnalyzer {
     private var lastWideAnalysis: Double = 0
     private var lastTeleAnalysis: Double = 0
     private var latestTeleMotion: Double = 0
+    /// The newest zoom-camera frame and its time, for person detection (only while `teleDetect` is on).
+    private var latestTele: (buffer: CVPixelBuffer, time: Double?)?
+    private var teleView = TeleView()
+    private var wideFrames = 0
+
+    /// Where the zoom picture sits in the wide frame, roughly (top-left origin, see
+    /// `TeleView.nominalRegion`); nil when unknown, which turns zoom-picture detection off.
+    var teleNominal: CGRect? {
+        get { lock.lock(); defer { lock.unlock() }; return pendingTeleNominal }
+        set { lock.lock(); pendingTeleNominal = newValue; lock.unlock() }
+    }
+    private var pendingTeleNominal: CGRect?
 
     var config: DirectorConfig
     /// Also log every person box (`FrameFeatures.personBoxes`). DirectorLab turns this on for its
@@ -313,7 +330,7 @@ final class FrameAnalyzer {
         }
 
         if role == .tele {
-            queue.async { self.updateTeleMotion(pixelBuffer) }
+            queue.async { self.updateTeleMotion(pixelBuffer, time: t) }
             return
         }
 
@@ -326,6 +343,7 @@ final class FrameAnalyzer {
 
     func reset() {
         queue.async {
+            self.latestTele = nil
             self.wideGrid.reset()
             self.teleGrid.reset()
             self.tracker.reset()
@@ -335,10 +353,14 @@ final class FrameAnalyzer {
 
     // MARK: - Synchronous API (also used by the DirectorLab Mac tool to replay video files)
 
-    /// Updates the tele motion value that the next wide analysis reports.
-    func updateTeleMotion(_ pixelBuffer: CVPixelBuffer) {
+    /// Updates the tele motion value that the next wide analysis reports, and keeps the frame for
+    /// person detection.
+    func updateTeleMotion(_ pixelBuffer: CVPixelBuffer, time: Double? = nil) {
         let motion = teleGrid.update(with: pixelBuffer).motion
-        lock.lock(); latestTeleMotion = motion; lock.unlock()
+        lock.lock()
+        latestTeleMotion = motion
+        latestTele = config.teleDetect ? (pixelBuffer, time) : nil
+        lock.unlock()
     }
 
     /// Analyses one wide frame (NV12 / 420f pixel buffer, upright) and returns its features.
@@ -362,29 +384,82 @@ final class FrameAnalyzer {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let top = 1 - config.ignoreTopFraction
         var detections: [Detection] = []
+        wideFrames += 1
+        let tilesNow = (wideFrames - 1) % max(config.wideTileEvery, 1) == 0
         if config.personTiles {
-            // Someone on the seam is cut by one half's inner edge; the other half sees them whole.
-            detections += detectPeople(in: image, region: CGRect(x: 0, y: 0, width: 0.55, height: top), source: "rect")
-                .filter { $0.box.maxX < 0.545 }
-            detections += detectPeople(in: image, region: CGRect(x: 0.45, y: 0, width: 0.55, height: top), source: "rect")
-                .filter { $0.box.minX > 0.455 }
+            if tilesNow {
+                // Someone on the seam is cut by one half's inner edge; the other half sees them whole.
+                detections += detectPeople(in: image, region: CGRect(x: 0, y: 0, width: 0.55, height: top), source: "rect")
+                    .filter { $0.box.maxX < 0.545 }
+                detections += detectPeople(in: image, region: CGRect(x: 0.45, y: 0, width: 0.55, height: top), source: "rect")
+                    .filter { $0.box.minX > 0.455 }
+            }
         } else {
             detections += detectPeople(in: image, region: unit, source: "rect")
         }
+
+        // The zoom camera: the same people bigger and sharper (usually the mound and the pitcher, seen from
+        // behind the plate). Its boxes are placed in the wide frame where TeleView says its picture sits.
+        lock.lock(); let tele = latestTele; teleView.nominal = pendingTeleNominal; lock.unlock()
+        var teleRegion: CGRect?
+        var teleImage: CIImage?
+        var teleFound: [Detection] = []
+        var teleEstimate: CGRect?
+        if config.teleDetect, let tele, let region = teleView.region {
+            let img = CIImage(cvPixelBuffer: tele.buffer)
+            teleFound = detectPeople(in: img, region: unit, source: "tele", mapTo: region)
+            teleEstimate = region
+            // Until people seen by both cameras have confirmed where the zoom picture is, its boxes could land
+            // on the wrong person: it only learns, and the crops below run as without it.
+            if teleView.isLearned {
+                // People cut by the zoom picture's edge: the wide camera sees them whole.
+                let inside = region.insetBy(dx: 0.005 * region.width, dy: 0.005 * region.height)
+                detections += teleFound.filter { inside.contains($0.box) }
+                teleRegion = region
+                teleImage = img
+            }
+        }
+        /// Most of `crop` is inside the zoom picture, which shows it in more detail.
+        func shownByTele(_ crop: CGRect, _ fraction: Double) -> Bool {
+            guard let teleRegion else { return false }
+            let i = crop.intersection(teleRegion)
+            return !i.isNull && Double(i.width * i.height) >= fraction * Double(crop.width * crop.height)
+        }
+
         var poseRegion = unit
+        var poseImage = image
+        var poseCrop = unit
         if config.plateZoom, let zoom = plateZoomRegion(aspect: aspect) {
-            detections += detectPeople(in: image, region: zoom, source: "zoom")
-            poseRegion = zoom
-            if let mound = moundZoomRegion(aspect: aspect) {
+            if let teleRegion, let teleImage, shownByTele(zoom, 0.9) {
+                poseImage = teleImage
+                poseRegion = teleRegion
+            } else {
+                detections += detectPeople(in: image, region: zoom, source: "zoom")
+                poseRegion = zoom
+                poseCrop = zoom
+            }
+            // The pitcher's patch (from just above their head to their feet, a stride either side) inside
+            // the zoom picture: the mound crop adds nothing.
+            let pitcherInTele: Bool = {
+                guard let m = roles.mound, roles.moundSamples >= 10, roles.moundHeight > 0 else { return false }
+                let h = roles.moundHeight, w = h / aspect
+                return shownByTele(CGRect(x: Double(m.x) - w, y: 1 - Double(m.y) - 0.1 * h, width: 2 * w, height: 1.4 * h), 0.99)
+            }()
+            if !pitcherInTele, let mound = moundZoomRegion(aspect: aspect), !shownByTele(mound, 0.6) {
                 detections += detectPeople(in: image, region: mound, source: "zoom")
             }
+        }
+        // Where the zoom picture is, from people both cameras saw at the same moment (they move).
+        if let tele, let region = teleEstimate, abs((tele.time ?? time) - time) < 0.04 {
+            teleView.learn(tele: teleFound.map { Self.fromFrame($0.box, to: region) },
+                           wide: detections.filter { $0.source == "rect" || $0.source == "zoom" }.map(\.box))
         }
         detections = Self.suppressOverlaps(detections
             .filter { $0.confidence >= config.personMinConfidence && $0.box.midY < top })
 
         var poses: [BodyPose] = []
         if config.identifyRoles {
-            poses = detectPoses(in: image, region: poseRegion, aspect: aspect)
+            poses = detectPoses(in: poseImage, crop: poseImage === image ? poseCrop : unit, mapTo: poseRegion, aspect: aspect)
             // A body pose nobody's box explains is a person the box detector missed.
             for pose in poses where !Self.explained(pose, by: detections.map(\.box)) {
                 // Only where no box is already: a pose spread over two people would duplicate them.
@@ -451,7 +526,11 @@ final class FrameAnalyzer {
             brightnessShift: grid.brightnessShift,
             globalChange: grid.activeFraction > config.globalChangeFraction,
             personBoxes: personBoxes,
-            scene: scene
+            scene: scene,
+            teleRegion: recordBoxes ? teleRegion.map { r in
+                [r.minX, 1 - r.maxY, r.width, r.height].map { (Double($0) * 10_000).rounded() / 10_000 }
+            } : nil,
+            teleSamples: recordBoxes && teleRegion != nil ? teleView.samples : nil
         )
         return features
     }
@@ -462,7 +541,7 @@ final class FrameAnalyzer {
         /// Vision-normalised (origin bottom-left), whole frame.
         var box: CGRect
         var confidence: Double
-        /// "rect", "zoom" or "pose" (see PersonBox.src).
+        /// "rect", "zoom", "tele" or "pose" (see PersonBox.src).
         var source: String
     }
 
@@ -480,18 +559,26 @@ final class FrameAnalyzer {
                width: b.width * region.width, height: b.height * region.height)
     }
 
-    private func detectPeople(in image: CIImage, region: CGRect, source: String) -> [Detection] {
+    /// From frame-normalised to region-normalised (both bottom-left origin).
+    private static func fromFrame(_ b: CGRect, to region: CGRect) -> CGRect {
+        CGRect(x: (b.minX - region.minX) / region.width, y: (b.minY - region.minY) / region.height,
+               width: b.width / region.width, height: b.height / region.height)
+    }
+
+    /// People in `region` of `image`, as wide-frame boxes. `mapTo` is where that region sits in the wide
+    /// frame: the region itself for a crop of the wide frame, TeleView's estimate for the zoom picture.
+    private func detectPeople(in image: CIImage, region: CGRect, source: String, mapTo: CGRect? = nil) -> [Detection] {
         let handler = VNImageRequestHandler(ciImage: Self.crop(image, to: region), orientation: .up, options: [:])
         guard (try? handler.perform([humanRequest])) != nil else { return [] } // failure = nobody
         return (humanRequest.results ?? []).map {
-            Detection(box: Self.toFrame($0.boundingBox, from: region), confidence: Double($0.confidence), source: source)
+            Detection(box: Self.toFrame($0.boundingBox, from: mapTo ?? region), confidence: Double($0.confidence), source: source)
         }
     }
 
-    private func detectPoses(in image: CIImage, region: CGRect, aspect: Double) -> [BodyPose] {
-        let handler = VNImageRequestHandler(ciImage: Self.crop(image, to: region), orientation: .up, options: [:])
+    private func detectPoses(in image: CIImage, crop: CGRect, mapTo: CGRect, aspect: Double) -> [BodyPose] {
+        let handler = VNImageRequestHandler(ciImage: Self.crop(image, to: crop), orientation: .up, options: [:])
         guard (try? handler.perform([poseRequest])) != nil else { return [] }
-        return (poseRequest.results ?? []).compactMap { Self.bodyPose($0, region: region, aspect: aspect) }
+        return (poseRequest.results ?? []).compactMap { Self.bodyPose($0, region: mapTo, aspect: aspect) }
     }
 
     /// A ~4:3 crop (Vision-normalised) centred on a point given top-left-normalised, `height` tall.

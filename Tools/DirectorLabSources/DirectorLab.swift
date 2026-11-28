@@ -59,7 +59,12 @@ OPTIONS
   --tele <file>           The real zoom-camera video (same timeline as the wide one)
   --fake-tele x,y,w,h     Simulate the zoom camera by cropping the wide video. The rect is
                           normalised with a top-left origin. Default 0.375,0.3,0.25,0.25
-                          (the middle quarter, slightly high: the mound seen from behind the plate)
+                          (the middle quarter, slightly high: the mound seen from behind the plate).
+                          analyze/detect: the analyser also gets this zoom picture, cut from the
+                          video at full resolution (a 4K video gives it real extra detail)
+  --tele-nominal x,y,w,h  analyze/detect: the analyser's starting guess of where the zoom picture sits
+                          (default: the --fake-tele rect, or from session.json). Give a wrong one to
+                          check it corrects itself (features.teleRegion in analysis.jsonl)
   --render                Also render program.mov, the debug view: always the wide camera (what the
                           director watches), the zoom shot as a rectangle, boxes around people,
                           and an overlay explaining every cut. Add --no-overlay for the switched video
@@ -83,7 +88,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--video",
+        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup"]
         while !args.isEmpty {
@@ -359,13 +364,19 @@ func run() async throws {
         let start = try args.double("--start") ?? 0
         let length = try args.double("--duration")
 
-        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length)
+        let fake = try args.options["--fake-tele"].map(FakeTele.init(parsing:))
+        let wide = try await SegmentedSource.open(wideSequence, start: start, length: length,
+                                                  maxWidth: fake != nil ? LabCameras.sourceWidth : LabCameras.wideWidth)
         var tele: SyncedSource?
-        if let t = args.options["--tele"].map({ singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }) ?? inputs.tele {
+        if fake == nil, let t = args.options["--tele"].map({ singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }) ?? inputs.tele {
             tele = SyncedSource(try await SegmentedSource.open(t, start: start, length: length))
         }
+        let nominal = try args.options["--tele-nominal"].map { try FakeTele(parsing: $0).rect }
+            ?? fake?.rect ?? (tele != nil ? LabCameras.nominalFromSession(inputs.base) : nil)
         print("Analysing \(wide.url.lastPathComponent) (\(Int(wide.size.width))x\(Int(wide.size.height)) @ \(Int(wide.fps)) fps, \(timecode(wide.duration)))")
-        let result = Replay.analyze(wide: wide, tele: tele, config: config, progress: progressBar("Analysing"))
+        if let fake { print("Fake zoom camera: \(fake.rect), analyser starts from \(nominal ?? fake.rect)") }
+        let result = Replay.analyze(wide: wide, tele: tele, fakeTele: fake, teleNominal: nominal, config: config,
+                                    progress: progressBar("Analysing"))
         FileHandle.standardError.write("\n".data(using: .utf8)!)
         try write(result, config: config, to: folder)
         try await renderIfRequested(args, inputs: inputs, result: result, config: config, folder: folder)
@@ -467,6 +478,8 @@ func run() async throws {
         options.warmup = try args.double("--warmup") ?? 2
         options.saveFrames = args.flags.contains("--save-frames")
         if let c = args.options["--crop"] { options.crop = try FakeTele(parsing: c).rect }
+        options.fakeTele = try args.options["--fake-tele"].map(FakeTele.init(parsing:))
+        options.teleNominal = try args.options["--tele-nominal"].map { try FakeTele(parsing: $0).rect }
         let folder = args.options["--out"] != nil ? try outputFolder(args, inputs: inputs)
             : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
         print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")

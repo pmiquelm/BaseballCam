@@ -303,6 +303,11 @@ Adjust the crop with `--fake-tele x,y,w,h` (normalised, top-left origin) until i
 Tools/directorlab analyze game.mov --start 600 --duration 300 --render --fake-tele 0.4,0.32,0.2,0.2
 ```
 
+In `analyze` and `detect`, the analyser also gets that simulated zoom picture, as the app gets the real one (it
+finds people there too). It's cut from the video at full resolution, so from a 4K video it has real extra detail,
+like a zoom lens. `--tele-nominal x,y,w,h` starts the analyser from a deliberately wrong guess of where the zoom
+picture is, to check it finds the right place (see How It Works 4.3).
+
 `--start` and `--duration` let you iterate on one inning instead of the whole game. x and y are the crop's top-left
 corner, w and h its size, all as fractions of the frame: raise x to move right, raise y to move down, and keep w = h.
 `program.mov` draws the crop as a rectangle on the wide shot, so you can see straight away whether it frames them.
