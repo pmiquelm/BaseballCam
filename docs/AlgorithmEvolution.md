@@ -58,8 +58,13 @@ frame, but crops about 0.4×0.5 of the frame work.
 
 ## Open questions
 
-- [ ] Why did `wideTileEvery=3` delay the SDBM 9:13.3 cut to 9:15.0? Suspected: a missed set-up, so the
-  stricter off-pitch rule applied. Answer this before turning it on to save phone time.
+- [ ] `wideTileEvery=3` isn't safe yet. Full analyses of all five games: searching the wide frame every 3rd frame
+  missed real plays (UZQ 38:15.8, keR0 23:47.6) and cut SDBM 9:13.3 1.7 s late. An adaptive version (every frame
+  while motion was 2× its usual level or someone ran, and for 3 s after) brought those back with the old tracker,
+  but after 5937f36 it still missed UZQ 38:15.8 and 39:00.3 and keR0 23:47.6. The misses start before the motion:
+  roles found only by the wide pass (pitcher, batter-runner) flicker between pitches. Not committed.
+- [ ] A walk looks like a hit: the batter jogs to first (keR0 23:11.9, a 2 s cut). Telling them apart needs to
+  know whether the ball was hit (bat contact, fielders moving) or a slower jog.
 - [ ] Speed is measured against a guessed (coasted) position after a person is hidden, so a real sprint can read
   as 7.9 heights/s and be thrown away as a label jump (SDBM 11:29). Measure from the last real sighting instead.
 - [ ] Ending a play on the set-up depends on the batter being found at the plate; on cameras where the batter is
