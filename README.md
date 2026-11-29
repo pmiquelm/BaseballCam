@@ -11,11 +11,35 @@ to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolutio
 
 ## Install with TestFlight
 
-Every merge to `main` (and every manual run of the **Build** workflow) is signed in CI and uploaded to TestFlight.
-After Apple finishes processing it (usually 5–15 minutes), the TestFlight app on the iPhone offers the update.
-Signing uses an App Store Connect team API key with Admin access, stored as the repository secrets `ASC_KEY_ID`,
-`ASC_ISSUER_ID` and `ASC_KEY_P8`, plus `APPLE_TEAM_ID` (the 10-character Team ID from the Apple Developer site,
-Membership details). Bundle ID `com.pmiquelm.baseballcam`.
+Every pull request and every merge to `main` is signed in CI and uploaded to TestFlight (see
+[How changes ship](#how-changes-ship)). After Apple finishes processing it (usually 5–15 minutes), the TestFlight
+app on the iPhone offers the update. Signing uses an App Store Connect team API key with Admin access, stored as the
+repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8`, plus `APPLE_TEAM_ID` (the 10-character Team ID
+from the Apple Developer site, Membership details). Bundle ID `com.pmiquelm.baseballcam`.
+
+## How changes ship
+
+Every change is tried on the phone before it reaches `main`.
+
+1. **Work on a branch and open a pull request.** Nothing is pushed straight to `main`.
+2. **Every push to the pull request is built, checked, and uploaded to TestFlight.** A newer push cancels the
+   older run, so only the latest commit is uploaded. Documentation-only changes don't build.
+3. **Try it on the phone.** In the TestFlight app, the build's *What to Test* says where it came from:
+   `PR #12: <title>`, the branch and commit, and "Not on main yet". If something's wrong, push a fix to the same
+   pull request and a new build follows.
+4. **When it works, merge the pull request** (a merge commit, so commit ids stay valid). The merge builds and
+   uploads once more, labelled `main`, so the phone ends up on `main` again.
+
+Build numbers are the UTC time of the run, `YYMMDD.HHMM.SS` (e.g. `261129.1532.7`), so they always go up
+whichever branch they come from. To change the version people see, edit `MARKETING_VERSION` in a pull request.
+TestFlight builds expire after 90 days; **Actions → Build → Run workflow** on `main` makes a fresh one.
+
+**One-time settings** (only the repo owner can change them):
+- App Store Connect → the app → TestFlight → your internal group → turn on **Automatic Distribution**, so every
+  upload reaches the phone without adding it by hand.
+- GitHub → Settings → Branches → **Add branch ruleset** for `main`: *Require a pull request before merging*
+  (0 approvals) and *Require status checks to pass* (the `build` check). Under Settings → General, tick
+  **Automatically delete head branches**.
 
 ## Install without a Mac (free)
 
@@ -38,8 +62,8 @@ In Xcode, open **BaseballCam target › Signing & Capabilities**, choose your Te
 the bundle identifier if it's taken. Then build to your phone. Xcode fetches
 [HaishinKit](https://github.com/HaishinKit/HaishinKit.swift) (RTMP streaming) via Swift Package Manager.
 
-**CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app (unsigned) and DirectorLab on every push and
-pull request on a macOS runner. It also runs DirectorLab end to end on a generated test video, checks the Smart Coach
+**CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app and DirectorLab for every pull request and
+merge to `main` on a macOS runner, and uploads the app to TestFlight. It also runs DirectorLab end to end on a generated test video, checks the Smart Coach
 login against test vectors, and tests `ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
 
 ## Using it
