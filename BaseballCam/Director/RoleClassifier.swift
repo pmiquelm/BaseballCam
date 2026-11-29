@@ -112,7 +112,11 @@ final class RoleClassifier {
     /// Frame width / height from the last `classify`.
     private var lastAspect: Double = 16.0 / 9.0
 
-    private struct Memory { var role: PlayerRole; var since: Double; var lastSeen: Double; var disagree: Int }
+    private struct Memory {
+        var role: PlayerRole; var since: Double; var lastSeen: Double; var disagree: Int
+        /// When a new catcher started standing at full size (nil while they aren't).
+        var standingSince: Double? = nil
+    }
     private var memory: [Int: Memory] = [:]
     /// People who were the catcher or umpire for a while, and when they were last seen. When the catcher
     /// stands up and walks out after a play, they're at the batter's depth and full size, but they never
@@ -141,6 +145,18 @@ final class RoleClassifier {
         for id in remembered {
             guard var m = memory[id] else { continue }
             m.lastSeen = time
+            // A new "catcher" (under `servedHold`) who then stands at full size at the plate for 0.4 s was a
+            // batter half hidden behind the umpire for a moment: the role goes. A catcher held longer who stands
+            // up between pitches keeps it, and so does a track that flips between a crouched catcher's and a
+            // batter's box every frame (the two overlapping, from a high camera).
+            if m.role == .catcher, time - m.since < Self.servedHold, plateHeight > 0, let p = people.first(where: { $0.id == id }) {
+                let standing = !Self.crouched(p, aspect: aspect) && Double(p.box.height) >= 0.9 * plateHeight
+                m.standingSince = standing ? (m.standingSince ?? time) : nil
+                if let since = m.standingSince, time - since >= 0.4 {
+                    memory[id] = nil
+                    continue
+                }
+            }
             if (m.role == .catcher || m.role == .umpire), time - m.since >= Self.servedHold { served[id] = time }
             let mine = computed[id]
             let someoneElseIs = computed.contains { $0.key != id && $0.value == m.role }
@@ -270,15 +286,17 @@ final class RoleClassifier {
 
     // MARK: - Assigning roles in one frame
 
+    private static func crouched(_ p: PersonObservation, aspect: Double) -> Bool {
+        if let pose = p.pose, pose.kneeAngle != nil { return pose.crouched }
+        // No legs seen: a crouched body is about as wide as tall (standing ≈ 2.5× taller).
+        return Double(p.box.height) / max(Double(p.box.width) * aspect, 1e-6) < 1.5
+    }
+
     private func assign(_ people: [PersonObservation], aspect: Double) -> [Int: PlayerRole] {
         var roles: [Int: PlayerRole] = [:]
         /// Distance in frame-height units.
         func dist(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(Double(a.x - b.x) * aspect, Double(a.y - b.y)) }
-        func crouched(_ p: PersonObservation) -> Bool {
-            if let pose = p.pose, pose.kneeAngle != nil { return pose.crouched }
-            // No legs seen: a crouched body is about as wide as tall (standing ≈ 2.5× taller).
-            return Double(p.box.height) / max(Double(p.box.width) * aspect, 1e-6) < 1.5
-        }
+        func crouched(_ p: PersonObservation) -> Bool { Self.crouched(p, aspect: aspect) }
 
         if let plate, plateSamples >= 10, plateHeight > 0 {
             let S = plateHeight

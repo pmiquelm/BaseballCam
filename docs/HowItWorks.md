@@ -473,7 +473,8 @@ A pair is only allowed if the box is a similar size (within a factor of 2) and n
 could have run since the track was last seen. A box with no match starts a new track. A track with no box
 **coasts** for 0.8 s, so Vision missing someone for a few frames doesn't lose them. A still person whose last box is
 mostly covered by a much bigger one (the crouched catcher behind the umpire) is *hidden*, not gone, and coasts for
-up to 4 s. Coasting people are passed on to the roles at their last box. If most of the picture changes at once
+up to 4 s. A hidden person is picked up again only within 1.5 body heights of where they were hidden: they were
+standing still, so a box further off is someone else (the pitcher, the moment their own track lapses). Coasting people are passed on to the roles at their last box. If most of the picture changes at once
 (the camera was moved, or the video cut), all tracks are dropped.
 
 **Speed is measured in body heights per second**, using the person's own box height:
@@ -885,7 +886,9 @@ otherwise (this person computed as another role, or someone else computed as thi
 Only then does the role move. That's what keeps "batter" on the batter running to first, and moves it to the
 next batter when they step in. And someone who has been the catcher or umpire for 2 s never becomes the batter or
 the pitcher: when the catcher stands up after a play, they're at the batter's depth and full size, but they're
-still the catcher. Each fixed role is held by one person at a time.
+still the catcher. The reverse mistake is undone quickly: someone labelled catcher for under 2 s who then stands at
+full size at the plate for 0.4 s was a batter half hidden behind the umpire, and loses the label before it
+counts. Each fixed role is held by one person at a time.
 
 The result is logged as `scene` in every analysis line (with whether the batter is at the plate and the pitcher on
 the mound), and DirectorLab draws it. The director uses it (4.15).
