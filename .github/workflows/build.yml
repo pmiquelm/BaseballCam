@@ -3,6 +3,8 @@ name: Build
 # Runs once per change: on pull requests (every push to an open PR) and on merges to main.
 # Branch pushes without a PR don't build, so a commit isn't built twice. Run manually from
 # the Actions tab with "Run workflow" if needed. Documentation-only changes don't build.
+# Every run that passes is uploaded to TestFlight, pull requests included, so a change can be
+# tried on the phone before it's merged. See "How changes ship" in README.md.
 on:
   push:
     branches: [main]
@@ -11,9 +13,11 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
+# A new push to a pull request cancels its older run, so only the latest commit is uploaded.
+# Runs on main are never cancelled: each merge gets its build.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -39,6 +43,9 @@ jobs:
           path: .build/spm
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
 
+      - name: Pick a build number
+        run: .github/scripts/build-number.sh
+
       - name: Build iOS app (unsigned archive → .ipa for SideStore)
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }} # empty on fork PRs; the unsigned build doesn't need it
@@ -48,7 +55,7 @@ jobs:
             -destination 'generic/platform=iOS' -configuration Release \
             -clonedSourcePackagesDirPath .build/spm \
             -archivePath .build/BaseballCam.xcarchive \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|ARCHIVE (SUCCEEDED|FAILED)" || true
@@ -73,35 +80,24 @@ jobs:
           compression-level: 0
 
       # Signs the same archive with Apple's cloud-managed distribution certificate and uploads it.
-      # Runs on merges to main and manual runs, not on pull requests. Needs the repository secrets
-      # ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (an App Store Connect team API key with Admin access),
-      # and APPLE_TEAM_ID (the 10-character Team ID).
-      # The build number is "<run number>.<attempt>", so every run and re-run gets a new one.
-      - name: Upload to TestFlight
-        if: github.event_name != 'pull_request'
+      # Runs on pull requests from this repo (not forks, which get no secrets), merges to main and
+      # manual runs. Needs the repository secrets ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (an App
+      # Store Connect team API key with Admin access), and APPLE_TEAM_ID (the 10-character Team ID).
+      - name: Install App Store Connect API key
+        id: asc
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: .github/scripts/asc-key.sh
+
+      - name: Upload to TestFlight
+        id: upload
+        if: steps.asc.outcome == 'success'
         run: |
           set -o pipefail
-          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ] || [ -z "$APPLE_TEAM_ID" ]; then
-            echo "::error::Signing secrets are missing (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID)."
-            exit 1
-          fi
-          # Tolerate paste damage: stray spaces/newlines around the IDs, and a key pasted with lost or
-          # Windows line breaks. The key is rebuilt as a clean PEM from its base64 body.
-          ASC_KEY_ID="$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]')"
-          ASC_ISSUER_ID="$(printf '%s' "$ASC_ISSUER_ID" | tr -d '[:space:]')"
-          APPLE_TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]')"
-          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          BODY="$(printf '%s' "$ASC_KEY_P8" | sed -e 's/-----[A-Z ]*-----//g' | tr -d '[:space:]')"
-          { echo "-----BEGIN PRIVATE KEY-----"; printf '%s' "$BODY" | fold -w 64; echo; echo "-----END PRIVATE KEY-----"; } > "$KEY"
-          if ! openssl pkey -in "$KEY" -noout 2>/dev/null; then
-            echo "::error::ASC_KEY_P8 is not a valid private key (${#BODY} base64 characters after cleanup; a real .p8 key has about 200). Paste the whole AuthKey_XXXX.p8 file again."
-            exit 1
-          fi
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -121,11 +117,11 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath .build/testflight \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee build-testflight.log
-          rm -f "$KEY"
           grep -q "EXPORT SUCCEEDED" build-testflight.log
+          echo "::notice::Build $BUILD_NUMBER uploaded to TestFlight."
 
       - name: Build DirectorLab (macOS tool)
         run: |
@@ -172,6 +168,17 @@ jobs:
 
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
+
+      # Last, because it waits for App Store Connect to list the build (a few minutes).
+      - name: TestFlight notes (what this build is)
+        if: always() && steps.upload.outcome == 'success'
+        timeout-minutes: 25
+        continue-on-error: true
+        run: python3 .github/scripts/testflight-notes.py com.pmiquelm.baseballcam "$BUILD_NUMBER"
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
 
       - name: Upload logs
         if: always()
