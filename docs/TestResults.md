@@ -22,5 +22,17 @@ How to read a row:
 
 | Date | Detection code | Commit | Caught | Missed | False cuts | Cut to wide | Back to zoom | Clips | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-30 | `f4da92e41f` | 2c4edfe | 0/0 | — | 0 | — | — | 6 run, 0 scored (0 with complete truth) | First bench run (6 clips, before ground truth) |
 
 ## Runs, clip by clip
+
+### 2026-11-30 · `f4da92e41f` · 2c4edfe · First bench run (6 clips, before ground truth)
+
+| Clip | Caught | Missed (clip time) | False cuts | Cut to wide | Back to zoom |
+| --- | --- | --- | --- | --- | --- |
+| SDBM | no ground truth | | 9 cuts to wide | | |
+| keR0 | no ground truth | | 2 cuts to wide | | |
+| Tke | no ground truth | | 6 cuts to wide | | |
+| UZQ | no ground truth | | 8 cuts to wide | | |
+| edR | no ground truth | | 8 cuts to wide | | |
+| 5KA | no ground truth | | 6 cuts to wide | | |

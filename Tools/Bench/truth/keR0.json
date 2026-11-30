@@ -1,0 +1,20 @@
+{
+  "clip": "keR0",
+  "complete": false,
+  "plays": [
+    {
+      "start": 272.7,
+      "end": 277.2,
+      "kind": "inPlay",
+      "note": "director: ballInPlay:batter",
+      "checked": false
+    },
+    {
+      "start": 470.6,
+      "end": 475.8,
+      "kind": "inPlay",
+      "note": "director: ballInPlay:motion",
+      "checked": false
+    }
+  ]
+}
