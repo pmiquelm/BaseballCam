@@ -27,13 +27,13 @@ while IFS=$'\t' read -r name youtube start dur format camera; do
   tmp=$(mktemp -d "$CLIPS_DIR/.fetch-XXXXXX")
   echo "$name: downloading $youtube from $start s for $dur s ($format)"
   "$BIN/yt-dlp" -q "${cookies[@]}" --js-runtimes "deno:$BIN/deno" --ffmpeg-location "$BIN/ffmpeg" -f "$sel" \
-    --download-sections "*$start-$((start + dur))" -o "$tmp/clip.%(ext)s" -- "$youtube"
+    --download-sections "*$start-$((start + dur))" -o "$tmp/clip.%(ext)s" -- "$youtube" < /dev/null
   src=$(ls "$tmp"/clip.* | head -1)
-  if "$BIN/ffmpeg" -i "$src" 2>&1 | grep -q "Video: \(vp9\|av1\)"; then
-    "$BIN/ffmpeg" -v error -y -i "$src" -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac "$out"
+  if "$BIN/ffmpeg" -nostdin -i "$src" 2>&1 | grep -q "Video: \(vp9\|av1\)"; then
+    "$BIN/ffmpeg" -nostdin -v error -y -i "$src" -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac "$out"
   else
-    "$BIN/ffmpeg" -v error -y -i "$src" -c copy "$out"
+    "$BIN/ffmpeg" -nostdin -v error -y -i "$src" -c copy "$out"
   fi
   rm -rf "${tmp:?}"
   echo "$name: $(du -h "$out" | cut -f1)"
-done < Tools/Bench/clips.tsv
+done < Tools/Bench/clips.tsv  # (yt-dlp and ffmpeg must not read stdin: it is this list, and "q" quits ffmpeg)
