@@ -37,8 +37,8 @@ are never committed.
 | keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1200 s |
 | edR | edRaHp1Kv2U | Fixed fisheye, high | 1400–2000 s |
-| QmSA | QmSAwPEseaE | 4K fixed wide cam behind the backstop (also used for the zoom-camera tests) | to come |
-| 7whY | 7whYMagquUM | 4K broadcast: operated camera with cuts to other angles | to come |
+| QmSA | QmSAwPEseaE | 4K fixed wide cam behind the backstop (also used for the zoom-camera tests) | 900–1500 s |
+| 7whY | 7whYMagquUM | 4K broadcast: operated camera with cuts to other angles | 3900–4500 s |
 
 ## Timeline
 
