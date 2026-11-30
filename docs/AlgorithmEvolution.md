@@ -16,6 +16,8 @@ plays the old version missed and drops most pitch-and-swing false cuts.
 - **Director** (`DirectorEngine`, `GameContext`): `directorlab analyze` runs a clip through the app's code.
   `retune` replays the logged analysis with new rules in seconds. Each cut is checked by eye on stills:
   real play, false alarm, or a correct/late return.
+- **Final check**, once a change looks right: every test game is analysed and rendered as an annotated video,
+  squeezed to 480p, 3× speed, 30 fps, and watched (on the owner's Mac: `~/DirectorLab/scripts/final-check.sh`).
 
 ## Test set
 
@@ -23,6 +25,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Name | YouTube id | Camera | Director slice |
 | --- | --- | --- | --- |
+| Nov 28 | 0ba59f1 | A pitch is coming even when the batter is hidden: pitcher on the mound with catcher and umpire at the plate counts as the set-up, if a batter was seen at the plate in the last 45 s (keeps warm-ups between innings out). Reliability still needs the full set-up. | SDBM (fresh analysis with b25f2d2's roles): 11:29.7 hit caught again; before, its "set-up" had come from the catcher mislabelled batter, which b25f2d2 fixed. keR0, Tke, edR unchanged; UZQ: one cut during a stoppage 4 s earlier. |
 | Nov 28 | b25f2d2 | Someone who was the catcher or umpire for 2 s never becomes the batter or pitcher (the catcher standing up after a play, at the batter's depth and size). | Six-video role check, the 11 frames that changed, checked by eye: 4 better (SDBM 648.8 and Tke 540: umpire no longer "batter"; Tke 600: batter no longer "catcher"; UZQ 1919.9: crouched catcher found), 1 worse (Tke 780: standing catcher right in front of the camera now "batter"), the rest neutral. Present counts within ±2 per role. |
 | Nov 28 | 996f6c9 | Plays end only when the next pitch is set up: pitcher on the mound, batter in the box, umpire behind the plate, all still for 1.5 s. Calm alone no longer ends a play, except after 30 s (stoppages). | Wide after real plays: SDBM 3–6 s → 21–26 s (9:32.6, 10:05.0, 11:29.7); keR0 23:47.6 1 → 15 s; Tke 3–11 → 12–25 s; UZQ 4 → 13–20 s; edR 2–4 → 12–22 s. edR's return-then-recut at 28:27/28:30 became one shot. A UZQ stoppage (umpires talking, warm-ups, handheld camera) stays wide 30–36 s. Requiring the catcher too was tried: all four together often never came within 60 s. Without the umpire, two real plays (keR0 23:47.6, edR 29:18.7) returned after 1–2 s. |
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–797 s |
@@ -38,6 +41,7 @@ Public YouTube games, picked to differ in angle, height, light and lens. Video a
 
 | Date | Commit | Change | Effect on tests |
 | --- | --- | --- | --- |
+| Nov 29 | 5937f36 | Tracker: a hidden, still person (catcher behind the umpire) is picked up again only within 1.5 body heights of where they hid, not anywhere a box appears. Roles: a catcher label under 2 s old is dropped once that person stands at full size at the plate for 0.4 s (a half-hidden batter). | Full analyses, every frame, vs the previous code: every real play kept on all five games; UZQ gains a real batter hit at 39:00.3 that was missed; keR0 adds a 2 s cut at 23:11.9, a walk (ball four, the batter jogs to first), which the old code skipped only because it had the batter labelled catcher. Tried and dropped: limiting a box's size change between frames to 1.5×. Box and pose boxes of one person differ by up to 1.7×, so it broke real batter tracks (lost Tke 10:57.9, 14:42.4, keR0 23:47.6). Dropping a new catcher label on one full-size frame lost keR0 23:47.6 (a track flipping between the overlapping catcher and batter). |
 | Nov 28 | 358ff25 | Pitcher fielding: the pitcher sprinting off the mound for 0.5 s right after a pitch starts a play, even when the batter is hidden. | SDBM +1 real play (11:29.7, a hit with the batter hidden behind umpire and catcher); UZQ +1 real play (38:15.8). keR0, Tke, edR unchanged; no false cuts. The SDBM play returns after 3 s while the batter is still running: the runner is lost (blurred, dark), see open questions. |
 | Nov 28 | e1bd6d1 | Detect people in the zoom camera's picture too; the zoom's place in the wide frame is learned from people seen in both. Optional `wideTileEvery` searches the wide frame only every Nth frame. | SDBM pitcher 10 → 15. Other cameras equal or better. Every 3rd frame: about 25% less Mac time (1600 → 1200 ms). 4K far cam: same roles at 40% less time (1097 → 641 ms). Calibration converges from a wrong guess to within 0.3% (position) and 3% (scale). Every-3rd made one SDBM cut 1.7 s late, so it stays off. |
 | Nov 28 | 32fb0dc | Role-aware hindsight veto: undo a cut if the pitcher and batter stay set and nobody runs. | 7 false cuts removed (Tke 3, edR 2, UZQ 1, plus one between batters); no real play lost. SDBM, keR0 unchanged. |
@@ -54,8 +58,13 @@ frame, but crops about 0.4×0.5 of the frame work.
 
 ## Open questions
 
-- [ ] Why did `wideTileEvery=3` delay the SDBM 9:13.3 cut to 9:15.0? Suspected: a missed set-up, so the
-  stricter off-pitch rule applied. Answer this before turning it on to save phone time.
+- [ ] `wideTileEvery=3` isn't safe yet. Full analyses of all five games: searching the wide frame every 3rd frame
+  missed real plays (UZQ 38:15.8, keR0 23:47.6) and cut SDBM 9:13.3 1.7 s late. An adaptive version (every frame
+  while motion was 2× its usual level or someone ran, and for 3 s after) brought those back with the old tracker,
+  but after 5937f36 it still missed UZQ 38:15.8 and 39:00.3 and keR0 23:47.6. The misses start before the motion:
+  roles found only by the wide pass (pitcher, batter-runner) flicker between pitches. Not committed.
+- [ ] A walk looks like a hit: the batter jogs to first (keR0 23:11.9, a 2 s cut). Telling them apart needs to
+  know whether the ball was hit (bat contact, fielders moving) or a slower jog.
 - [ ] Speed is measured against a guessed (coasted) position after a person is hidden, so a real sprint can read
   as 7.9 heights/s and be thrown away as a label jump (SDBM 11:29). Measure from the last real sighting instead.
 - [ ] Ending a play on the set-up depends on the batter being found at the plate; on cameras where the batter is
@@ -71,7 +80,8 @@ frame, but crops about 0.4×0.5 of the frame work.
 An annotated video is the `program.mov` that `--render` writes into a run's `-lab` folder. It shows the
 wide camera with every person boxed and labelled, stick figures, plate and mound marks, and which camera is
 on air. `summary.txt` beside it lists each cut's timecode. Renders stay on the Mac that made them (about
-0.6 GB per 5 minutes). Any test run can be rendered from its log without re-analysis:
+0.6 GB per 5 minutes); on the owner's Mac they're in `~/DirectorLab/renders/`, with the test videos, runs and
+scripts alongside (see that folder's README). Any test run can be rendered from its log without re-analysis:
 
 ```
 Tools/directorlab retune <run>/analysis.jsonl --render --video <source video> --start 497 --duration 300

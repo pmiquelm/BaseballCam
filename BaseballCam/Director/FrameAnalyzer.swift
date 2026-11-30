@@ -177,6 +177,8 @@ final class PersonTracker {
     var maxCoast: Double = 0.8
     /// A still person hidden behind a bigger one survives this long.
     var occludedCoast: Double = 4
+    /// A still person hidden behind someone is matched again only within this many heights of where they hid.
+    var occludedReach: Double = 1.5
     /// Tracks not matched this update, at their predicted box (Vision-normalised).
     private(set) var coasting: [(id: Int, box: CGRect)] = []
 
@@ -200,9 +202,14 @@ final class PersonTracker {
             let px = last.x + v.x * min(dt, 1), py = last.y + v.y * min(dt, 1)
             for (bi, s) in samples.enumerated() {
                 let height = max(last.h, s.h)
-                guard min(last.h, s.h) / height > 0.5 else { continue } // very different size: someone else
+                // Very different size: someone else. (Not tighter: boxes of one person from the box detector and
+                // from a body pose differ by up to ~1.7x from one frame to the next.)
+                guard min(last.h, s.h) / height > 0.5 else { continue }
                 let d = hypot(s.x - px, s.y - py)
-                if d <= height * max(1.0, 8 * dt) { pairs.append((ti, bi, d)) }
+                // Someone hidden while standing still (the catcher behind the umpire) is found again where they
+                // were hidden, not wherever a box turns up seconds later (the pitcher, when their own track lapses).
+                let reach = track.occluded ? occludedReach : max(1.0, 8 * dt)
+                if d <= height * reach { pairs.append((ti, bi, d)) }
             }
         }
         pairs.sort { $0.distance < $1.distance }

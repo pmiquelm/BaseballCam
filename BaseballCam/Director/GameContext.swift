@@ -17,6 +17,11 @@ struct GameContext {
     /// Last time the pitch set-up (pitcher and batter both found) was seen.
     private(set) var lastSetup: Double = -.infinity
     private var setupFrames: [Double] = []
+    private var fullSetupFrames: [Double] = []
+    /// Last time the full set-up (with the batter found) was seen: what makes the roles reliable.
+    private var lastFullSetup: Double = -.infinity
+    /// Last time a batter was found at the plate.
+    private var lastBatterAtPlate: Double = -.infinity
     private var batterRun = Run()
     private var lastBatterDistance: (d: Double, t: Double)?
     private var batterGlitchUntil = -Double.infinity
@@ -50,17 +55,28 @@ struct GameContext {
         }
         let learned = s.plateSamples >= RoleClassifier.samplesNeeded && s.moundSamples >= RoleClassifier.samplesNeeded
         // Roles stick to people who move away, so check where they are (older files: just presence).
+        if t < lastSetup || t < lastBatterAtPlate { // time went backwards: a new video
+            lastSetup = -.infinity; lastFullSetup = -.infinity; lastBatterAtPlate = -.infinity
+        }
         let setup = s.pitcher && s.batter && (s.pitcherOnMound ?? true) && (s.batterAtPlate ?? true)
+        if s.batter && (s.batterAtPlate ?? true) { lastBatterAtPlate = t }
+        // The batter is often hidden behind the umpire and catcher (a backstop camera, the batter on the far
+        // side of the plate). The pitcher on the mound with the catcher and umpire at the plate is a pitch
+        // coming too, as long as someone was batting a moment ago: that keeps warm-ups between innings out.
+        let hiddenBatter = s.pitcher && (s.pitcherOnMound ?? false) && s.catcher && s.umpire
+            && t - lastBatterAtPlate <= 45
         // One frame can be a misdetection: count the set-up once it's in 3 of the last ~0.5 s of frames.
-        if setup { setupFrames.append(t) }
+        if setup || hiddenBatter { setupFrames.append(t) }
+        if setup { fullSetupFrames.append(t) }
         setupFrames.removeAll { t - $0 > 0.5 || t < $0 }
+        fullSetupFrames.removeAll { t - $0 > 0.5 || t < $0 }
         if setupFrames.count >= 3 { lastSetup = t }
-        if t < lastSetup { lastSetup = -.infinity } // time went backwards: a new video
+        if fullSetupFrames.count >= 3 { lastFullSetup = t }
 
         // Reliable: the field is learned and the roles have produced the set-up within the last couple of
         // minutes, so missing it now means something (not that detection never works on this angle).
         let since = lastSetup.isFinite ? t - lastSetup : nil
-        let reliable = learned && (since ?? .infinity) <= config.contextReliableWindow
+        let reliable = learned && lastFullSetup.isFinite && t - lastFullSetup <= config.contextReliableWindow
 
         // A real runner moves away from the plate a little each frame: a sprint is about 2.5 batter heights a
         // second. Moving more than twice that is the "batter" label landing on someone else, and the speed
