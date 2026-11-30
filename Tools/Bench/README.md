@@ -72,6 +72,9 @@ confirmed.
 
 ## Adding a clip
 
-Pick a stretch of live play, 10 minutes, from a camera unlike the ones already in the set. Add a line to
+Pick a stretch of live play, 10 minutes, from a camera unlike the ones already in the set. It must be one
+continuous camera: no cuts to other angles, replays or adverts (the director decides from a single fixed view).
+Check with `ffmpeg -i <video> -an -vf "select='gt(scene,0.35)',showinfo" -f null - 2>&1 | grep pts_time`: no cut
+may fall inside the window. Add a line to
 `clips.tsv`, run `Tools/Bench/fetch.sh <name>` (`COOKIES=chrome` if YouTube asks to confirm you're not a bot),
 then make its ground truth as above. Adding a clip changes no fingerprint: the next bench run includes it.
