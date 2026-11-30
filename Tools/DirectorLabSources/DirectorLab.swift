@@ -25,6 +25,10 @@ USAGE
       If YouTube says "confirm you're not a bot", add --cookies-from-browser safari
       (or chrome, firefox) to use the sign-in from that browser.
 
+  directorlab score <run-folder | switches.json> --truth <Tools/Bench/truth/clip.json> [--json <out.json>]
+      Compares the director's cuts with a clip's ground truth: plays caught and missed, false
+      cuts to wide, how late each cut was and how soon it went back. See Tools/Bench/README.md.
+
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
@@ -90,7 +94,7 @@ struct Arguments {
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
-                                   "--times", "--times-file", "--every", "--crop", "--warmup"]
+                                   "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -488,6 +492,13 @@ func run() async throws {
             : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
         print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
         try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
+
+    case "score":
+        guard let input = args.input, let truth = args.options["--truth"] else {
+            throw LabError("score needs a run folder (or switches.json) and --truth <truth.json>")
+        }
+        func path(_ s: String) -> URL { URL(fileURLWithPath: (s as NSString).expandingTildeInPath) }
+        try Score.run(runFolder: path(input), truthURL: path(truth), jsonOut: args.options["--json"].map(path))
 
     case "make-test-video":
         guard let input = args.input else { throw LabError("make-test-video needs an output path") }

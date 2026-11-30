@@ -1383,7 +1383,12 @@ camera session, but only when not recording.
 runs on the phone.
 
 [AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
-videos, and what each change did to the results.
+videos, and what each change did to the results. The test bench ([Tools/Bench](../Tools/Bench/README.md)) scores
+every version of the code against ground truth on ten clips; [TestResults.md](TestResults.md) has the scores, and CI
+fails a pull request that changes `BaseballCam/Director/` without a recorded run.
+
+- **`score`** compares a run's cuts with a clip's ground truth (`Tools/Bench/truth/<clip>.json`): plays caught and
+  missed, false cuts, and the delays of the cut to wide and the cut back.
 
 - **`analyze`** decodes a video, feeds wide frames to the analyzer at the app's analysis rate, feeds features to
   the director, and collects decisions exactly as `RecordingSession` does:
