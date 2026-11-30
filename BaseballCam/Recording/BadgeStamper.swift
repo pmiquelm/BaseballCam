@@ -2,9 +2,10 @@ import CoreImage
 import CoreMedia
 import VideoToolbox
 
-/// Draws the pitch-speed graphic into a copy of a camera frame, for the recorded files.
+/// Draws the on-screen graphic (pitch speed, live score) into a copy of a camera frame, for the recorded files.
 ///
-/// Only frames that show a speed are copied (a few seconds after each pitch), so the extra GPU work is short.
+/// Only frames that show a graphic are copied: a few seconds after each pitch for the speed, but every
+/// frame while a live score is burned in (Settings › Live score › In recordings), which costs GPU and heat.
 /// The pool is capped: if the encoder still holds every copy, `stamp` returns nil and the frame is recorded
 /// without the graphic rather than dropped. Use from one queue (the capture data queue).
 final class BadgeStamper {
@@ -12,10 +13,9 @@ final class BadgeStamper {
     private var pool: CVPixelBufferPool?
     private var poolKey: (width: Int, height: Int, format: OSType)?
     private var formatDescription: CMVideoFormatDescription?
-    private var badge: (text: String, height: Int, image: CIImage)?
     private lazy var context = CIContext(options: [.cacheIntermediates: false])
 
-    func stamp(_ sampleBuffer: CMSampleBuffer, text: String) -> CMSampleBuffer? {
+    func stamp(_ sampleBuffer: CMSampleBuffer, image: CIImage) -> CMSampleBuffer? {
         guard let source = sampleBuffer.imageBuffer else { return nil }
         let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
         let format = CVPixelBufferGetPixelFormatType(source)
@@ -28,12 +28,7 @@ final class BadgeStamper {
               VTPixelTransferSessionTransferImage(transfer, from: source, to: output) == noErr else { return nil }
         CVBufferPropagateAttachments(source, output) // colour space etc.
 
-        if badge?.text != text || badge?.height != height {
-            guard let image = SpeedBadge.image(text: text, frameHeight: height) else { return nil }
-            badge = (text, height, image)
-        }
-        guard let image = badge?.image else { return nil }
-        SpeedBadge.draw(image, into: output, context: context)
+        ScoreBug.draw(image, into: output, context: context)
 
         if formatDescription == nil || !CMVideoFormatDescriptionMatchesImageBuffer(formatDescription!, imageBuffer: output) {
             var fd: CMVideoFormatDescription?

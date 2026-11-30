@@ -169,6 +169,17 @@ jobs:
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
 
+      # The live score graphic for a few situations, so a change to it can be looked at without a phone.
+      - name: Draw the live score graphic
+        run: .build/xcode/Build/Products/Release/DirectorLab scorebug-sample .build/scorebug
+
+      - name: Upload the live score graphic samples
+        uses: actions/upload-artifact@v4
+        with:
+          name: scorebug-samples-${{ github.run_number }}
+          path: .build/scorebug
+          retention-days: 14
+
       # Last, because it waits for App Store Connect to list the build (a few minutes).
       - name: TestFlight notes (what this build is)
         if: always() && steps.upload.outcome == 'success'

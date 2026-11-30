@@ -42,22 +42,11 @@ final class StreamDelayBuffer {
     private var cuts: [Cut] = []
     private var _onAirCamera: CameraRole
 
-    // Speed badges (pitch speed graphic), shared with the main queue.
-    private struct Badge { let from: Double; let until: Double; let image: CIImage }
-    private var badges: [Badge] = []
+    /// The graphic (live score and/or pitch speed) to draw on a frame at host time `t` that is
+    /// `height` pixels tall. Set before the first frame. Because it's looked up by the frame's own
+    /// time, a speed or score change appears in step with the delayed picture.
+    var overlayImage: ((_ t: Double, _ height: Int) -> CIImage?)?
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
-
-    /// Shows `text` (e.g. "72 mph") on the stream from host time `t` for `duration` seconds.
-    /// Because the stream is delayed, the badge appears right after the pitch on the viewers' screen.
-    func addBadge(_ text: String, at t: Double, duration: Double) {
-        guard let image = SpeedBadge.image(text: text, frameHeight: height) else { return }
-        timelineLock.lock()
-        badges.removeAll { $0.until < t }
-        // A new pitch replaces the previous badge.
-        badges = badges.map { Badge(from: $0.from, until: min($0.until, t), image: $0.image) }
-        badges.append(Badge(from: t, until: t + duration, image: image))
-        timelineLock.unlock()
-    }
 
     /// The camera viewers are currently seeing (lags the director by `delay`).
     var onAirCamera: CameraRole {
@@ -153,16 +142,13 @@ final class StreamDelayBuffer {
 
         timelineLock.lock()
         let picks = released.map { camera(at: $0.pts) }
-        let activeBadges = badges
-        badges.removeAll { $0.until < cutoff - 1 }
         if let last = released.last { _onAirCamera = camera(at: last.pts) }
         pruneTimeline(before: cutoff)
         timelineLock.unlock()
 
         for (frame, pick) in zip(released, picks) where frame.role == pick {
-            if let badge = activeBadges.last(where: { frame.pts >= $0.from && frame.pts < $0.until }),
-               let pixelBuffer = frame.sb.imageBuffer {
-                drawBadge(badge.image, into: pixelBuffer)
+            if let pixelBuffer = frame.sb.imageBuffer, let overlay = overlayImage?(frame.pts, height) {
+                drawOverlay(overlay, into: pixelBuffer)
             }
             onVideo?(frame.sb)
         }
@@ -175,9 +161,9 @@ final class StreamDelayBuffer {
         if a > 0 { audio.removeFirst(a) }
     }
 
-    /// Draws the badge into our own copy of the frame (never the camera's buffer).
-    private func drawBadge(_ badge: CIImage, into pixelBuffer: CVPixelBuffer) {
-        SpeedBadge.draw(badge, into: pixelBuffer, context: ciContext)
+    /// Draws the graphic into our own copy of the frame (never the camera's buffer).
+    private func drawOverlay(_ overlay: CIImage, into pixelBuffer: CVPixelBuffer) {
+        ScoreBug.draw(overlay, into: pixelBuffer, context: ciContext)
     }
 
     // MARK: - Scaling

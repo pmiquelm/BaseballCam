@@ -499,6 +499,10 @@ func run() async throws {
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }
         try SmartCoachSelfTest.run(URL(fileURLWithPath: (input as NSString).expandingTildeInPath))
 
+    case "scorebug-sample":
+        guard let input = args.input else { throw LabError("scorebug-sample needs an output folder") }
+        try ScoreBugSample.run(URL(fileURLWithPath: (input as NSString).expandingTildeInPath))
+
     case "config":
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
