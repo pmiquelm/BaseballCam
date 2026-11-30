@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f7a3f"/>
+      <stop offset="1" stop-color="#0d4524"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3445"/>
+      <stop offset="1" stop-color="#141a24"/>
+    </linearGradient>
+    <radialGradient id="ball" cx="0.38" cy="0.34" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.7" stop-color="#f1ede4"/>
+      <stop offset="1" stop-color="#cfc8b8"/>
+    </radialGradient>
+    <clipPath id="ballclip"><circle cx="512" cy="580" r="196"/></clipPath>
+  </defs>
+
+  <!-- outfield grass with mowing stripes -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g fill="#ffffff" opacity="0.05">
+    <rect x="0" y="0" width="128" height="1024"/>
+    <rect x="256" y="0" width="128" height="1024"/>
+    <rect x="512" y="0" width="128" height="1024"/>
+    <rect x="768" y="0" width="128" height="1024"/>
+  </g>
+
+  <g transform="translate(512 512) scale(1.2) translate(-512 -576)">
+  <!-- camera body -->
+  <rect x="152" y="310" width="720" height="500" rx="96" fill="url(#body)"/>
+  <rect x="152" y="310" width="720" height="500" rx="96" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="6"/>
+
+  <!-- REC light -->
+  <circle cx="246" cy="398" r="30" fill="#e5322d"/>
+  <circle cx="238" cy="390" r="10" fill="#ff8b85"/>
+
+  <!-- lens rings -->
+  <circle cx="512" cy="580" r="262" fill="#0b0f16"/>
+  <circle cx="512" cy="580" r="244" fill="none" stroke="#3a4558" stroke-width="14"/>
+  <circle cx="512" cy="580" r="214" fill="#05070b"/>
+
+  <!-- baseball as the lens element -->
+  <circle cx="512" cy="580" r="196" fill="url(#ball)"/>
+  <g clip-path="url(#ballclip)" fill="none" stroke="#d3242c" stroke-linecap="round">
+    <!-- seams -->
+    <path d="M360 430 C 450 510, 450 650, 360 730" stroke-width="10"/>
+    <path d="M664 430 C 574 510, 574 650, 664 730" stroke-width="10"/>
+    <!-- stitches -->
+    <g stroke-width="9">
+      <path d="M378 462 l 28 -14"/><path d="M398 494 l 30 -8"/><path d="M410 530 l 30 -3"/>
+      <path d="M415 566 l 30 0"/><path d="M415 602 l 30 3"/><path d="M410 638 l 30 8"/>
+      <path d="M398 674 l 28 13"/><path d="M380 706 l 26 18"/>
+      <path d="M646 462 l -28 -14"/><path d="M626 494 l -30 -8"/><path d="M614 530 l -30 -3"/>
+      <path d="M609 566 l -30 0"/><path d="M609 602 l -30 3"/><path d="M614 638 l -30 8"/>
+      <path d="M626 674 l -28 13"/><path d="M644 706 l -26 18"/>
+    </g>
+  </g>
+  <!-- glass glint over the ball -->
+  <path d="M400 470 A 160 160 0 0 1 520 412" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="512" cy="580" r="196" fill="none" stroke="#000" stroke-opacity="0.25" stroke-width="6"/>
+  </g>
+</svg>

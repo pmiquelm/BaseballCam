@@ -3,6 +3,8 @@ name: Build
 # Runs once per change: on pull requests (every push to an open PR) and on merges to main.
 # Branch pushes without a PR don't build, so a commit isn't built twice. Run manually from
 # the Actions tab with "Run workflow" if needed. Documentation-only changes don't build.
+# Every run that passes is uploaded to TestFlight, pull requests included, so a change can be
+# tried on the phone before it's merged. See "How changes ship" in README.md.
 on:
   push:
     branches: [main]
@@ -11,13 +13,15 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
+# A new push to a pull request cancels its older run, so only the latest commit is uploaded.
+# Runs on main are never cancelled: each merge gets its build.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27  # iOS 27 SDK, required for App Store uploads from April 2027 (ITMS-90725)
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -39,13 +43,20 @@ jobs:
           path: .build/spm
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
 
+      - name: Pick a build number
+        run: .github/scripts/build-number.sh
+
       - name: Build iOS app (unsigned archive → .ipa for SideStore)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }} # empty on fork PRs; the unsigned build doesn't need it
         run: |
           set -o pipefail
           xcodebuild -project BaseballCam.xcodeproj -scheme BaseballCam \
             -destination 'generic/platform=iOS' -configuration Release \
             -clonedSourcePackagesDirPath .build/spm \
             -archivePath .build/BaseballCam.xcarchive \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive 2>&1 | tee build-ios.log | grep -E "error:|warning: .*(deprecated|will never)|ARCHIVE (SUCCEEDED|FAILED)" || true
           if ! grep -q "ARCHIVE SUCCEEDED" build-ios.log; then
@@ -67,6 +78,50 @@ jobs:
           path: .build/ipa/BaseballCam.ipa
           retention-days: 30
           compression-level: 0
+
+      # Signs the same archive with Apple's cloud-managed distribution certificate and uploads it.
+      # Runs on pull requests from this repo (not forks, which get no secrets), merges to main and
+      # manual runs. Needs the repository secrets ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (an App
+      # Store Connect team API key with Admin access), and APPLE_TEAM_ID (the 10-character Team ID).
+      - name: Install App Store Connect API key
+        id: asc
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: .github/scripts/asc-key.sh
+
+      - name: Upload to TestFlight
+        id: upload
+        if: steps.asc.outcome == 'success'
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath .build/BaseballCam.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath .build/testflight \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee build-testflight.log
+          grep -q "EXPORT SUCCEEDED" build-testflight.log
+          echo "::notice::Build $BUILD_NUMBER uploaded to TestFlight."
 
       - name: Build DirectorLab (macOS tool)
         run: |
@@ -108,14 +163,29 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+      - name: Test the Pocket Radar Smart Coach handshake
+        run: .build/xcode/Build/Products/Release/DirectorLab smartcoach-selftest Tools/ci/smartcoach_vectors.json
+
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
+
+      # Last, because it waits for App Store Connect to list the build (a few minutes).
+      - name: TestFlight notes (what this build is)
+        if: always() && steps.upload.outcome == 'success'
+        timeout-minutes: 25
+        continue-on-error: true
+        run: python3 .github/scripts/testflight-notes.py com.pmiquelm.baseballcam "$BUILD_NUMBER"
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
+          retention-days: 7
           path: |
             build-*.log
             .build/smoke/**/summary.txt

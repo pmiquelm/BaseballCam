@@ -17,6 +17,9 @@ struct RadarExplorerView: View {
         List {
             Section {
                 LabeledContent("Status", value: radar.status.label)
+                if !radar.detail.isEmpty {
+                    Text(radar.detail).font(.caption).foregroundStyle(.secondary)
+                }
                 if radar.status == .scanning {
                     Button("Stop scanning") { radar.stopScan() }
                 } else {
@@ -26,13 +29,27 @@ struct RadarExplorerView: View {
                     Button("Use \(connected.name) as my radar") {
                         model.settings.radar.deviceIdentifier = connected.id.uuidString
                         model.settings.radar.deviceName = connected.name
+                        if radar.isSmartCoachSession { model.settings.radar.enabled = true }
+                    }
+                    if radar.isSmartCoachSession {
+                        HStack {
+                            Button("Start measuring") { radar.setMeasuring(true) }
+                            Spacer()
+                            Button("Stop") { radar.setMeasuring(false) }
+                        }
+                        .buttonStyle(.bordered)
+                        if let last = radar.lastSpeed {
+                            Text(SpeedBadge.label(speed: last.speed, unit: last.unit)).font(.title.bold())
+                        }
                     }
                     Button("Disconnect", role: .destructive) { radar.disconnect() }
                 }
             } header: {
                 Text("Connection")
             } footer: {
-                Text("Force-quit the Pocket Radar app first: the radar usually accepts only one connection. If iOS asks for a pairing code, enter the 3-digit code shown on the radar.")
+Text(model.settings.radar.kind == .smartCoach
+                     ? "Force-quit the Pocket Radar app first: the radar accepts one phone at a time. A Smart Coach shows up as SC-…. There is no iOS pairing code: after connecting, the app logs in to the radar and the status changes to Connected."
+                     : "Force-quit the radar's own app first: radars usually accept only one connection.")
             }
 
             if radar.status == .scanning {
@@ -42,6 +59,10 @@ struct RadarExplorerView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack {
                                     Text(d.name).bold(RadarManager.looksLikeRadar(d.name))
+                                    if let sc = d.smartCoach {
+                                        Text(sc.available ? "Smart Coach" : "Smart Coach · in use by another phone")
+                                            .font(.caption).foregroundStyle(sc.available ? Color.green : Color.orange)
+                                    }
                                     Spacer()
                                     Text("\(d.rssi) dBm").foregroundStyle(.secondary)
                                 }

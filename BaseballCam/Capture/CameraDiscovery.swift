@@ -9,6 +9,31 @@ enum WideLensPreference: String, Codable, CaseIterable, Identifiable {
     var label: String { self == .wide ? "1x Main" : "0.5x Ultra Wide" }
 }
 
+/// Record both cameras (auto director), or just one.
+enum CameraSetup: String, Codable, CaseIterable, Identifiable {
+    case dual
+    case wideOnly
+    case zoomOnly
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .dual: return "Both (auto switching)"
+        case .wideOnly: return "Wide only"
+        case .zoomOnly: return "Zoom only"
+        }
+    }
+    var roles: [CameraRole] {
+        switch self {
+        case .dual: return [.wide, .tele]
+        case .wideOnly: return [.wide]
+        case .zoomOnly: return [.tele]
+        }
+    }
+    /// The only camera, in a single-camera setup.
+    var single: CameraRole? { roles.count == 1 ? roles[0] : nil }
+}
+
 struct CameraPair {
     let wide: AVCaptureDevice
     let tele: AVCaptureDevice

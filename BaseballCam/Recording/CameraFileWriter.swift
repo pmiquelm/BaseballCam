@@ -17,6 +17,7 @@ final class CameraFileWriter {
     private let videoInput: AVAssetWriterInput
     private let audioInput: AVAssetWriterInput?
     private var sessionStarted = false
+    private lazy var stamper = BadgeStamper()
 
     private(set) var framesWritten = 0
     private(set) var framesSkipped = 0
@@ -82,9 +83,16 @@ final class CameraFileWriter {
         sessionStarted = true
     }
 
-    func appendVideo(_ sampleBuffer: CMSampleBuffer) {
+    /// `badge`: pitch-speed text to draw into this frame (on a copy: the camera's buffer is shared
+    /// with the preview, the director and the stream). If the copy fails, the frame is written as is.
+    func appendVideo(_ sampleBuffer: CMSampleBuffer, badge: String? = nil) {
         guard sessionStarted, writer.status == .writing else { return }
-        if videoInput.isReadyForMoreMediaData, videoInput.append(sampleBuffer) {
+        guard videoInput.isReadyForMoreMediaData else {
+            framesSkipped += 1
+            return
+        }
+        let frame = badge.flatMap { stamper.stamp(sampleBuffer, text: $0) } ?? sampleBuffer
+        if videoInput.append(frame) {
             framesWritten += 1
         } else {
             framesSkipped += 1

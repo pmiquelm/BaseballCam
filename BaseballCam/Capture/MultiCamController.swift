@@ -10,6 +10,9 @@ protocol MultiCamControllerDelegate: AnyObject {
 
 struct CaptureConfiguration {
     let pair: CameraPair
+    /// The cameras actually running: both, or one in a single-camera setup.
+    let roles: [CameraRole]
+    var single: CameraRole? { roles.count == 1 ? roles[0] : nil }
     let format: FormatChoice
     let hardwareCost: Float
     let systemPressureCost: Float
@@ -95,7 +98,7 @@ final class MultiCamController: NSObject {
     // MARK: - Configuration
 
     /// Builds the session. Call from `sessionQueue`.
-    func configure(wideLens: WideLensPreference, quality: QualityPreference) throws -> CaptureConfiguration {
+    func configure(wideLens: WideLensPreference, quality: QualityPreference, setup: CameraSetup) throws -> CaptureConfiguration {
         guard CameraDiscovery.isMultiCamSupported else { throw CaptureError.multiCamNotSupported }
         guard let pair = CameraDiscovery.findPair(preferred: wideLens) else { throw CaptureError.noCameraPair }
 
@@ -109,27 +112,30 @@ final class MultiCamController: NSObject {
         session.outputs.forEach { session.removeOutput($0) }
         session.inputs.forEach { session.removeInput($0) }
 
-        // Video inputs + outputs + previews.
-        let widePort = try addCamera(pair.wide, output: wideOutput, preview: widePreviewLayer, name: "wide")
-        let telePort = try addCamera(pair.tele, output: teleOutput, preview: telePreviewLayer, name: "tele")
-        _ = (widePort, telePort)
+        // Video inputs + outputs + previews (only the cameras in use: one camera leaves more of the
+        // hardware budget, and heat, for that one).
+        let roles = setup.roles
+        if roles.contains(.wide) { try addCamera(pair.wide, output: wideOutput, preview: widePreviewLayer, name: "wide") }
+        if roles.contains(.tele) { try addCamera(pair.tele, output: teleOutput, preview: telePreviewLayer, name: "tele") }
 
         // Audio.
         try addMicrophone()
 
         // Pick the best format that both cameras can run together.
-        let format = try selectFormat(pair: pair, quality: quality)
+        let format = try selectFormat(pair: pair, roles: roles, quality: quality)
 
-        let videoSettings: [CameraRole: [String: Any]] = [
-            .wide: wideOutput.recommendedVideoSettings(forVideoCodecType: .hevc, assetWriterOutputFileType: .mov) ?? [:],
-            .tele: teleOutput.recommendedVideoSettings(forVideoCodecType: .hevc, assetWriterOutputFileType: .mov) ?? [:],
-        ]
+        var videoSettings: [CameraRole: [String: Any]] = [:]
+        for role in roles {
+            let output = role == .wide ? wideOutput : teleOutput
+            videoSettings[role] = output.recommendedVideoSettings(forVideoCodecType: .hevc, assetWriterOutputFileType: .mov) ?? [:]
+        }
         let audioSettings = audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov) as? [String: Any]
 
-        observePressure(pair)
+        observePressure(roles.map(pair.device(for:)))
 
         let config = CaptureConfiguration(
             pair: pair,
+            roles: roles,
             format: format,
             hardwareCost: session.hardwareCost,
             systemPressureCost: session.systemPressureCost,
@@ -151,7 +157,8 @@ final class MultiCamController: NSObject {
 
     /// Extra digital zoom on top of the lens (1.0 = native lens).
     func setZoom(_ factor: CGFloat, for role: CameraRole) {
-        guard let device = configuration?.pair.device(for: role) else { return }
+        guard let config = configuration, config.roles.contains(role) else { return }
+        let device = config.pair.device(for: role)
         sessionQueue.async {
             self.zoomFactors[role] = factor
             do {
@@ -250,21 +257,20 @@ final class MultiCamController: NSObject {
 
     /// Tries each tier from best to worst and keeps the first one whose
     /// `hardwareCost` stays within budget (<= 1.0).
-    private func selectFormat(pair: CameraPair, quality: QualityPreference) throws -> FormatChoice {
-        let tiers = FormatSelector.tiers(for: quality, wide: pair.wide, tele: pair.tele)
-        for tier in tiers {
-            guard let wf = FormatSelector.format(on: pair.wide, matching: tier),
-                  let tf = FormatSelector.format(on: pair.tele, matching: tier) else { continue }
-            do {
-                try apply(wf, fps: tier.fps, to: pair.wide)
-                try apply(tf, fps: tier.fps, to: pair.tele)
-            } catch {
-                continue
+    private func selectFormat(pair: CameraPair, roles: [CameraRole], quality: QualityPreference) throws -> FormatChoice {
+        let tiers = FormatSelector.tiers(for: quality, devices: roles.map(pair.device(for:)))
+        tierLoop: for tier in tiers {
+            var formats: [CameraRole: AVCaptureDevice.Format] = [:]
+            for role in roles {
+                let device = pair.device(for: role)
+                guard let f = FormatSelector.format(on: device, matching: tier) else { continue tierLoop }
+                do { try apply(f, fps: tier.fps, to: device) } catch { continue tierLoop }
+                formats[role] = f
             }
             if session.hardwareCost <= 1.0 {
                 print("Selected format \(tier.width)x\(tier.height)@\(tier.fps) hardwareCost=\(session.hardwareCost) pressureCost=\(session.systemPressureCost)")
-                self.tiers.set([.wide: tier, .tele: tier])
-                return FormatChoice(wideFormat: wf, teleFormat: tf, width: tier.width, height: tier.height, fps: tier.fps)
+                self.tiers.set(Dictionary(uniqueKeysWithValues: roles.map { ($0, tier) }))
+                return FormatChoice(formats: formats, width: tier.width, height: tier.height, fps: tier.fps)
             }
         }
         throw CaptureError.noFormatFits
@@ -281,8 +287,8 @@ final class MultiCamController: NSObject {
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
     }
 
-    private func observePressure(_ pair: CameraPair) {
-        pressureObservations = [pair.wide, pair.tele].map { device in
+    private func observePressure(_ devices: [AVCaptureDevice]) {
+        pressureObservations = devices.map { device in
             device.observe(\.systemPressureState, options: [.new]) { [weak self] device, _ in
                 self?.onSystemPressureChange?(device.systemPressureState.level)
             }

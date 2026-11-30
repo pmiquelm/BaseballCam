@@ -15,12 +15,11 @@ enum QualityPreference: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// A single resolution/frame-rate configuration shared by both cameras.
+/// A single resolution/frame-rate configuration shared by the cameras in use.
 /// Both cameras always use the same dimensions and fps so that the two files
 /// line up frame-for-frame and the live stream encoder never sees a size change.
 struct FormatChoice: CustomStringConvertible {
-    let wideFormat: AVCaptureDevice.Format
-    let teleFormat: AVCaptureDevice.Format
+    let formats: [CameraRole: AVCaptureDevice.Format]
     let width: Int32
     let height: Int32
     let fps: Double
@@ -58,17 +57,17 @@ enum FormatSelector {
     ]
 
     /// Ordered list of tiers to try, best first, for the given preference.
-    static func tiers(for preference: QualityPreference, wide: AVCaptureDevice, tele: AVCaptureDevice) -> [FormatTier] {
+    static func tiers(for preference: QualityPreference, devices: [AVCaptureDevice]) -> [FormatTier] {
         switch preference {
         case .hd1080p60:
             return [FormatTier(width: 1920, height: 1080, fps: 60), FormatTier(width: 1920, height: 1080, fps: 30)]
         case .hd1080p30:
             return [FormatTier(width: 1920, height: 1080, fps: 30)]
         case .max:
-            let w = Set(supportedTiers(of: wide))
-            let t = Set(supportedTiers(of: tele))
+            guard let first = devices.first else { return [] }
+            let common = devices.dropFirst().reduce(Set(supportedTiers(of: first))) { $0.intersection(supportedTiers(of: $1)) }
             // 24 fps is only a thermal fallback, never a starting point for sports.
-            return w.intersection(t).filter { $0.fps >= 30 }.sorted { $0.score > $1.score }
+            return common.filter { $0.fps >= 30 }.sorted { $0.score > $1.score }
         }
     }
 

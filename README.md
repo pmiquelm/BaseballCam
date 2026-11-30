@@ -9,6 +9,38 @@ For a step-by-step explanation of how everything works, from the basics up to th
 **[docs/HowItWorks.md](docs/HowItWorks.md)**. Each change to people detection and the director, and what it did
 to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md)**.
 
+## Install with TestFlight
+
+Every pull request and every merge to `main` is signed in CI and uploaded to TestFlight (see
+[How changes ship](#how-changes-ship)). After Apple finishes processing it (usually 5–15 minutes), the TestFlight
+app on the iPhone offers the update. Signing uses an App Store Connect team API key with Admin access, stored as the
+repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8`, plus `APPLE_TEAM_ID` (the 10-character Team ID
+from the Apple Developer site, Membership details). Bundle ID `com.pmiquelm.baseballcam`.
+
+## How changes ship
+
+Every change is tried on the phone before it reaches `main`.
+
+1. **Work on a branch and open a pull request.** Nothing is pushed straight to `main`.
+2. **Every push to the pull request is built, checked, and uploaded to TestFlight.** A newer push cancels the
+   older run, so only the latest commit is uploaded. Documentation-only changes don't build.
+3. **Try it on the phone.** In the TestFlight app, the build's *What to Test* says where it came from:
+   `PR #12: <title>`, the branch and commit, and "Not on main yet". If something's wrong, push a fix to the same
+   pull request and a new build follows.
+4. **When it works, merge the pull request** (a merge commit, so commit ids stay valid). The merge builds and
+   uploads once more, labelled `main`, so the phone ends up on `main` again.
+
+Build numbers are the UTC time of the run, `YYMMDD.HHMM.SS` (e.g. `261129.1532.7`), so they always go up
+whichever branch they come from. To change the version people see, edit `MARKETING_VERSION` in a pull request.
+TestFlight builds expire after 90 days; **Actions → Build → Run workflow** on `main` makes a fresh one.
+
+**One-time settings** (only the repo owner can change them):
+- App Store Connect → the app → TestFlight → your internal group → turn on **Automatic Distribution**, so every
+  upload reaches the phone without adding it by hand.
+- GitHub → Settings → Branches → **Add branch ruleset** for `main`: *Require a pull request before merging*
+  (0 approvals) and *Require status checks to pass* (the `build` check). Under Settings → General, tick
+  **Automatically delete head branches**.
+
 ## Install without a Mac (free)
 
 Every CI run produces **BaseballCam.ipa**. Install it with SideStore and a free Apple ID. A computer is needed only
@@ -30,9 +62,9 @@ In Xcode, open **BaseballCam target › Signing & Capabilities**, choose your Te
 the bundle identifier if it's taken. Then build to your phone. Xcode fetches
 [HaishinKit](https://github.com/HaishinKit/HaishinKit.swift) (RTMP streaming) via Swift Package Manager.
 
-**CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app (unsigned) and DirectorLab on every push and
-pull request on a macOS runner. It also runs DirectorLab end to end on a generated test video and tests
-`ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
+**CI:** GitHub Actions (`.github/workflows/build.yml`) builds the iOS app and DirectorLab for every pull request and
+merge to `main` on a macOS runner, and uploads the app to TestFlight. It also runs DirectorLab end to end on a generated test video, checks the Smart Coach
+login against test vectors, and tests `ble_decode.py`. A green check means it compiles. It doesn't mean it has been tested on a phone.
 
 ## Using it
 
@@ -41,6 +73,10 @@ pull request on a macOS runner. It also runs DirectorLab end to end on a generat
    In Settings you can add digital zoom on either lens, e.g. so the zoom shot frames pitcher and batter tightly.
 3. Tap **Record**. Both cameras record at the best format the phone can sustain on both at once.
 4. Mode: **Auto** (Vision director), or **Wide** / **Zoom** to force a shot. Tapping the small view also forces that camera.
+   **Single camera:** Settings › Cameras › **Record** › *Wide only* or *Zoom only* records just that camera, full
+   screen. You get one file (`wide.mov` or `tele.mov`), roughly half the storage and less heat, and the best format one
+   camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
+   work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
 5. **Go live**: paste your YouTube *Stream URL* and *Stream key* (YouTube Studio › Go Live › Stream) into Settings first.
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
@@ -410,12 +446,44 @@ it to trigger a little more easily than on a real field. A scrimmage or batting 
 
 ## Pitch radar (Pocket Radar Smart Coach)
 
-The Smart Coach talks Bluetooth LE to Pocket Radar's own app, but its protocol isn't published. BaseballCam has the
-tools to work it out once. After that, a few fields in Settings are all it takes, with no code change.
+The Smart Coach doesn't use normal Bluetooth pairing. There's no PIN, and it never shows up in iOS Settings ›
+Bluetooth. Its own app logs in over Bluetooth LE instead. The password is in the radar's advertisement, and a key
+exchange then sets up AES-128 encryption. Until that login is done, the radar sends nothing useful. BaseballCam now
+does the login itself. The protocol was worked out from the official Android app by
+[python-pocketradar-smartcoach](https://github.com/laszlof/python-pocketradar-smartcoach); details are in
+[HowItWorks › Part 11](docs/HowItWorks.md#part-11-pitch-radar).
 
-**1. Capture.** Force-quit the Pocket Radar app, then turn the radar on and open
-**Settings › Pitch radar › Bluetooth explorer** and scan. If iOS asks for a pairing code, enter the 3-digit code
-shown on the radar. Then:
+**Set up (once):**
+
+1. **Force-quit the Pocket Radar app.** The radar takes one phone at a time. If it's connected elsewhere, the scan
+   list shows *in use by another phone*.
+2. Switch the radar on. Open **Settings › Pitch radar**, leave *Radar type* on **Pocket Radar Smart Coach**, and
+   open **Find radar**. Tap **Scan for devices**, then tap the **SC-…** device (marked *Smart Coach*).
+3. The status goes *Connecting → Logging in → Connected*, and the battery level appears. Tap
+   **Use SC-… as my radar**. That also turns on **Use radar**.
+4. Test it: throw a ball past the radar (or tap **Start measuring**). The speed appears under the buttons.
+
+The main screen shows the radar's state under the stream status: green *Radar connected · battery 80%*, yellow
+while connecting, red *Radar not connected* (tap it to look for the radar again). Check it before the first pitch.
+
+After that, the app looks for the radar every time it starts, and again whenever the connection drops, so you just
+switch the radar on. For games, use the radar's **Constant-on** mode (hold MODE until the screen shows `Con`), so it
+measures every pitch without a button press. Run it from a USB power pack: AAA batteries won't last a game.
+
+**If it won't connect:**
+
+- *Logging in to SC-…* stays on, or it says the radar rejected the login: switch the radar off and on. The app
+  scans again and retries with the new password by itself.
+- *Looking for SC-…* stays on: the radar is off, out of range, or connected to another phone.
+- If speeds never appear, start a **capture** in Find radar (below) while you throw a few balls, and share the file.
+  The capture logs each message both as received and decrypted (`"kind": "decrypted"`).
+
+### Other radars (or if the Smart Coach protocol changes)
+
+Set *Radar type* to **Other (custom decoder)**. The explorer then subscribes to every characteristic and decodes speeds
+with settings you find from a capture:
+
+**1. Capture.** Force-quit the radar's own app, open **Settings › Pitch radar › Bluetooth explorer** and scan. Then:
 
 - Connect to the radar and tap *Use … as my radar*.
 - Tap **Start capture**. The app subscribes to every characteristic and logs every byte.
@@ -432,26 +500,31 @@ python3 Tools/ble_decode.py ble-2026-03-01_14-02-11.jsonl
 The script tries every characteristic, byte offset, number format and scale (tenths, km/h, m/s, …) against your logged
 speeds. It prints the settings to enter: speed characteristic, format, offset, scale and, if needed, a packet prefix.
 
-**3. Enter the settings** in Settings › Pitch radar and turn on **Use radar**. The explorer's
+**3. Enter the settings** in Settings › Pitch radar › *Radar decoder* and turn on **Use radar**. The explorer's
 *Decoded with current settings* box confirms it works.
 
-**If nothing changes when the radar measures,** the radar probably waits for a "start" command from its app.
-Capture the official app's traffic and copy its writes:
+**If nothing changes when the radar measures,** the radar probably waits for a "start" command or a login from its
+app, as the Smart Coach does. Capture the official app's traffic and copy its writes:
 
 - **iPhone:** install Apple's Bluetooth logging profile from developer.apple.com, then record with PacketLogger
-  (in *Additional Tools for Xcode*) while the Pocket Radar app connects and measures.
+  (in *Additional Tools for Xcode*) while the radar's app connects and measures.
 - **Android:** turn on *Developer options › Bluetooth HCI snoop log*, then open the bug report's log in Wireshark
   with the filter `btatt`.
 
 Look for ATT *Write Request* or *Write Command* packets right after it connects. Try them with the explorer's
-**Write** section. Once the radar starts sending, add them as **start-up writes** in Settings.
+**Write** section. Once the radar starts sending, add them as **start-up writes** in Settings. Fixed writes can't
+replay an encrypted login like the Smart Coach's.
 
-**What you get once it's decoded:**
+**What you get:**
 
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
 - On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
-- `directorlab export` and `--render` burn the same graphic into the video. Use `--no-radar` to leave it out.
+- **Show speed in saved video** (on by default) draws the same graphic into both cameras' files (`wide.mov` and
+  `tele.mov`), so it's there in any player or editor. It can't be removed afterwards. Turn it off to keep the footage
+  clean. Only the frames that show a speed are copied and drawn on, a few seconds per pitch.
+- `directorlab export` and `--render` draw the graphic for pitches that aren't already in the video. Use `--no-radar`
+  to leave it out.
 
 ## Code map
 
@@ -462,7 +535,7 @@ BaseballCam/
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
   Shared/     CameraRole, switch-log types (shared by the app and DirectorLab)
-  Radar/      RadarManager (CoreBluetooth: explorer, capture log, configurable speed decoder)
+  Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
 Tools/
@@ -483,7 +556,7 @@ From there:
 ## Known limitations and things to test
 
 - **Format "Max":** the phone tries each 16:9 format, best first (resolution × fps, up to 4K60), and keeps the first one
-  whose multi-cam `hardwareCost` is ≤ 1. Check **Settings › Device** to see what it picked. If you see frame drops or
+  whose multi-cam `hardwareCost` is ≤ 1. Check **Settings › Device info** to see what it picked. If you see frame drops or
   "HOT", switch to 1080p60 or 1080p30.
 - **Storage:** 4K30 on both cameras is roughly 25–30 GB per hour. Settings shows an estimate and the free space.
 - **Heat and battery:** two cameras, three encoders and Vision running for 2–3 hours in the sun is a lot.

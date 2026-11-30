@@ -1,24 +1,89 @@
 import SwiftUI
 
+/// Settings: one row per area, each opening its own page.
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form {
-                streamSection
-                cameraSection
-                StorageSettingsSection(storage: model.storage)
-                directorSection
-                RadarSettingsSection()
-                infoSection
+            List {
+                Section {
+                    row(.cameras, value: model.settings.cameraSetup.label)
+                    row(.storage, value: model.settings.recordToDrive ? "External drive" : "iPhone")
+                    row(.stream, value: model.settings.stream.streamKey.isEmpty ? "Not set up" : "\(model.settings.stream.height)p")
+                    row(.radar, value: model.settings.radar.enabled ? (model.settings.radar.deviceName.isEmpty ? "On" : model.settings.radar.deviceName) : "Off")
+                    row(.director, value: model.configuration?.single == nil ? "Auto switching" : "Off (one camera)")
+                }
+                Section {
+                    row(.device, value: model.configuration?.format.description ?? "")
+                }
             }
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsPage.self) { SettingsPageView(page: $0) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .onAppear { OrientationLock.set([.landscapeRight, .portrait]) }
+        .onDisappear { OrientationLock.set(.landscapeRight) }
+    }
+
+    private func row(_ page: SettingsPage, value: String) -> some View {
+        NavigationLink(value: page) {
+            LabeledContent {
+                Text(value).lineLimit(1)
+            } label: {
+                Label(page.title, systemImage: page.icon)
+            }
+        }
+    }
+}
+
+enum SettingsPage: Hashable, CaseIterable {
+    case cameras, storage, stream, radar, director, device
+
+    var title: String {
+        switch self {
+        case .cameras: return "Cameras"
+        case .storage: return "Recording location"
+        case .stream: return "YouTube live"
+        case .radar: return "Pitch radar"
+        case .director: return "Auto director"
+        case .device: return "Device info"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cameras: return "camera"
+        case .storage: return "externaldrive"
+        case .stream: return "antenna.radiowaves.left.and.right"
+        case .radar: return "speedometer"
+        case .director: return "wand.and.stars"
+        case .device: return "info.circle"
+        }
+    }
+}
+
+/// One settings page. Its own view (not a closure in SettingsView), so it updates live.
+struct SettingsPageView: View {
+    @EnvironmentObject var model: AppModel
+    let page: SettingsPage
+
+    var body: some View {
+        Form {
+            switch page {
+            case .cameras: cameraSection
+            case .storage: StorageSettingsSection(storage: model.storage)
+            case .stream: streamSection
+            case .radar: RadarSettingsSection()
+            case .director: directorSection
+            case .device: infoSection
+            }
+        }
+        .navigationTitle(page.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - Stream
@@ -70,6 +135,10 @@ struct SettingsView: View {
 
     private var cameraSection: some View {
         Section {
+            Picker("Record", selection: $model.settings.cameraSetup) {
+                ForEach(CameraSetup.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(model.isRecording || model.isStreaming)
             Picker("Wide lens", selection: $model.settings.wideLens) {
                 ForEach(WideLensPreference.allCases) { Text($0.label).tag($0) }
             }
@@ -92,7 +161,7 @@ struct SettingsView: View {
         } header: {
             Text("Cameras")
         } footer: {
-            Text("Digital zoom is applied before recording, so it is baked into the files. Lens and quality can't be changed while recording. When the phone gets hot, the app first halves the Vision analysis rate and dims the screen, then lowers frame rate (zoom camera first, then wide), then resolution (same order). Quality comes back after the phone has cooled down. Files stay one continuous recording; changes are logged to events.jsonl.")
+            Text("Record both cameras with automatic switching, or just one (wide or zoom) for a single file, less heat and storage, and no switching. With one camera, the other camera's settings are ignored. Digital zoom is applied before recording, so it is baked into the files. Cameras, lens and quality can't be changed while recording (or streaming, for Record). When the phone gets hot, the app first halves the Vision analysis rate and dims the screen, then lowers frame rate (zoom camera first, then wide), then resolution (same order). Quality comes back after the phone has cooled down. Files stay one continuous recording; changes are logged to events.jsonl.")
         }
     }
 
@@ -139,7 +208,7 @@ struct SettingsView: View {
                     LabeledContent("Heat savings active", value: model.thermalSteps.joined(separator: ", "))
                 }
                 LabeledContent("Hardware cost", value: String(format: "%.2f", c.hardwareCost))
-                LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (both files)", model.estimatedGBPerHour))
+                LabeledContent("Storage", value: String(format: "≈%.0f GB / hour (all files)", model.estimatedGBPerHour))
                 LabeledContent("Free space", value: String(format: "%.0f GB", model.freeSpaceGB))
             } else {
                 Text(model.setupError ?? "Cameras not configured yet")

@@ -118,10 +118,14 @@ final class ThermalGovernor {
         if !applied.contains(.dimScreen) { return .dimScreen }
 
         let tiers = camera.currentTiers
-        guard let wide = tiers[.wide], let tele = tiers[.tele] else { return nil }
+        // The cameras in use (one in a single-camera setup), zoom camera first on ties.
+        let active: [(CameraRole, FormatTier)] = [CameraRole.tele, .wide].compactMap { role in tiers[role].map { (role, $0) } }
+        guard !active.isEmpty else { return nil }
 
         // Frame rate first: the camera with the higher fps, zoom camera on ties.
-        let fpsOrder: [(CameraRole, FormatTier)] = tele.fps >= wide.fps ? [(.tele, tele), (.wide, wide)] : [(.wide, wide), (.tele, tele)]
+        let fpsOrder = active.enumerated().sorted { a, b in
+            a.element.1.fps != b.element.1.fps ? a.element.1.fps > b.element.1.fps : a.offset < b.offset
+        }.map { $0.element }
         for (role, tier) in fpsOrder {
             if let lower = lowerFPS(tier.fps), lower >= settings.minFPS {
                 let candidate = FormatTier(width: tier.width, height: tier.height, fps: lower)
@@ -130,7 +134,9 @@ final class ThermalGovernor {
         }
 
         // Then resolution: the camera with more pixels, zoom camera on ties.
-        let resOrder: [(CameraRole, FormatTier)] = tele.height >= wide.height ? [(.tele, tele), (.wide, wide)] : [(.wide, wide), (.tele, tele)]
+        let resOrder = active.enumerated().sorted { a, b in
+            a.element.1.height != b.element.1.height ? a.element.1.height > b.element.1.height : a.offset < b.offset
+        }.map { $0.element }
         for (role, tier) in resOrder {
             let lower = camera.resolutions(for: role)
                 .filter { $0.height < tier.height && $0.height >= settings.minHeight }

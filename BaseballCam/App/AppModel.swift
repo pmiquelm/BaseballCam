@@ -65,6 +65,8 @@ final class AppModel: NSObject, ObservableObject {
     private let liveProgram = Locked<CameraRole>(.tele)
     /// Non-nil while streaming with a delay > 0.
     private let delayBuffer = Locked<StreamDelayBuffer?>(nil)
+    /// False with a single camera: there's nothing to switch to, so the director's Vision analysis is skipped.
+    private let analyzeFrames = Locked(true)
     private var hudTimer: Timer?
     private(set) lazy var scheduler = GameScheduler(model: self)
     private var uiThrottle: Double = 0
@@ -136,12 +138,13 @@ final class AppModel: NSObject, ObservableObject {
     private func configureCamera() {
         let wideLens = settings.wideLens
         let quality = settings.quality
+        let setup = settings.cameraSetup
         let wideZoom = settings.wideZoom
         let teleZoom = settings.teleZoom
         DispatchQueue.main.async { self.governor.reset() } // touches UIScreen: main thread only
         camera.sessionQueue.async {
             do {
-                let config = try self.camera.configure(wideLens: wideLens, quality: quality)
+                let config = try self.camera.configure(wideLens: wideLens, quality: quality, setup: setup)
                 self.camera.session.startRunning()
                 self.camera.setZoom(CGFloat(wideZoom), for: .wide)
                 self.camera.setZoom(CGFloat(teleZoom), for: .tele)
@@ -149,10 +152,21 @@ final class AppModel: NSObject, ObservableObject {
                     self.configuration = config
                     self.setupError = nil
                     self.updateTeleNominal()
+                    self.applyCameraSetup(config)
                 }
             } catch {
                 DispatchQueue.main.async { self.setupError = error.localizedDescription }
             }
+        }
+    }
+
+    /// One camera: pin the program to it (no auto switching, no analysis). Both: back to the auto director.
+    private func applyCameraSetup(_ config: CaptureConfiguration) {
+        analyzeFrames.set(config.single == nil)
+        if let single = config.single {
+            setMode(single == .wide ? .wide : .tele)
+        } else if mode != .auto {
+            setMode(.auto)
         }
     }
 
@@ -286,7 +300,9 @@ final class AppModel: NSObject, ObservableObject {
     private func handleRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
         let text = SpeedBadge.label(speed: speed, unit: unit)
         lastPitch = text
-        recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw)
+        recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw,
+                                     burnIn: settings.radar.showInRecording ? text : nil,
+                                     duration: settings.radar.badgeSeconds)
         if settings.radar.showOnStream {
             delayBuffer.get()?.addBadge(text, at: hostTime, duration: settings.radar.badgeSeconds)
         }
@@ -305,7 +321,8 @@ final class AppModel: NSObject, ObservableObject {
         if settings.wideZoom != old.wideZoom { camera.setZoom(CGFloat(settings.wideZoom), for: .wide) }
         if settings.teleZoom != old.teleZoom { camera.setZoom(CGFloat(settings.teleZoom), for: .tele) }
         if settings.wideZoom != old.wideZoom || settings.teleZoom != old.teleZoom { updateTeleNominal() }
-        if (settings.wideLens != old.wideLens || settings.quality != old.quality) && !isRecording {
+        if (settings.wideLens != old.wideLens || settings.quality != old.quality || settings.cameraSetup != old.cameraSetup)
+            && !isRecording && !isStreaming {
             configuration = nil
             configureCamera()
         }
@@ -362,18 +379,19 @@ final class AppModel: NSObject, ObservableObject {
         return max(ballInPlayLookback, deadBallLookback) + 0.3
     }
 
-    /// Rough storage use for both files, in GB per hour.
+    /// Rough storage use for all files (one per camera in use), in GB per hour.
     var estimatedGBPerHour: Double {
-        guard let f = configuration?.format else { return 0 }
+        guard let configuration else { return 0 }
+        let f = configuration.format
         let bitsPerSecondPerCamera = Double(f.width) * Double(f.height) * f.fps * 0.12
-        return 2 * bitsPerSecondPerCamera * 3600 / 8 / 1_000_000_000
+        return Double(configuration.roles.count) * bitsPerSecondPerCamera * 3600 / 8 / 1_000_000_000
     }
 }
 
 extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
-        analyzer.submit(sampleBuffer, role: role)
+        if analyzeFrames.get() { analyzer.submit(sampleBuffer, role: role) }
         if let buffer = delayBuffer.get() {
             // Delayed stream: keep both cameras, pick with hindsight on the way out.
             buffer.pushVideo(sampleBuffer, role: role)
