@@ -1,6 +1,6 @@
 {
   "clip": "keR0",
-  "complete": false,
+  "complete": true,
   "plays": [
     {
       "start": 272.7,
@@ -15,6 +15,16 @@
       "kind": "inPlay",
       "note": "director: ballInPlay:motion",
       "checked": false
+    },
+    {
+      "start": 496.7,
+      "end": 504.6,
+      "kind": "walk"
+    },
+    {
+      "start": 531.9,
+      "end": 541.4,
+      "kind": "inPlay"
     }
   ]
 }

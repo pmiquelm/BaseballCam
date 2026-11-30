@@ -1,23 +1,9 @@
 {
   "clip": "SDBM",
-  "complete": false,
+  "complete": true,
   "plays": [
     {
-      "start": 20.6,
-      "end": 34.5,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 57.9,
-      "end": 75.1,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 77.0,
+      "start": 77,
       "end": 107.3,
       "kind": "inPlay",
       "note": "director: ballInPlay:batter",
@@ -38,32 +24,14 @@
       "checked": false
     },
     {
-      "start": 304.5,
-      "end": 323.6,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
+      "start": 502.7,
+      "end": 512.7,
+      "kind": "inPlay"
     },
     {
-      "start": 333.0,
-      "end": 337.1,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 349.3,
-      "end": 353.9,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:runners",
-      "checked": false
-    },
-    {
-      "start": 414.6,
-      "end": 417.9,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
+      "start": 593.6,
+      "end": 601.5,
+      "kind": "inPlay"
     }
   ]
 }

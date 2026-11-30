@@ -22,17 +22,15 @@ How to read a row:
 
 | Date | Detection code | Commit | Caught | Missed | False cuts | Cut to wide | Back to zoom | Clips | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-30 | `f4da92e41f` | 2c4edfe | 0/0 | — | 0 | — | — | 6 run, 0 scored (0 with complete truth) | First bench run (6 clips, before ground truth) |
+| 2026-11-30 | `f4da92e41f` | e44c9d4 | 10/14 | SDBM 8:23, SDBM 9:54, keR0 8:52, Tke 2:44 | 7 | +0.0 s | +0.0 s | 4 run, 4 scored (3 with complete truth) | First bench run: 4 clips, 3 with ground truth |
 
 ## Runs, clip by clip
 
-### 2026-11-30 · `f4da92e41f` · 2c4edfe · First bench run (6 clips, before ground truth)
+### 2026-11-30 · `f4da92e41f` · e44c9d4 · First bench run: 4 clips, 3 with ground truth
 
 | Clip | Caught | Missed (clip time) | False cuts | Cut to wide | Back to zoom |
 | --- | --- | --- | --- | --- | --- |
-| SDBM | no ground truth | | 9 cuts to wide | | |
-| keR0 | no ground truth | | 2 cuts to wide | | |
-| Tke | no ground truth | | 6 cuts to wide | | |
-| UZQ | no ground truth | | 8 cuts to wide | | |
-| edR | no ground truth | | 8 cuts to wide | | |
-| 5KA | no ground truth | | 6 cuts to wide | | |
+| SDBM | 3/5 | 8:23, 9:54 | 0:21, 0:58, 5:04, 5:33, 5:49, 6:55 | +0.0 s | +0.0 s |
+| keR0 | 2/3 | 8:52 | — | +0.0 s | +0.1 s |
+| Tke | 5/6 | 2:44 | 9:47 | +0.0 s | +0.0 s |
+| edR | 0/0 (truth incomplete) | — | — | — | — |

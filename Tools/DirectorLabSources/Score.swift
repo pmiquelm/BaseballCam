@@ -11,8 +11,9 @@ import Foundation
 ///   - `live`: action without a hit (steal, wild pitch, passed ball, pickoff). The director should go wide.
 ///   - `walk`, `unsure`: either is fine; a cut to wide here is neither caught nor false.
 /// Any time not inside a play is "nothing happening": a cut to wide there is a false cut.
-/// `complete` = someone watched the whole clip, so plays nobody listed really didn't happen. Plays with
-/// `"checked": false` are unconfirmed drafts (Tools/Bench/draft.py) and are ignored.
+/// `complete` = someone watched the whole clip, so plays nobody listed really didn't happen, and the plays left in
+/// the file are confirmed. Until then, plays with `"checked": false` are unconfirmed drafts (Tools/Bench/draft.py)
+/// and are ignored.
 enum Score {
     struct Truth: Codable {
         var clip: String
@@ -58,7 +59,9 @@ enum Score {
     /// A wide cut up to this long after a play's end is part of that play, not a false cut.
     static let after = 2.0
 
-    static func score(switches: [Switch], truth: Truth) -> ClipResult {
+    /// `drafts`: unchecked plays, left out of the score but not counted as false cuts either (the clip isn't
+    /// labelled yet there).
+    static func score(switches: [Switch], truth: Truth, drafts: [Play] = []) -> ClipResult {
         let cuts = switches.sorted { $0.t < $1.t }
         let wides = cuts.filter { $0.camera == "wide" }
         var details: [PlayResult] = []
@@ -77,7 +80,7 @@ enum Score {
             details.append(r)
         }
         let falseCuts = wides.filter { cut in
-            !truth.plays.contains { cut.t >= $0.start - early && cut.t <= $0.end + after }
+            !(truth.plays + drafts).contains { cut.t >= $0.start - early && cut.t <= $0.end + after }
         }.map { round1($0.t) }
         let caught = details.filter { $0.cutDelay != nil }
         return ClipResult(clip: truth.clip, complete: truth.complete, plays: details.count, caught: caught.count,
@@ -88,10 +91,14 @@ enum Score {
 
     static func run(runFolder: URL, truthURL: URL, jsonOut: URL?) throws {
         var truth = try JSONDecoder().decode(Truth.self, from: Data(contentsOf: truthURL))
-        truth.plays.removeAll { $0.checked == false }
+        var drafts: [Play] = []
+        if !truth.complete {
+            drafts = truth.plays.filter { $0.checked == false }
+            truth.plays.removeAll { $0.checked == false }
+        }
         let switchesURL = runFolder.pathExtension == "json" ? runFolder : runFolder.appendingPathComponent("switches.json")
         let switches = try JSONDecoder().decode(Switches.self, from: Data(contentsOf: switchesURL)).switches
-        let result = score(switches: switches, truth: truth)
+        let result = score(switches: switches, truth: truth, drafts: drafts)
         print(describe(result))
         if let jsonOut {
             let encoder = JSONEncoder()
@@ -114,7 +121,7 @@ enum Score {
         return lines.joined(separator: "\n")
     }
 
-    private static func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    private static func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 + 0 }  // + 0: no "-0.0"
     private static func median(_ v: [Double]) -> Double? {
         guard !v.isEmpty else { return nil }
         let s = v.sorted()

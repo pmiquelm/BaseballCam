@@ -1,6 +1,6 @@
 {
   "clip": "Tke",
-  "complete": false,
+  "complete": true,
   "plays": [
     {
       "start": 63.9,
@@ -8,6 +8,11 @@
       "kind": "inPlay",
       "note": "director: ballInPlay:batter",
       "checked": false
+    },
+    {
+      "start": 164.5,
+      "end": 174.5,
+      "kind": "inPlay"
     },
     {
       "start": 243.8,
@@ -33,13 +38,6 @@
     {
       "start": 489.7,
       "end": 496.9,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 586.7,
-      "end": 600.6,
       "kind": "inPlay",
       "note": "director: ballInPlay:motion",
       "checked": false

@@ -179,7 +179,7 @@ $("save").onclick = () => {
   sort();
   const out = { clip: truth.clip, complete: truth.complete,
     plays: truth.plays.map(p => { const o = { start: round(p.start), end: round(p.end), kind: p.kind };
-      if (p.note) o.note = p.note; if (p.checked === false) o.checked = false; return o; }) };
+      if (p.note) o.note = p.note; if (p.checked === false && !truth.complete) o.checked = false; return o; }) };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2) + "\n"], { type: "application/json" }));
   a.download = `${truth.clip}.json`; a.click();

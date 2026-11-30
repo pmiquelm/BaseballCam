@@ -59,8 +59,9 @@ Making it, for a new clip:
    "I watched the whole clip", save, and put the file in `Tools/Bench/truth/`.
 3. Commit it and run the bench again (it only re-scores).
 
-Plays still marked "to check" are left out of the score, so an unchecked draft doesn't score the director
-against itself.
+Until "I watched the whole clip" is ticked, plays still marked "to check" are left out of the score, so an
+unchecked draft doesn't score the director against itself. Once it's ticked, every play left in the file counts as
+confirmed.
 
 ## Scoring (`directorlab score`)
 

@@ -36,9 +36,7 @@ are never committed.
 | SDBM | SDBMQAUSGys | Night, low behind the backstop | 497–1097 s |
 | keR0 | keR0cS2m9LA | Day, high and far, with cutaways | 900–1500 s |
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1200 s |
-| UZQ | UZQYW1iTT5w | Handheld, dusk into night | 2000–2600 s |
 | edR | edRaHp1Kv2U | Fixed fisheye, high | 1400–2000 s |
-| 5KA | 5KABwVf0ELk | 9U, off to the 3B side, zoomed (roles should stand down) | 600–1200 s |
 | QmSA | QmSAwPEseaE | 4K fixed wide cam behind the backstop (also used for the zoom-camera tests) | to come |
 | 7whY | 7whYMagquUM | 4K broadcast: operated camera with cuts to other angles | to come |
 
