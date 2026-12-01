@@ -6,6 +6,10 @@ struct ScheduleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ScheduleSettings()
     @State private var problem: String?
+    @State private var busy = false
+    /// A game already on the channel to stream to, or "" for a new video with `draft.title`.
+    @State private var game = ""
+    @State private var games: [YouTubeAccount.Broadcast] = []
 
     var body: some View {
         NavigationStack {
@@ -49,9 +53,25 @@ struct ScheduleView: View {
                     }
                 }
 
-                if draft.stream {
+                if draft.stream && model.youtube.isSignedIn {
                     Section {
-                        Text("Going live sends the stream to your stream key. In YouTube Studio you can schedule the broadcast for the same time with Auto-start on, or just use the default \"Stream now\" key.")
+                        Picker("Video", selection: $game) {
+                            Text("New video").tag("")
+                            ForEach(games.filter { !$0.isLive }) { Text($0.label).tag($0.id) }
+                        }
+                        if game.isEmpty {
+                            TextField("Title, e.g. Tigers vs Bears", text: $draft.title)
+                        }
+                    } header: {
+                        Text("On YouTube")
+                    } footer: {
+                        Text(game.isEmpty
+                             ? "Arming creates this game on your YouTube channel, ready to go live at the start time. Cancelling the start deletes it again."
+                             : "Streams to this video, made in YouTube Studio. Arming ties it to this phone's stream key. Cancelling leaves it as it is.")
+                    }
+                } else if draft.stream {
+                    Section {
+                        Text("Going live sends the stream to your stream key. To give each game its own title, sign in with Google in Settings › YouTube live. Or schedule the broadcast in YouTube Studio for the same time with Auto-start on.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -64,9 +84,12 @@ struct ScheduleView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(model.settings.schedule.armed ? "Update" : "Arm") {
-                        problem = model.scheduler.arm(draft)
-                        if problem == nil { dismiss() }
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Button(model.settings.schedule.armed ? "Update" : "Arm") {
+                            Task { await armTapped() }
+                        }
                     }
                 }
             }
@@ -77,7 +100,54 @@ struct ScheduleView: View {
                     let t = Date().addingTimeInterval(30 * 60).timeIntervalSinceReferenceDate
                     draft.startAt = Date(timeIntervalSinceReferenceDate: (t / 900).rounded(.up) * 900)
                 }
+                if !draft.armed || draft.title.isEmpty { draft.title = model.suggestedTitle(for: draft.startAt) }
+                game = draft.armed && !draft.ownsBroadcast ? (draft.broadcastID ?? "") : ""
+                games = model.youtube.upcoming
+                Task {
+                    await model.youtube.loadUpcoming()
+                    games = model.youtube.upcoming
+                }
             }
+            .onChange(of: game) { _, id in
+                // Start at the time the game was scheduled for in YouTube Studio.
+                if let start = games.first(where: { $0.id == id })?.start, start > Date() {
+                    draft.startAt = start
+                }
+            }
+        }
+    }
+
+    /// Creates (or re-creates) the game on YouTube when signed in, then arms.
+    @MainActor private func armTapped() async {
+        if let p = model.scheduler.check(draft) { problem = p; return }
+        var s = draft
+        s.title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.broadcastID = nil
+        s.ownsBroadcast = false
+        if s.stream && model.youtube.isSignedIn {
+            busy = true
+            do {
+                let key = model.settings.stream.streamKey
+                if game.isEmpty {
+                    s.broadcastID = try await model.youtube.createBroadcast(title: s.title, start: s.startAt, streamKey: key)
+                    s.ownsBroadcast = true
+                } else {
+                    try await model.youtube.prepare(game, streamKey: key)
+                    s.broadcastID = game
+                }
+            } catch {
+                busy = false
+                problem = error.localizedDescription
+                return
+            }
+            busy = false
+            if s.ownsBroadcast && !s.title.isEmpty { model.settings.youtube.lastTitle = s.title }
+        }
+        problem = model.scheduler.arm(s)
+        if problem == nil {
+            dismiss()
+        } else if let id = s.broadcastID, s.ownsBroadcast {
+            Task { await model.youtube.delete(id) }
         }
     }
 }

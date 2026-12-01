@@ -78,7 +78,8 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
    work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
 5. **Go live**: paste your YouTube *Stream URL* and *Stream key* (YouTube Studio › Go Live › Stream) into Settings first.
-   Streaming and recording are independent, and a dropped stream reconnects automatically.
+   Streaming and recording are independent, and a dropped stream reconnects automatically. Signed in with Google,
+   each game gets its own title on YouTube (see [Game titles on YouTube](#game-titles-on-youtube)).
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
 ## Live score from PitchTracker
@@ -183,8 +184,55 @@ stream or both, and optionally an auto-stop after 1.5–4 h. Then tap **Arm**.
   ask you to open the app. If it's opened within 15 minutes of the start time, it starts right away.
 - **Checks before arming:** battery level and charging, and free space for the planned duration.
 
-For the stream, either use YouTube's default "Stream now" key, or schedule the broadcast in YouTube Studio for the
+For the stream, sign in with Google so arming creates the game on YouTube with its own title (next section).
+Otherwise either use YouTube's default "Stream now" key, or schedule the broadcast in YouTube Studio for the
 same time with *Auto-start* on. Viewers see the game after the stream delay (5 s by default).
+
+## Game titles on YouTube
+
+Signed in with Google, each game streams to its own YouTube video. Either make the videos ahead of time in
+YouTube Studio (so you can share the links days before), or let the app make one when you go live.
+
+- **Go live** lists your live and upcoming YouTube videos, plus **New video…**. Pick the game. A new video asks
+  for the title, filled in from the live score's team names when PitchTracker has a game live, otherwise with
+  the last title used.
+- **Scheduled start** has the same choice. Picking a game made in YouTube Studio sets the start time to the
+  game's. A new video is created on YouTube when you arm; changing the schedule replaces it, cancelling deletes it.
+- **Picking a game** ties that video to the phone's stream key, turns its auto-start on and auto-stop off, and
+  unties any other upcoming game from the key, so YouTube can't start game 2 of a double-header instead of game 1.
+  The app never deletes a video you made in YouTube Studio.
+- **End stream** ends the YouTube video. YouTube's own auto-stop is left off on purpose: it would end the video
+  if the connection dropped for a moment, and the rest of the game would go nowhere. If the app is killed
+  mid-game, end it in YouTube Studio.
+- Privacy (public, unlisted or private) and a description for every game are in **Settings › YouTube live**.
+- Signed in, **Use a stream key from YouTube** fills in the Stream URL and key, so you don't need YouTube Studio
+  on a computer for them.
+- If YouTube can't be reached when you go live, the stream starts anyway with the stream key's own settings.
+
+**Double-header, set up days ahead (on a computer).** In YouTube Studio: **Create › Go live › Manage ›
+Schedule stream** (or the calendar icon). Make one per game with its title, time, privacy and thumbnail. The
+stream key and the auto-start/auto-stop settings don't matter: the app sets them when you pick the game. Share
+the two links. At the field: **Go live** › game 1. After it, **End stream**, then **Go live** › game 2.
+
+**Set up (once, about 10 minutes, on a computer or in Safari on the phone).** YouTube only lets an app create
+videos on your channel through a Google Cloud project of your own. It's free.
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com), signed in with the Google account that
+   owns the YouTube channel. Create a project, e.g. *BaseballCam*.
+2. **APIs & Services › Library**: search for **YouTube Data API v3** and tap **Enable**.
+3. **Google Auth Platform** (or *OAuth consent screen*): start it, app name *BaseballCam*, your email,
+   audience **External**.
+4. **Audience**: tap **Publish app** (to *In production*). Left in *Testing*, Google throws the sign-in away
+   every 7 days. You don't need Google's verification for your own use: when signing in, Google says the app
+   isn't verified. Tap **Advanced › Go to BaseballCam (unsafe)**. That warning only means Google hasn't reviewed
+   your own project.
+5. **Clients › Create client**: type **iOS**, bundle ID `com.pmiquelm.baseballcam`. Copy the **Client ID**
+   (it ends in `.apps.googleusercontent.com`).
+6. In the app: **Settings › YouTube live › Game titles**, paste the client ID, tap **Sign in with Google** and
+   allow access to your YouTube account.
+
+The sign-in is kept in the phone's Keychain. The client ID isn't secret: it only names your project to Google.
+YouTube's free daily allowance (10,000 units) covers well over 50 games a day.
 
 ## Output files
 
@@ -572,7 +620,8 @@ BaseballCam/
   Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic) (shared by the app and DirectorLab)
   Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching),
-              OverlayTimeline (score and speed graphic, for the stream and the files)
+              OverlayTimeline (score and speed graphic, for the stream and the files),
+              YouTubeAccount (Google sign-in, YouTube Data API: one titled broadcast per game)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
 Tools/
   directorlab     build-and-run wrapper
