@@ -98,15 +98,18 @@ score, the speed alone is shown in the same style, also top left.
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
 in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
 key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
-has it. A change is dated back to the moment the scorer tapped it, as far
-as the stream delay allows, so on the delayed stream the count changes right after the pitch. If a request fails, the
+has it (usually 1–3 s after the tap). A change is dated back to the moment the scorer tapped it, as far as the
+stream delay allows, so on the delayed stream the count changes right after the pitch. If a request fails, the
 graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
 
 - **On the stream only, by default.** *Also in recordings* burns it into every frame of the files while a game is
-  live (more GPU work and heat). The pitch speed goes into the files as before (Pitch radar › *Show in recording*).
+  live (more GPU work and heat). The pitch speed goes into the files as before (Pitch radar › *Show speed in saved video*).
 - Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the
   seconds from the scorer's tap to this phone.
 - The pitch radar settings still decide whether the speed is on the stream and in the files.
+- The link is remembered (only deleting the app forgets it). If someone replaces the dashboard link in PitchTracker,
+  paste the new one.
+- How it all works, step by step: [HowItWorks.md, Part 14](docs/HowItWorks.md#part-14-live-score-from-pitchtracker).
 
 ## Heat
 
@@ -197,6 +200,7 @@ Each recording is a folder named `YYYY-MM-DD_HH-mm-ss/`:
 | `analysis.jsonl` | Vision and motion features for every analysed frame (≈10/s), for tuning the director offline |
 | `radar.jsonl` | Pitch speeds from the radar gun, if one is connected |
 | `session.json` | Devices, format, hardware cost, director settings |
+| `events.jsonl` | Notable events on the timeline: heat steps, and every live score change (`"kind": "live"`) |
 
 **All video files share one timeline.** Their sessions start at the same host-clock instant, so
 `t = 12.5 s` in `wide.mov` is the same moment as `t = 12.5 s` in `tele.mov`. The files are
@@ -546,24 +550,27 @@ replay an encrypted login like the Smart Coach's.
 
 - Every pitch is logged to `radar.jsonl` in the recording, on the shared video timeline.
 - The HUD shows the last pitch.
-- On the live stream, a "PITCH 72 mph" graphic appears right after the pitch. With a stream delay, viewers see it at the right moment.
+- On the live stream, a yellow "PITCH 72 mph" graphic appears top left right after the pitch, inside the score
+  graphic when there's a live score. With a stream delay, viewers see it at the right moment.
 - **Show speed in saved video** (on by default) draws the same graphic into both cameras' files (`wide.mov` and
   `tele.mov`), so it's there in any player or editor. It can't be removed afterwards. Turn it off to keep the footage
   clean. Only the frames that show a speed are copied and drawn on, a few seconds per pitch.
-- `directorlab export` and `--render` draw the graphic for pitches that aren't already in the video. Use `--no-radar`
-  to leave it out.
+- `directorlab export` and `--render` draw a speed graphic (their own, bottom left) for pitches that aren't already
+  in the video. Use `--no-radar` to leave it out.
 
 ## Code map
 
 ```
 BaseballCam/
-  App/        BaseballCamApp, AppModel (pipeline orchestration), AppSettings (+Keychain for stream key)
+  App/        BaseballCamApp, AppModel (pipeline orchestration), AppSettings (+Keychain for stream key),
+              LiveScore (PitchTracker live score: link, long-polling client)
   Capture/    CameraDiscovery (find wide+tele pair), FormatSelector, MultiCamController (AVCaptureMultiCamSession)
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
-  Shared/     CameraRole, switch-log types (shared by the app and DirectorLab)
+  Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic) (shared by the app and DirectorLab)
   Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
-  Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching)
+  Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching),
+              OverlayTimeline (score and speed graphic, for the stream and the files)
   UI/         ContentView (HUD), DualPreviewView (program + PiP), SettingsView, RecordingsView
 Tools/
   directorlab     build-and-run wrapper
@@ -577,8 +584,9 @@ From there:
 - Each frame goes to its own `AVAssetWriter`, and the audio goes into both files.
 - Wide frames, plus tele frames for motion, are sent to the analyzer, which drops frames when it's busy.
 - For the stream, both cameras and the audio go into the delay buffer. The buffer releases each frame a few seconds
-  later, keeps only the program camera's frames, and sends them to HaishinKit's H.264/AAC encoder and then to YouTube
-  over RTMP. With no delay, the current program camera's frames go straight to the encoder.
+  later, keeps only the program camera's frames, draws the score/speed graphic for that frame's time, and sends them
+  to HaishinKit's H.264/AAC encoder and then to YouTube over RTMP. Even with no delay the frames go through the
+  buffer, which scales both cameras to the stream size.
 
 ## Known limitations and things to test
 
