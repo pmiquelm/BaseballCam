@@ -369,7 +369,6 @@ final class AppModel: NSObject, ObservableObject {
 
     private func refreshHUD() {
         scheduler.tick()
-        liveScore.setFast(isRecording || isStreaming)
         elapsed = recording.get()?.elapsed ?? 0
         onAirCamera = delayBuffer.get()?.onAirCamera
         droppedFrames = DropCounter.shared.snapshot()

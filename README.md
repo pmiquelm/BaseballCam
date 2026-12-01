@@ -96,8 +96,9 @@ score, the speed alone is shown in the same style, also top left.
    PitchTracker's Settings. *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
 
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
-in memory (not in the sheet). This phone asks for it once a second while streaming or recording (every 5 s
-otherwise), with the dashboard link's read-only key. A change is dated back to the moment the scorer tapped it, as far
+in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
+key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
+has it. A change is dated back to the moment the scorer tapped it, as far
 as the stream delay allows, so on the delayed stream the count changes right after the pitch. If a request fails, the
 graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
 

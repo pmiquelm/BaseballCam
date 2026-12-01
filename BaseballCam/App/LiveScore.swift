@@ -103,9 +103,13 @@ struct ViewerLink: Equatable {
     }
 }
 
-/// Reads the live game from PitchTracker's sheet script (`liveState`, with the viewer key) once a
-/// second while streaming or recording, every 5 s otherwise, and hands each real change to
-/// `onChange` with the host time it should appear at.
+/// Reads the live game from PitchTracker's sheet script (`liveState`, with the viewer key) whenever
+/// live score is on, and hands each real change to `onChange` with the host time it should appear at.
+///
+/// Each request tells the script which state this phone already has (`since`) and asks it to hold the
+/// request until there's a newer one (`wait`, 20 s). So a tap arrives here right after the script gets
+/// it, instead of at the next poll. A script from before that (version < 12) answers at once, and is
+/// then asked once a second.
 ///
 /// The change is dated back to when the scorer tapped it (as far as the stream delay allows), so on
 /// the delayed stream the count changes right after the pitch, not a few seconds later.
@@ -139,12 +143,12 @@ final class LiveScoreClient: ObservableObject {
     static let staleAfter: Double = 45 * 60
 
     private var link: ViewerLink?
-    private var fast = false
     private var loop: Task<Void, Never>?
     private var lastContent: ScoreBugState?
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
+        // Longer than the script holds a request (`waitSeconds`).
+        config.timeoutIntervalForRequest = 40
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config, delegate: RedirectAsGet(), delegateQueue: nil)
     }()
@@ -162,32 +166,27 @@ final class LiveScoreClient: ObservableObject {
         guard let newLink else { return }
         status = .connecting
         loop = Task { [weak self] in
+            var since = 0.0  // receivedAt of the newest state seen
+            var wait = 0.0   // the first request is answered at once
             while !Task.isCancelled {
-                var interval = 5.0
-                if let client = self {
-                    await client.poll(newLink)
-                    interval = await client.pollInterval()
-                } else {
-                    return
-                }
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                guard let client = self else { return }
+                let result = await client.poll(newLink, since: since, wait: wait)
+                if let newer = result.since { since = max(since, newer) }
+                wait = LiveScoreClient.waitSeconds
+                // Straight back to waiting, unless the script can't hold requests or something failed.
+                let pause = !result.ok ? 2.0 : result.heldOpen ? 0 : 1.0
+                if pause > 0 { try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
             }
         }
     }
 
-    /// Once a second while streaming or recording. Main queue.
-    func setFast(_ fast: Bool) {
-        self.fast = fast
-    }
-
-    @MainActor private func pollInterval() -> Double {
-        fast ? 1 : 5
-    }
+    /// How long the script may hold a request waiting for a newer state.
+    static let waitSeconds = 20.0
 
     /// Asks again right away (Settings › Check now).
     func refresh() {
         guard let link else { return }
-        Task { await poll(link) }
+        Task { _ = await poll(link, since: 0, wait: 0) }
     }
 
     private struct Reply: Decodable {
@@ -198,12 +197,22 @@ final class LiveScoreClient: ObservableObject {
         var error: String?
     }
 
-    private func poll(_ link: ViewerLink) async {
+    private struct PollResult {
+        var ok: Bool
+        /// receivedAt of the state in the answer.
+        var since: Double?
+        /// The script held the request (it can): ask again straight away.
+        var heldOpen: Bool
+    }
+
+    private func poll(_ link: ViewerLink, since: Double, wait: Double) async -> PollResult {
         var request = URLRequest(url: link.url)
         request.httpMethod = "POST"
         // Like the web app: plain text, so Apps Script takes it as is.
         request.setValue("text/plain;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["action": "liveState", "key": link.key])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "action": "liveState", "key": link.key, "since": since, "wait": wait,
+        ])
         let outcome: Result<Reply, Error>
         do {
             let (data, response) = try await session.data(for: request)
@@ -221,6 +230,8 @@ final class LiveScoreClient: ObservableObject {
             guard link == self.link else { return } // re-pointed meanwhile
             self.handle(outcome)
         }
+        guard case .success(let reply) = outcome, reply.ok else { return PollResult(ok: false, since: nil, heldOpen: false) }
+        return PollResult(ok: true, since: reply.live?.receivedAt, heldOpen: wait > 0 && (reply.version ?? 0) >= 12)
     }
 
     private func handle(_ outcome: Result<Reply, Error>) {
