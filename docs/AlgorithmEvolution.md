@@ -39,6 +39,10 @@ are never committed.
 | edR | edRaHp1Kv2U | Fixed fisheye, high | 1400–2000 s |
 | QmSA | QmSAwPEseaE | 4K fixed wide cam behind the backstop (also used for the zoom-camera tests) | 900–1500 s |
 | tgW7 | tgW7YjmGhSc | Adult league, fixed camera raised behind the backstop | 1500–2100 s |
+| yfhH | yf-hHTYHRks | 4K adult league: raised fixed camera behind the backstop | 2100–2700 s |
+| NwEP | NwEPB0ulI-I | 4K adult league: filming through the backstop fence | 2100–2700 s |
+| h3fV | h3fVm-UKoE8 | Adult over-35: low camera right behind the plate | 2100–2700 s |
+| I63g | I63g9oGAelo | Adult league, behind the netting, night under lights | 3300–3900 s |
 
 ## Timeline
 
