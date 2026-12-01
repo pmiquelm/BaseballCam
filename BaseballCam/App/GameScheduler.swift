@@ -15,8 +15,10 @@ struct ScheduleSettings: Codable, Equatable {
     var stopAfterHours: Double = 0
     /// The game's title on YouTube (when signed in with Google).
     var title = ""
-    /// The YouTube broadcast created for this start, if any. Deleted if the start is cancelled.
+    /// The YouTube broadcast for this start, if any: one made in YouTube Studio, or one the app created.
     var broadcastID: String?
+    /// The app created `broadcastID`: cancelling deletes it. One made in YouTube Studio is never deleted.
+    var ownsBroadcast = false
 
     init() {}
 
@@ -36,6 +38,7 @@ struct ScheduleSettings: Codable, Equatable {
         stopAfterHours = value(.stopAfterHours, d.stopAfterHours)
         title = value(.title, d.title)
         broadcastID = (try? c.decodeIfPresent(String.self, forKey: .broadcastID)) ?? nil
+        ownsBroadcast = value(.ownsBroadcast, d.ownsBroadcast)
     }
 }
 
@@ -85,7 +88,8 @@ final class GameScheduler: ObservableObject {
     func arm(_ schedule: ScheduleSettings) -> String? {
         guard let model else { return nil }
         if let problem = check(schedule) { return problem }
-        if let old = model.settings.schedule.broadcastID, old != schedule.broadcastID {
+        let previous = model.settings.schedule
+        if let old = previous.broadcastID, old != schedule.broadcastID, previous.ownsBroadcast {
             Task { await model.youtube.delete(old) }
         }
 
@@ -100,7 +104,7 @@ final class GameScheduler: ObservableObject {
     }
 
     func cancel() {
-        if let id = model?.settings.schedule.broadcastID, let youtube = model?.youtube {
+        if let s = model?.settings.schedule, let id = s.broadcastID, s.ownsBroadcast, let youtube = model?.youtube {
             Task { await youtube.delete(id) }
         }
         model?.settings.schedule.broadcastID = nil
@@ -200,8 +204,8 @@ final class GameScheduler: ObservableObject {
             if !model.isRecording { problems.append("recording") }
         }
         if s.stream && !model.isStreaming {
-            model.startStreaming(broadcastID: s.broadcastID)
-        } else if let id = s.broadcastID, id != model.currentBroadcastID {
+            model.startStreaming(broadcastID: s.broadcastID, owned: s.ownsBroadcast)
+        } else if let id = s.broadcastID, id != model.currentBroadcastID, s.ownsBroadcast {
             Task { await model.youtube.delete(id) } // already live some other way
         }
         model.settings.schedule.broadcastID = nil

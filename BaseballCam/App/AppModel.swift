@@ -54,6 +54,8 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var isPreparingStream = false
     /// The YouTube broadcast of the stream that's running (nil: the stream key's own default).
     private(set) var currentBroadcastID: String?
+    /// The app created `currentBroadcastID` (a video made in YouTube Studio is never deleted).
+    private var currentBroadcastOwned = false
     /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
     private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
@@ -246,7 +248,7 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func toggleStreaming() {
-        if isStreaming { stopStreaming() } else { startStreaming(broadcastID: nil) }
+        if isStreaming { stopStreaming() } else { startStreaming(broadcastID: nil, owned: false) }
     }
 
     /// Asks before going live with a title: signed in with Google, and no broadcast already made by a scheduled start.
@@ -277,13 +279,14 @@ final class AppModel: NSObject, ObservableObject {
         // Back on air after a failed connection: same game, same broadcast.
         endStaleBroadcast()
         if currentBroadcastID != nil {
-            startStreaming(broadcastID: nil)
+            startStreaming(broadcastID: nil, owned: false)
             return
         }
-        // A scheduled start already made one: use it, so it isn't left behind.
+        // A scheduled start already set one up: use it, so it isn't left behind.
         if settings.schedule.armed, let id = settings.schedule.broadcastID {
+            let owned = settings.schedule.ownsBroadcast
             settings.schedule.broadcastID = nil
-            startStreaming(broadcastID: id)
+            startStreaming(broadcastID: id, owned: owned)
             return
         }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -300,22 +303,59 @@ final class AppModel: NSObject, ObservableObject {
             }
             await MainActor.run {
                 self.isPreparingStream = false
-                self.startStreaming(broadcastID: id)
+                self.startStreaming(broadcastID: id, owned: true)
                 if let problem { self.lastMessage = "No title set (\(problem)). Live on the stream key's own settings." }
             }
         }
     }
 
-    func startStreaming(broadcastID: String?) {
+    /// Goes live on a game already on the channel (made in YouTube Studio, e.g. both games of a
+    /// double-header days ahead). It's tied to this phone's stream key first. If that fails, nothing starts.
+    func goLive(existing id: String) {
+        guard !isStreaming, !isPreparingStream else { return }
+        guard !settings.stream.streamKey.isEmpty else {
+            lastMessage = "Add your YouTube stream key in Settings first."
+            return
+        }
+        endStaleBroadcast()
+        if let old = currentBroadcastID, old != id {
+            let owned = currentBroadcastOwned, youtube = self.youtube
+            currentBroadcastID = nil
+            Task { await youtube.end(old, deleteIfUnused: owned) }
+        }
+        isPreparingStream = true
+        let key = settings.stream.streamKey
+        Task {
+            var problem: String?
+            do {
+                try await youtube.prepare(id, streamKey: key)
+            } catch {
+                problem = error.localizedDescription
+            }
+            await MainActor.run {
+                self.isPreparingStream = false
+                if let problem {
+                    self.lastMessage = "Not live: \(problem)"
+                } else {
+                    self.startStreaming(broadcastID: id, owned: false)
+                }
+            }
+        }
+    }
+
+    func startStreaming(broadcastID: String?, owned: Bool) {
         guard !isStreaming else { return }
         guard !settings.stream.streamKey.isEmpty else {
             lastMessage = "Add your YouTube stream key in Settings first."
-            if let broadcastID { Task { await youtube.delete(broadcastID) } }
+            if let broadcastID, owned { Task { await youtube.delete(broadcastID) } }
             return
         }
         // After a failed connection, going live again carries on the same game.
         endStaleBroadcast()
-        currentBroadcastID = broadcastID ?? currentBroadcastID
+        if let broadcastID {
+            currentBroadcastID = broadcastID
+            currentBroadcastOwned = owned
+        }
         streamFailedAt = nil
         let fps = configuration?.format.fps ?? 30
         let stream = settings.stream
@@ -339,8 +379,8 @@ final class AppModel: NSObject, ObservableObject {
         guard !isStreaming, let id = currentBroadcastID, let failed = streamFailedAt,
               Date().timeIntervalSince(failed) > 20 * 60 else { return }
         currentBroadcastID = nil
-        let youtube = self.youtube
-        Task { await youtube.end(id) }
+        let youtube = self.youtube, owned = currentBroadcastOwned
+        Task { await youtube.end(id, deleteIfUnused: owned) }
     }
 
     /// Ends the stream, and the game's YouTube broadcast with it.
@@ -351,9 +391,9 @@ final class AppModel: NSObject, ObservableObject {
         updateIdleTimer()
         if let id = currentBroadcastID {
             currentBroadcastID = nil
-            let youtube = self.youtube
+            let youtube = self.youtube, owned = currentBroadcastOwned
             // YouTube's own auto-stop is off (a dropped connection would end the game), so end it here.
-            Task { await youtube.end(id) }
+            Task { await youtube.end(id, deleteIfUnused: owned) }
         }
     }
 

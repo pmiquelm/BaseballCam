@@ -67,6 +67,21 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         let key: String
     }
 
+    struct Broadcast: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let start: Date?
+        let isLive: Bool
+        let boundStreamID: String?
+
+        /// "Tigers vs Bears · Sat 10:00", or "… · live now".
+        var label: String {
+            if isLive { return "\(title) · live now" }
+            guard let start else { return title }
+            return "\(title) · \(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))"
+        }
+    }
+
     struct APIError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -75,6 +90,8 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     @Published private(set) var status: Status = .notSetUp
     /// The channel's stream keys (filled after sign-in).
     @Published private(set) var streams: [LiveStream] = []
+    /// The channel's games that are live now or scheduled (made in YouTube Studio or by the app).
+    @Published private(set) var upcoming: [Broadcast] = []
 
     var isSignedIn: Bool {
         if case .signedIn = status { return true }
@@ -169,6 +186,7 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         refreshToken = nil
         accessToken = nil
         streams = []
+        upcoming = []
         status = settings.redirectScheme == nil ? .notSetUp : .signedOut
     }
 
@@ -211,6 +229,7 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
                 self.streams = list
                 self.status = .signedIn(name)
             }
+            await loadUpcoming()
         } catch {
             if refreshToken == nil {
                 await setStatus(.signedOut)
@@ -237,15 +256,9 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
 
     // MARK: - Broadcasts
 
-    /// Creates the game's broadcast and ties it to `streamKey`. It goes live by itself as soon as
-    /// the stream arrives (auto-start). It is NOT set to end by itself: a dropped connection would
-    /// end it mid-game. `end(_:)` ends it when the stream is stopped. Returns the broadcast id.
+    /// Creates the game's broadcast and gets it ready on `streamKey` (see `prepare`). Returns its id.
     func createBroadcast(title: String, start: Date, streamKey: String) async throws -> String {
-        let list = try await fetchStreams()
-        await MainActor.run { self.streams = list }
-        guard let stream = list.first(where: { $0.key == streamKey }) else {
-            throw APIError(message: "The stream key in Settings isn't one of this channel's. In Settings › YouTube live, pick one under \"Use a stream key from YouTube\".")
-        }
+        let stream = try await streamFor(key: streamKey)
         // YouTube doesn't accept < or > in titles, and cuts them at 100 characters.
         var clean = title.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -272,16 +285,63 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         let created = try await call("POST", "liveBroadcasts", query: ["part": "snippet,status,contentDetails"], body: body)
         guard let id = created["id"] as? String else { throw APIError(message: "YouTube didn't create the broadcast.") }
         do {
-            _ = try await call("POST", "liveBroadcasts/bind", query: ["id": id, "streamId": stream.id, "part": "id,contentDetails"])
+            try await prepare(id, on: stream)
         } catch {
             await delete(id)
             throw error
         }
+        await loadUpcoming()
         return id
     }
 
-    /// Ends a broadcast that went live, or deletes one that never did. Errors are ignored.
-    func end(_ id: String) async {
+    /// Gets a broadcast made in YouTube Studio (or by the app) ready for this phone's stream:
+    /// tied to `streamKey`, auto-start on, auto-stop off (a dropped connection would end the game).
+    /// Any other upcoming broadcast tied to the same key is untied, so YouTube can't start the wrong
+    /// game of a double-header.
+    func prepare(_ id: String, streamKey: String) async throws {
+        let stream = try await streamFor(key: streamKey)
+        try await prepare(id, on: stream)
+        await loadUpcoming()
+    }
+
+    private func prepare(_ id: String, on stream: LiveStream) async throws {
+        let json = try await call("GET", "liveBroadcasts", query: ["part": "contentDetails,status", "id": id])
+        guard let item = (json["items"] as? [[String: Any]])?.first else {
+            throw APIError(message: "That YouTube video no longer exists.")
+        }
+        var details = item["contentDetails"] as? [String: Any] ?? [:]
+        let lifecycle = (item["status"] as? [String: Any])?["lifeCycleStatus"] as? String ?? ""
+        if lifecycle == "complete" || lifecycle == "revoked" {
+            throw APIError(message: "That YouTube video has already ended.")
+        }
+        let live = lifecycle == "live" || lifecycle == "liveStarting" || lifecycle == "testing"
+
+        if details["boundStreamId"] as? String != stream.id && !live {
+            _ = try await call("POST", "liveBroadcasts/bind", query: ["id": id, "streamId": stream.id, "part": "id,contentDetails"])
+        }
+        if !live && (details["enableAutoStart"] as? Bool != true || details["enableAutoStop"] as? Bool != false) {
+            // An update replaces the whole part: send everything back, changing only these two.
+            details["enableAutoStart"] = true
+            details["enableAutoStop"] = false
+            details["boundStreamId"] = nil
+            details["boundStreamLastUpdateTimeMs"] = nil
+            if details["monitorStream"] == nil {
+                details["monitorStream"] = ["enableMonitorStream": false, "broadcastStreamDelayMs": 0] as [String: Any]
+            }
+            _ = try await call("PUT", "liveBroadcasts", query: ["part": "contentDetails"],
+                               body: ["id": id, "contentDetails": details])
+        }
+
+        // Untie the other games waiting on this key.
+        let others = try await listBroadcasts(status: "upcoming")
+        for other in others where other.id != id && other.boundStreamID == stream.id {
+            _ = try? await call("POST", "liveBroadcasts/bind", query: ["id": other.id, "part": "id,contentDetails"])
+        }
+    }
+
+    /// Ends a broadcast that went live. One that never went live is deleted if the app made it
+    /// (`deleteIfUnused`), and left alone otherwise. Errors are ignored.
+    func end(_ id: String, deleteIfUnused: Bool) async {
         do {
             let json = try await call("GET", "liveBroadcasts", query: ["part": "status", "id": id])
             let item = (json["items"] as? [[String: Any]])?.first
@@ -291,11 +351,57 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
                 _ = try await call("POST", "liveBroadcasts/transition",
                                    query: ["broadcastStatus": "complete", "id": id, "part": "status"])
             case "created", "ready":
-                await delete(id)
+                if deleteIfUnused { await delete(id) }
             default:
                 break
             }
         } catch {}
+        await loadUpcoming()
+    }
+
+    /// The channel's games that are live now or still to come, live first, then by start time.
+    func loadUpcoming() async {
+        do {
+            let active = try await listBroadcasts(status: "active")
+            let upcoming = try await listBroadcasts(status: "upcoming")
+            let all = active + upcoming.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+            await MainActor.run { self.upcoming = all }
+        } catch {}
+    }
+
+    private func listBroadcasts(status: String) async throws -> [Broadcast] {
+        // broadcastStatus already means "this channel's"; YouTube refuses it together with mine=true.
+        let json = try await call("GET", "liveBroadcasts", query: [
+            "part": "snippet,contentDetails", "broadcastStatus": status, "broadcastType": "event", "maxResults": "50",
+        ])
+        let items = json["items"] as? [[String: Any]] ?? []
+        return items.compactMap { item in
+            guard let id = item["id"] as? String else { return nil }
+            let snippet = item["snippet"] as? [String: Any] ?? [:]
+            let details = item["contentDetails"] as? [String: Any] ?? [:]
+            return Broadcast(id: id,
+                             title: snippet["title"] as? String ?? "Untitled",
+                             start: Self.date(snippet["scheduledStartTime"] as? String),
+                             isLive: status == "active",
+                             boundStreamID: details["boundStreamId"] as? String)
+        }
+    }
+
+    private func streamFor(key: String) async throws -> LiveStream {
+        let list = try await fetchStreams()
+        await MainActor.run { self.streams = list }
+        guard let stream = list.first(where: { $0.key == key }) else {
+            throw APIError(message: "The stream key in Settings isn't one of this channel's. In Settings › YouTube live, pick one under \"Use a stream key from YouTube\".")
+        }
+        return stream
+    }
+
+    private static func date(_ string: String?) -> Date? {
+        guard let string else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: string) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: string)
     }
 
     /// Deletes a broadcast (a cancelled scheduled game). Errors are ignored.

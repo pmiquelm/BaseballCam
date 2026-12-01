@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var showSchedule = false
     @State private var confirmStop = false
     @State private var askTitle = false
+    @State private var pickGame = false
+    @State private var loadingGames = false
     @State private var title = ""
 
     var body: some View {
@@ -50,6 +52,18 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .sheet(isPresented: $showRecordings) { RecordingsView().environmentObject(model) }
         .sheet(isPresented: $showSchedule) { ScheduleView().environmentObject(model) }
+        .confirmationDialog("Which game?", isPresented: $pickGame, titleVisibility: .visible) {
+            ForEach(model.youtube.upcoming) { game in
+                Button(game.label) { model.goLive(existing: game.id) }
+            }
+            Button("New video…") {
+                title = model.suggestedTitle(for: Date())
+                askTitle = true
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your live and upcoming videos on YouTube")
+        }
         .alert("Title on YouTube", isPresented: $askTitle) {
             TextField("e.g. Tigers vs Bears", text: $title)
             Button("Go live") { model.goLive(title: title) }
@@ -213,21 +227,30 @@ struct ContentView: View {
 
             Button {
                 if !isStreaming && model.asksForTitle {
-                    title = model.suggestedTitle(for: Date())
-                    askTitle = true
+                    loadingGames = true
+                    Task {
+                        await model.youtube.loadUpcoming()
+                        loadingGames = false
+                        if model.youtube.upcoming.isEmpty {
+                            title = model.suggestedTitle(for: Date())
+                            askTitle = true
+                        } else {
+                            pickGame = true
+                        }
+                    }
                 } else if !isStreaming && model.youtube.isSignedIn {
                     model.goLive(title: "") // uses the scheduled game's broadcast
                 } else {
                     model.toggleStreaming()
                 }
             } label: {
-                Label(model.isPreparingStream ? "Setting up…" : isStreaming ? "End stream" : "Go live",
+                Label(model.isPreparingStream || loadingGames ? "Setting up…" : isStreaming ? "End stream" : "Go live",
                       systemImage: "antenna.radiowaves.left.and.right")
                     .font(.headline)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(isStreaming ? Color.red : Color.white.opacity(0.2), in: Capsule())
             }
-            .disabled(model.configuration == nil || model.isPreparingStream)
+            .disabled(model.configuration == nil || model.isPreparingStream || loadingGames)
         }
         .foregroundStyle(.white)
     }

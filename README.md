@@ -190,12 +190,17 @@ same time with *Auto-start* on. Viewers see the game after the stream delay (3 s
 
 ## Game titles on YouTube
 
-Signed in with Google, the app creates a separate YouTube video for each game, with its own title:
+Signed in with Google, each game streams to its own YouTube video. Either make the videos ahead of time in
+YouTube Studio (so you can share the links days before), or let the app make one when you go live.
 
-- **Go live** asks for the title. It's filled in from the live score's team names when PitchTracker has a game
-  live, otherwise with the last title used.
-- **Scheduled start** has a title field. Arming creates the game on YouTube right away, set to go live by itself
-  at the start. Changing the schedule replaces it; cancelling deletes it.
+- **Go live** lists your live and upcoming YouTube videos, plus **New video…**. Pick the game. A new video asks
+  for the title, filled in from the live score's team names when PitchTracker has a game live, otherwise with
+  the last title used.
+- **Scheduled start** has the same choice. Picking a game made in YouTube Studio sets the start time to the
+  game's. A new video is created on YouTube when you arm; changing the schedule replaces it, cancelling deletes it.
+- **Picking a game** ties that video to the phone's stream key, turns its auto-start on and auto-stop off, and
+  unties any other upcoming game from the key, so YouTube can't start game 2 of a double-header instead of game 1.
+  The app never deletes a video you made in YouTube Studio.
 - **End stream** ends the YouTube video. YouTube's own auto-stop is left off on purpose: it would end the video
   if the connection dropped for a moment, and the rest of the game would go nowhere. If the app is killed
   mid-game, end it in YouTube Studio.
@@ -203,6 +208,11 @@ Signed in with Google, the app creates a separate YouTube video for each game, w
 - Signed in, **Use a stream key from YouTube** fills in the Stream URL and key, so you don't need YouTube Studio
   on a computer for them.
 - If YouTube can't be reached when you go live, the stream starts anyway with the stream key's own settings.
+
+**Double-header, set up days ahead (on a computer).** In YouTube Studio: **Create › Go live › Manage ›
+Schedule stream** (or the calendar icon). Make one per game with its title, time, privacy and thumbnail. The
+stream key and the auto-start/auto-stop settings don't matter: the app sets them when you pick the game. Share
+the two links. At the field: **Go live** › game 1. After it, **End stream**, then **Go live** › game 2.
 
 **Set up (once, about 10 minutes, on a computer or in Safari on the phone).** YouTube only lets an app create
 videos on your channel through a Google Cloud project of your own. It's free.

@@ -52,6 +52,10 @@ struct YouTubeAccountSection: View {
                 TextField("Description (every game)", text: $model.settings.youtube.description, axis: .vertical)
                     .lineLimit(2...6)
                 keyStatus
+                DisclosureGroup("Upcoming on YouTube (\(account.upcoming.count))") {
+                    ForEach(account.upcoming) { Text($0.label).font(.footnote) }
+                    Button("Refresh") { Task { await account.loadUpcoming() } }
+                }
                 if !account.streams.isEmpty {
                     Menu("Use a stream key from YouTube") {
                         ForEach(account.streams) { stream in
@@ -66,7 +70,7 @@ struct YouTubeAccountSection: View {
         } header: {
             Text("Game titles")
         } footer: {
-            Text("Signed in with Google, the app creates each game on your YouTube channel with its own title (asked when you go live, or set on Scheduled start), privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Without signing in, the stream key's own settings in YouTube Studio are used. Setting up the client ID: README › Game titles on YouTube.")
+            Text("Signed in with Google, Go live and Scheduled start let you pick a game you scheduled in YouTube Studio (e.g. both games of a double-header, days ahead), or make a new one with its own title, privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Without signing in, the stream key's own settings in YouTube Studio are used. Setting up the client ID: README › Game titles on YouTube.")
         }
     }
 
