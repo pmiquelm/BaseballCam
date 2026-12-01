@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Foundation
 
 /// One recording of a game: two full-length camera files plus the switch data.
@@ -57,8 +58,9 @@ final class RecordingSession {
     private var initialCamera: CameraRole
     private var switches: [SwitchEvent] = []
     private var stopped = false
-    /// Pitch speeds to draw into the video files (host-clock seconds). Guarded by `lock`.
-    private var badges: [(from: Double, until: Double, text: String)] = []
+    /// The graphic (pitch speed and/or live score) to draw into a frame at host time `t` that is
+    /// `height` pixels tall, or nil. Set before the first frame; called on the data queue.
+    var overlayImage: ((_ t: Double, _ height: Int) -> CIImage?)?
 
     private var switchLog: JSONLWriter
     private var analysisLog: JSONLWriter
@@ -171,10 +173,9 @@ final class RecordingSession {
             }
         }
         let writer = writers[role]
-        let seconds = pts.seconds
-        let badge = badges.last { seconds >= $0.from && seconds < $0.until }?.text
         lock.unlock()
-        writer?.appendVideo(sampleBuffer, badge: badge)
+        let overlay = sampleBuffer.imageBuffer.flatMap { overlayImage?(pts.seconds, CVPixelBufferGetHeight($0)) }
+        writer?.appendVideo(sampleBuffer, overlay: overlay)
     }
 
     /// Caller holds `lock`.
@@ -313,19 +314,21 @@ final class RecordingSession {
         log.write(event)
     }
 
-    /// `burnIn`: the text to draw into both cameras' files for `duration` seconds (nil = log only).
-    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnIn: String?, duration: Double) {
+    /// Logs a pitch speed. `burnedIn`: whether it's drawn into the files (by `overlayImage`).
+    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnedIn: Bool) {
         guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
-        if let burnIn {
-            lock.lock()
-            badges.removeAll { $0.until < hostTime }
-            // A new pitch replaces the previous graphic.
-            badges = badges.map { (from: $0.from, until: min($0.until, hostTime), text: $0.text) }
-            badges.append((from: hostTime, until: hostTime + duration, text: burnIn))
-            lock.unlock()
-        }
         currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString,
-                                               burnedIn: burnIn != nil ? true : nil))
+                                               burnedIn: burnedIn ? true : nil))
+    }
+
+    /// Logs a live score change from PitchTracker (nil: taken down) in events.jsonl, at the time it
+    /// was shown from, with how long it took from the scorer's tap to this phone.
+    func recordLive(_ state: ScoreBugState?, at hostTime: Double, delay: Double?) {
+        guard let t = fileTime(hostSeconds: hostTime) else { return }
+        currentLogs().event.write(SessionEvent(t: max(0, t), kind: "live",
+                                               message: state?.summary ?? "Live score taken down",
+                                               wide: nil, tele: nil, live: state,
+                                               tapToCamera: delay.map { ($0 * 10).rounded() / 10 }))
     }
 
     /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.
@@ -422,6 +425,9 @@ private struct SessionEvent: Encodable {
     let message: String
     let wide: String?
     let tele: String?
+    /// kind "live": the whole live score, and seconds from the scorer's tap to this phone.
+    var live: ScoreBugState? = nil
+    var tapToCamera: Double? = nil
 }
 
 private struct AnalysisRecord: Encodable {

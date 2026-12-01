@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import VideoToolbox
 
 /// Writes one camera's full-length video (+ the shared microphone audio) to a .mov file.
@@ -83,15 +84,15 @@ final class CameraFileWriter {
         sessionStarted = true
     }
 
-    /// `badge`: pitch-speed text to draw into this frame (on a copy: the camera's buffer is shared
+    /// `overlay`: the graphic to draw into this frame (on a copy: the camera's buffer is shared
     /// with the preview, the director and the stream). If the copy fails, the frame is written as is.
-    func appendVideo(_ sampleBuffer: CMSampleBuffer, badge: String? = nil) {
+    func appendVideo(_ sampleBuffer: CMSampleBuffer, overlay: CIImage? = nil) {
         guard sessionStarted, writer.status == .writing else { return }
         guard videoInput.isReadyForMoreMediaData else {
             framesSkipped += 1
             return
         }
-        let frame = badge.flatMap { stamper.stamp(sampleBuffer, text: $0) } ?? sampleBuffer
+        let frame = overlay.flatMap { stamper.stamp(sampleBuffer, image: $0) } ?? sampleBuffer
         if videoInput.append(frame) {
             framesWritten += 1
         } else {

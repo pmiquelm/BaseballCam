@@ -12,6 +12,8 @@ struct AppSettings: Codable, Equatable {
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()
     var radar = RadarSettings()
+    /// The live score from PitchTracker, drawn on the stream.
+    var liveScore = LiveScoreSettings()
     var thermal = ThermalGovernor.Settings()
     var schedule = ScheduleSettings()
     /// Record to the external drive folder chosen in Settings (falls back to the iPhone if it's not plugged in).
@@ -35,6 +37,7 @@ struct AppSettings: Codable, Equatable {
         director = value(.director, d.director)
         stream = value(.stream, d.stream)
         radar = value(.radar, d.radar)
+        liveScore = value(.liveScore, d.liveScore)
         thermal = value(.thermal, d.thermal)
         schedule = value(.schedule, d.schedule)
         recordToDrive = value(.recordToDrive, d.recordToDrive)

@@ -81,6 +81,33 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
+## Live score from PitchTracker
+
+The stream can show the game situation from [PitchTracker](https://github.com/pmiquelm/PitchTracker), top left:
+both teams' runs (a yellow edge on the team batting), the runners, the outs, the inning and the count, and under it
+the pitcher with their pitch count and the batter with what they've done so far (`0-1, Strikeout`, then `1-2, K, 1B`).
+For a few seconds after each pitch the radar's speed sits in its own yellow cell beside the count. Without a live
+score, the speed alone is shown in the same style, also top left.
+
+1. In PitchTracker, tick **Live score on the stream** on **New game**. The scorer keeps the runs and the runners up to
+   date there (walks, home runs and the third out move them by themselves).
+2. In PitchTracker, **Settings › Team dashboard › Share link**, and get that link to the camera phone.
+3. Here, **Settings › Live score**: turn it on, **Paste** the link, and check the **sheet code** matches the one in
+   PitchTracker's Settings. *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
+
+How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
+in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
+key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
+has it. A change is dated back to the moment the scorer tapped it, as far
+as the stream delay allows, so on the delayed stream the count changes right after the pitch. If a request fails, the
+graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
+
+- **On the stream only, by default.** *Also in recordings* burns it into every frame of the files while a game is
+  live (more GPU work and heat). The pitch speed goes into the files as before (Pitch radar › *Show in recording*).
+- Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the
+  seconds from the scorer's tap to this phone.
+- The pitch radar settings still decide whether the speed is on the stream and in the files.
+
 ## Heat
 
 When the phone gets hot, it lowers quality automatically. It reads iOS's thermal state and the cameras'

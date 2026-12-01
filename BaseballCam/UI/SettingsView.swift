@@ -13,6 +13,7 @@ struct SettingsView: View {
                     row(.storage, value: model.settings.recordToDrive ? "External drive" : "iPhone")
                     row(.stream, value: model.settings.stream.streamKey.isEmpty ? "Not set up" : "\(model.settings.stream.height)p")
                     row(.radar, value: model.settings.radar.enabled ? (model.settings.radar.deviceName.isEmpty ? "On" : model.settings.radar.deviceName) : "Off")
+                    row(.liveScore, value: model.settings.liveScore.enabled ? "On" : "Off")
                     row(.director, value: model.configuration?.single == nil ? "Auto switching" : "Off (one camera)")
                 }
                 Section {
@@ -41,7 +42,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPage: Hashable, CaseIterable {
-    case cameras, storage, stream, radar, director, device
+    case cameras, storage, stream, radar, liveScore, director, device
 
     var title: String {
         switch self {
@@ -49,6 +50,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .storage: return "Recording location"
         case .stream: return "YouTube live"
         case .radar: return "Pitch radar"
+        case .liveScore: return "Live score"
         case .director: return "Auto director"
         case .device: return "Device info"
         }
@@ -60,6 +62,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .storage: return "externaldrive"
         case .stream: return "antenna.radiowaves.left.and.right"
         case .radar: return "speedometer"
+        case .liveScore: return "sportscourt"
         case .director: return "wand.and.stars"
         case .device: return "info.circle"
         }
@@ -78,6 +81,7 @@ struct SettingsPageView: View {
             case .storage: StorageSettingsSection(storage: model.storage)
             case .stream: streamSection
             case .radar: RadarSettingsSection()
+            case .liveScore: LiveScoreSettingsSection(client: model.liveScore)
             case .director: directorSection
             case .device: infoSection
             }

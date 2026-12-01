@@ -46,6 +46,12 @@ final class AppModel: NSObject, ObservableObject {
 
     let camera = MultiCamController()
     let radar = RadarManager()
+    /// The live score from PitchTracker (polls its sheet script).
+    let liveScore = LiveScoreClient()
+    /// What's drawn over the stream and the recordings: live score and pitch speeds.
+    let overlay = OverlayTimeline()
+    private let streamLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
+    private let recordLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
     let storage = StorageLocation()
     /// "iPhone" or the drive name, for the HUD.
     @Published private(set) var recordingLocationLabel = "iPhone"
@@ -108,6 +114,19 @@ final class AppModel: NSObject, ObservableObject {
         radar.onReading = { [weak self] speed, unit, host, raw in
             self?.handleRadar(speed: speed, unit: unit, hostTime: host, raw: raw)
         }
+        updateOverlayLayers()
+        // A score change is dated back to the scorer's tap, as far as the stream delay allows,
+        // so viewers see the count change right after the pitch.
+        liveScore.maxBackdate = { [weak self] in
+            guard let self, self.isStreaming else { return 0 }
+            return max(0, self.settings.stream.delaySeconds - 0.5)
+        }
+        liveScore.onChange = { [weak self] state, hostTime, delay in
+            guard let self else { return }
+            self.overlay.setLive(state, at: hostTime)
+            self.recording.get()?.recordLive(state, at: hostTime, delay: delay)
+        }
+        liveScore.configure(settings.liveScore)
         streamer.onStateChange = { [weak self] s in
             self?.streamState = s
             if case .failed = s { self?.delayBuffer.set(nil) }
@@ -189,6 +208,8 @@ final class AppModel: NSObject, ObservableObject {
                 onDrive: target.onDrive,
                 fallbackRoot: StorageLocation.internalRoot
             )
+            let overlay = self.overlay, layers = recordLayers
+            session.overlayImage = { t, height in overlay.image(at: t, height: height, layers: layers.get()) }
             session.onFailover = { [weak self] in
                 self?.lastMessage = "Drive disconnected: recording continues on the iPhone. Nothing was lost up to the last few seconds."
             }
@@ -230,6 +251,8 @@ final class AppModel: NSObject, ObservableObject {
             let buffer = StreamDelayBuffer(delay: max(0, stream.delaySeconds), width: stream.width, height: stream.height,
                                            fps: fps, initialCamera: liveProgram.get())
             let streamer = self.streamer
+            let overlay = self.overlay, layers = streamLayers
+            buffer.overlayImage = { t, height in overlay.image(at: t, height: height, layers: layers.get()) }
             buffer.onVideo = { streamer.appendVideo($0) }
             buffer.onAudio = { streamer.appendAudio($0, when: $1) }
             delayBuffer.set(buffer)
@@ -300,12 +323,17 @@ final class AppModel: NSObject, ObservableObject {
     private func handleRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
         let text = SpeedBadge.label(speed: speed, unit: unit)
         lastPitch = text
+        // Shown on the stream and/or in the files according to the radar settings (see updateOverlayLayers).
+        overlay.addSpeed(text, at: hostTime, duration: settings.radar.badgeSeconds)
         recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw,
-                                     burnIn: settings.radar.showInRecording ? text : nil,
-                                     duration: settings.radar.badgeSeconds)
-        if settings.radar.showOnStream {
-            delayBuffer.get()?.addBadge(text, at: hostTime, duration: settings.radar.badgeSeconds)
-        }
+                                     burnedIn: settings.radar.showInRecording)
+    }
+
+    /// Which graphics go on the stream and into the files.
+    private func updateOverlayLayers() {
+        streamLayers.set(OverlayTimeline.Layers(live: settings.liveScore.enabled, speed: settings.radar.showOnStream))
+        recordLayers.set(OverlayTimeline.Layers(live: settings.liveScore.enabled && settings.liveScore.showInRecording,
+                                                speed: settings.radar.showInRecording))
     }
 
     // MARK: - Settings
@@ -313,6 +341,8 @@ final class AppModel: NSObject, ObservableObject {
     private func settingsChanged(from old: AppSettings) {
         settings.save()
         if settings.radar != old.radar { radar.settings = settings.radar }
+        if settings.liveScore != old.liveScore { liveScore.configure(settings.liveScore) }
+        if settings.radar != old.radar || settings.liveScore != old.liveScore { updateOverlayLayers() }
         if settings.director != old.director {
             applyAnalyzerConfig()
             directorLock.lock(); director.config = settings.director; directorLock.unlock()

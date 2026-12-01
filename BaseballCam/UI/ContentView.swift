@@ -82,6 +82,9 @@ struct ContentView: View {
                 if model.settings.radar.enabled || !model.settings.radar.deviceIdentifier.isEmpty {
                     RadarStatusBadge(radar: model.radar, enabled: model.settings.radar.enabled)
                 }
+                if model.settings.liveScore.enabled {
+                    LiveScoreBadge(client: model.liveScore)
+                }
             }
             .padding(8)
             .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
