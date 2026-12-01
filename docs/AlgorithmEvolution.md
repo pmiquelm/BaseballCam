@@ -38,6 +38,7 @@ are never committed.
 | Tke | TkeUMDakwx8 | Wide angle right behind the umpire | 600–1200 s |
 | edR | edRaHp1Kv2U | Fixed fisheye, high | 1400–2000 s |
 | QmSA | QmSAwPEseaE | 4K fixed wide cam behind the backstop (also used for the zoom-camera tests) | 900–1500 s |
+| tgW7 | tgW7YjmGhSc | Adult league, fixed camera raised behind the backstop | 1500–2100 s |
 
 ## Timeline
 
