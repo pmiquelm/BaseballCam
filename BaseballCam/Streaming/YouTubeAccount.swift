@@ -1,0 +1,406 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import UIKit
+
+/// Settings › YouTube live › Game titles. Saved with the other settings (the Google sign-in itself
+/// goes to the Keychain).
+struct YouTubeSettings: Codable, Equatable {
+    /// The OAuth client ID of an iOS client in the owner's Google Cloud project
+    /// (…apps.googleusercontent.com). Not a secret: it only names the app to Google.
+    var clientID = ""
+    /// "public", "unlisted" or "private".
+    var privacy = "unlisted"
+    /// Put under every game.
+    var description = ""
+    /// The last title used, offered again when there's no better suggestion.
+    var lastTitle = ""
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
+        let d = YouTubeSettings()
+        clientID = value(.clientID, d.clientID)
+        privacy = value(.privacy, d.privacy)
+        description = value(.description, d.description)
+        lastTitle = value(.lastTitle, d.lastTitle)
+    }
+
+    var trimmedClientID: String { clientID.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Google's redirect scheme for an iOS client: the client ID backwards.
+    var redirectScheme: String? {
+        let suffix = ".apps.googleusercontent.com"
+        let id = trimmedClientID
+        guard id.hasSuffix(suffix) else { return nil }
+        let prefix = String(id.dropLast(suffix.count))
+        guard !prefix.isEmpty, prefix.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return nil }
+        return "com.googleusercontent.apps." + prefix
+    }
+}
+
+/// The owner's YouTube channel, through the YouTube Data API: creates a broadcast for each game
+/// (title, description, privacy, auto-start), ties it to the stream key the app streams to, and
+/// ends it when the stream ends.
+///
+/// Sign-in is Google's OAuth for installed apps (PKCE, no client secret) in an
+/// ASWebAuthenticationSession. The refresh token is kept in the Keychain.
+/// Published state is changed on the main queue only.
+final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+    enum Status: Equatable {
+        case notSetUp
+        case signedOut
+        case working
+        /// Signed in; the channel's name.
+        case signedIn(String)
+        case failed(String)
+    }
+
+    struct LiveStream: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let url: String
+        let key: String
+    }
+
+    struct APIError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    @Published private(set) var status: Status = .notSetUp
+    /// The channel's stream keys (filled after sign-in).
+    @Published private(set) var streams: [LiveStream] = []
+
+    var isSignedIn: Bool {
+        if case .signedIn = status { return true }
+        return false
+    }
+
+    private var settings = YouTubeSettings()
+    private var accessToken: String?
+    private var accessExpiry = Date.distantPast
+    private var authSession: ASWebAuthenticationSession?
+    private static let keychainAccount = "youtube-refresh-token"
+    private static let scope = "https://www.googleapis.com/auth/youtube"
+    private static let api = "https://www.googleapis.com/youtube/v3/"
+
+    private var refreshToken: String? {
+        get { Keychain.read(account: Self.keychainAccount) }
+        set { Keychain.write(newValue ?? "", account: Self.keychainAccount) }
+    }
+
+    /// Called with the settings at launch and whenever they change. Main queue.
+    func configure(_ new: YouTubeSettings) {
+        let clientChanged = new.trimmedClientID != settings.trimmedClientID
+        settings = new
+        guard clientChanged || status == .notSetUp else { return }
+        accessToken = nil
+        if new.redirectScheme == nil {
+            status = .notSetUp
+            streams = []
+        } else if refreshToken != nil {
+            status = .working
+            Task { await self.loadAccount() }
+        } else {
+            status = .signedOut
+        }
+    }
+
+    // MARK: - Sign in / out
+
+    func signIn() {
+        guard let scheme = settings.redirectScheme else { status = .notSetUp; return }
+        let verifier = Self.randomURLSafe(32)
+        let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        let state = Self.randomURLSafe(16)
+        let redirect = scheme + ":/oauth2redirect"
+        var c = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
+        c.queryItems = [
+            URLQueryItem(name: "client_id", value: settings.trimmedClientID),
+            URLQueryItem(name: "redirect_uri", value: redirect),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: Self.scope),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "prompt", value: "consent"),
+        ]
+        guard let url = c.url else { return }
+        status = .working
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.authSession = nil
+                if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+                    self.status = .signedOut
+                    return
+                }
+                let items = callback.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+                let get = { (name: String) in items.first { $0.name == name }?.value }
+                guard error == nil, get("state") == state, let code = get("code") else {
+                    let reason = get("error") ?? error?.localizedDescription ?? "no answer from Google"
+                    self.status = .failed("Sign-in failed: \(reason)")
+                    return
+                }
+                Task { await self.finishSignIn(code: code, verifier: verifier, redirect: redirect) }
+            }
+        }
+        session.presentationContextProvider = self
+        authSession = session
+        if !session.start() {
+            authSession = nil
+            status = .failed("Couldn't open the Google sign-in page.")
+        }
+    }
+
+    func signOut() {
+        if let token = refreshToken {
+            var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Self.form(["token": token])
+            URLSession.shared.dataTask(with: request).resume()
+        }
+        refreshToken = nil
+        accessToken = nil
+        streams = []
+        status = settings.redirectScheme == nil ? .notSetUp : .signedOut
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return windows.first(where: \.isKeyWindow) ?? windows.first ?? ASPresentationAnchor()
+    }
+
+    private func finishSignIn(code: String, verifier: String, redirect: String) async {
+        do {
+            let json = try await tokenRequest([
+                "code": code,
+                "client_id": settings.trimmedClientID,
+                "redirect_uri": redirect,
+                "grant_type": "authorization_code",
+                "code_verifier": verifier,
+            ])
+            guard let refresh = json["refresh_token"] as? String else {
+                throw APIError(message: "Google didn't return a long-term sign-in. Try again.")
+            }
+            await MainActor.run { self.refreshToken = refresh }
+            store(json)
+            await loadAccount()
+        } catch {
+            await setStatus(.failed("Sign-in failed: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Channel name and stream keys.
+    func loadAccount() async {
+        do {
+            let channels = try await call("GET", "channels", query: ["part": "snippet", "mine": "true"])
+            let items = channels["items"] as? [[String: Any]] ?? []
+            guard let snippet = items.first?["snippet"] as? [String: Any] else {
+                throw APIError(message: "This Google account has no YouTube channel.")
+            }
+            let name = snippet["title"] as? String ?? "YouTube"
+            let list = try await fetchStreams()
+            await MainActor.run {
+                self.streams = list
+                self.status = .signedIn(name)
+            }
+        } catch {
+            if refreshToken == nil {
+                await setStatus(.signedOut)
+            } else {
+                await setStatus(.failed(error.localizedDescription))
+            }
+        }
+    }
+
+    private func fetchStreams() async throws -> [LiveStream] {
+        let json = try await call("GET", "liveStreams", query: ["part": "snippet,cdn", "mine": "true", "maxResults": "50"])
+        let items = json["items"] as? [[String: Any]] ?? []
+        return items.compactMap { item in
+            guard let id = item["id"] as? String,
+                  let cdn = item["cdn"] as? [String: Any],
+                  let ingestion = cdn["ingestionInfo"] as? [String: Any],
+                  let key = ingestion["streamName"] as? String, !key.isEmpty
+            else { return nil }
+            let title = (item["snippet"] as? [String: Any])?["title"] as? String ?? "Stream key"
+            let url = ingestion["ingestionAddress"] as? String ?? "rtmp://a.rtmp.youtube.com/live2"
+            return LiveStream(id: id, title: title, url: url, key: key)
+        }
+    }
+
+    // MARK: - Broadcasts
+
+    /// Creates the game's broadcast and ties it to `streamKey`. It goes live by itself as soon as
+    /// the stream arrives (auto-start). It is NOT set to end by itself: a dropped connection would
+    /// end it mid-game. `end(_:)` ends it when the stream is stopped. Returns the broadcast id.
+    func createBroadcast(title: String, start: Date, streamKey: String) async throws -> String {
+        let list = try await fetchStreams()
+        await MainActor.run { self.streams = list }
+        guard let stream = list.first(where: { $0.key == streamKey }) else {
+            throw APIError(message: "The stream key in Settings isn't one of this channel's. In Settings › YouTube live, pick one under \"Use a stream key from YouTube\".")
+        }
+        // YouTube doesn't accept < or > in titles, and cuts them at 100 characters.
+        var clean = title.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { clean = "Baseball" }
+        clean = String(clean.prefix(100))
+        let description = String(settings.description.replacingOccurrences(of: "<", with: "")
+            .replacingOccurrences(of: ">", with: "").prefix(5000))
+        let when = max(start, Date().addingTimeInterval(60))
+        let body: [String: Any] = [
+            "snippet": [
+                "title": clean,
+                "description": description,
+                "scheduledStartTime": ISO8601DateFormatter().string(from: when),
+            ],
+            "status": [
+                "privacyStatus": settings.privacy,
+                "selfDeclaredMadeForKids": false,
+            ] as [String: Any],
+            "contentDetails": [
+                "enableAutoStart": true,
+                "enableAutoStop": false,
+            ],
+        ]
+        let created = try await call("POST", "liveBroadcasts", query: ["part": "snippet,status,contentDetails"], body: body)
+        guard let id = created["id"] as? String else { throw APIError(message: "YouTube didn't create the broadcast.") }
+        do {
+            _ = try await call("POST", "liveBroadcasts/bind", query: ["id": id, "streamId": stream.id, "part": "id,contentDetails"])
+        } catch {
+            await delete(id)
+            throw error
+        }
+        return id
+    }
+
+    /// Ends a broadcast that went live, or deletes one that never did. Errors are ignored.
+    func end(_ id: String) async {
+        do {
+            let json = try await call("GET", "liveBroadcasts", query: ["part": "status", "id": id])
+            let item = (json["items"] as? [[String: Any]])?.first
+            let lifecycle = (item?["status"] as? [String: Any])?["lifeCycleStatus"] as? String
+            switch lifecycle {
+            case "live", "testing":
+                _ = try await call("POST", "liveBroadcasts/transition",
+                                   query: ["broadcastStatus": "complete", "id": id, "part": "status"])
+            case "created", "ready":
+                await delete(id)
+            default:
+                break
+            }
+        } catch {}
+    }
+
+    /// Deletes a broadcast (a cancelled scheduled game). Errors are ignored.
+    func delete(_ id: String) async {
+        _ = try? await call("DELETE", "liveBroadcasts", query: ["id": id])
+    }
+
+    // MARK: - HTTP
+
+    private func call(_ method: String, _ path: String, query: [String: String], body: [String: Any]? = nil) async throws -> [String: Any] {
+        let token = try await validAccessToken()
+        var c = URLComponents(string: Self.api + path)!
+        c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        var request = URLRequest(url: c.url!)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else {
+            let error = json["error"] as? [String: Any]
+            let message = error?["message"] as? String ?? "HTTP \(code)"
+            throw APIError(message: "YouTube: \(message)")
+        }
+        return json
+    }
+
+    private func validAccessToken() async throws -> String {
+        let cached: String? = await MainActor.run {
+            self.accessExpiry > Date().addingTimeInterval(60) ? self.accessToken : nil
+        }
+        if let cached { return cached }
+        guard let refresh = await MainActor.run(body: { self.refreshToken }) else {
+            throw APIError(message: "Sign in with Google in Settings › YouTube live.")
+        }
+        do {
+            let json = try await tokenRequest([
+                "client_id": settings.trimmedClientID,
+                "refresh_token": refresh,
+                "grant_type": "refresh_token",
+            ])
+            store(json)
+            guard let token = json["access_token"] as? String else { throw APIError(message: "Google sign-in failed.") }
+            return token
+        } catch let error as APIError where error.message.contains("invalid_grant") {
+            await MainActor.run {
+                self.refreshToken = nil
+                self.accessToken = nil
+                self.status = .failed("The Google sign-in has expired. Sign in again in Settings › YouTube live.")
+            }
+            throw APIError(message: "The Google sign-in has expired. Sign in again in Settings › YouTube live.")
+        }
+    }
+
+    private func tokenRequest(_ fields: [String: String]) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.form(fields)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            let reason = [json["error"] as? String, json["error_description"] as? String].compactMap { $0 }.joined(separator: ": ")
+            throw APIError(message: reason.isEmpty ? "Google sign-in failed." : reason)
+        }
+        return json
+    }
+
+    private func store(_ tokenJSON: [String: Any]) {
+        guard let token = tokenJSON["access_token"] as? String else { return }
+        let seconds = (tokenJSON["expires_in"] as? Double) ?? Double(tokenJSON["expires_in"] as? Int ?? 3600)
+        DispatchQueue.main.async {
+            self.accessToken = token
+            self.accessExpiry = Date().addingTimeInterval(seconds)
+        }
+    }
+
+    private func setStatus(_ s: Status) async {
+        await MainActor.run { self.status = s }
+    }
+
+    private static func form(_ fields: [String: String]) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return Data(fields.map { key, value in
+            "\(key)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
+        }.joined(separator: "&").utf8)
+    }
+
+    private static func randomURLSafe(_ bytes: Int) -> String {
+        var data = Data(count: bytes)
+        _ = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, bytes, $0.baseAddress!) }
+        return base64URL(data)
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}

@@ -6,6 +6,7 @@ struct ScheduleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ScheduleSettings()
     @State private var problem: String?
+    @State private var busy = false
 
     var body: some View {
         NavigationStack {
@@ -49,9 +50,17 @@ struct ScheduleView: View {
                     }
                 }
 
-                if draft.stream {
+                if draft.stream && model.youtube.isSignedIn {
                     Section {
-                        Text("Going live sends the stream to your stream key. In YouTube Studio you can schedule the broadcast for the same time with Auto-start on, or just use the default \"Stream now\" key.")
+                        TextField("e.g. Tigers vs Bears", text: $draft.title)
+                    } header: {
+                        Text("Title on YouTube")
+                    } footer: {
+                        Text("Arming creates this game on your YouTube channel, ready to go live at the start time. Cancelling the start deletes it again.")
+                    }
+                } else if draft.stream {
+                    Section {
+                        Text("Going live sends the stream to your stream key. To give each game its own title, sign in with Google in Settings › YouTube live. Or schedule the broadcast in YouTube Studio for the same time with Auto-start on.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -64,9 +73,12 @@ struct ScheduleView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(model.settings.schedule.armed ? "Update" : "Arm") {
-                        problem = model.scheduler.arm(draft)
-                        if problem == nil { dismiss() }
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Button(model.settings.schedule.armed ? "Update" : "Arm") {
+                            Task { await armTapped() }
+                        }
                     }
                 }
             }
@@ -77,7 +89,35 @@ struct ScheduleView: View {
                     let t = Date().addingTimeInterval(30 * 60).timeIntervalSinceReferenceDate
                     draft.startAt = Date(timeIntervalSinceReferenceDate: (t / 900).rounded(.up) * 900)
                 }
+                if !draft.armed || draft.title.isEmpty { draft.title = model.suggestedTitle(for: draft.startAt) }
             }
+        }
+    }
+
+    /// Creates (or re-creates) the game on YouTube when signed in, then arms.
+    @MainActor private func armTapped() async {
+        if let p = model.scheduler.check(draft) { problem = p; return }
+        var s = draft
+        s.title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.broadcastID = nil
+        if s.stream && model.youtube.isSignedIn {
+            busy = true
+            do {
+                s.broadcastID = try await model.youtube.createBroadcast(
+                    title: s.title, start: s.startAt, streamKey: model.settings.stream.streamKey)
+            } catch {
+                busy = false
+                problem = error.localizedDescription
+                return
+            }
+            busy = false
+            if !s.title.isEmpty { model.settings.youtube.lastTitle = s.title }
+        }
+        problem = model.scheduler.arm(s)
+        if problem == nil {
+            dismiss()
+        } else if let id = s.broadcastID {
+            Task { await model.youtube.delete(id) }
         }
     }
 }

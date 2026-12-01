@@ -11,6 +11,8 @@ struct AppSettings: Codable, Equatable {
     var director = DirectorConfig()
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()
+    /// Google sign-in and per-game titles for the stream.
+    var youtube = YouTubeSettings()
     var radar = RadarSettings()
     /// The live score from PitchTracker, drawn on the stream.
     var liveScore = LiveScoreSettings()
@@ -36,6 +38,7 @@ struct AppSettings: Codable, Equatable {
         teleZoom = value(.teleZoom, d.teleZoom)
         director = value(.director, d.director)
         stream = value(.stream, d.stream)
+        youtube = value(.youtube, d.youtube)
         radar = value(.radar, d.radar)
         liveScore = value(.liveScore, d.liveScore)
         thermal = value(.thermal, d.thermal)

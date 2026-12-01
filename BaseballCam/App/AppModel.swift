@@ -48,6 +48,14 @@ final class AppModel: NSObject, ObservableObject {
     let radar = RadarManager()
     /// The live score from PitchTracker (polls its sheet script).
     let liveScore = LiveScoreClient()
+    /// Google sign-in: creates a titled YouTube broadcast for each game.
+    let youtube = YouTubeAccount()
+    /// Creating the game's YouTube broadcast before going live.
+    @Published private(set) var isPreparingStream = false
+    /// The YouTube broadcast of the stream that's running (nil: the stream key's own default).
+    private(set) var currentBroadcastID: String?
+    /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
+    private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
     let overlay = OverlayTimeline()
     private let streamLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
@@ -127,9 +135,10 @@ final class AppModel: NSObject, ObservableObject {
             self.recording.get()?.recordLive(state, at: hostTime, delay: delay)
         }
         liveScore.configure(settings.liveScore)
+        youtube.configure(settings.youtube)
         streamer.onStateChange = { [weak self] s in
             self?.streamState = s
-            if case .failed = s { self?.delayBuffer.set(nil) }
+            if case .failed = s { self?.delayBuffer.set(nil); self?.streamFailedAt = Date() }
         }
 
         hudTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshHUD() }
@@ -237,32 +246,114 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func toggleStreaming() {
-        switch streamState {
-        case .idle, .failed:
-            guard !settings.stream.streamKey.isEmpty else {
-                lastMessage = "Add your YouTube stream key in Settings first."
-                return
+        if isStreaming { stopStreaming() } else { startStreaming(broadcastID: nil) }
+    }
+
+    /// Asks before going live with a title: signed in with Google, and no broadcast already made by a scheduled start.
+    var asksForTitle: Bool {
+        endStaleBroadcast()
+        return youtube.isSignedIn && currentBroadcastID == nil
+            && !(settings.schedule.armed && settings.schedule.broadcastID != nil)
+    }
+
+    /// A title for the game: the teams from the live score, else the last one used.
+    func suggestedTitle(for date: Date) -> String {
+        let day = date.formatted(.dateTime.day().month(.abbreviated).year())
+        if let state = liveScore.state, let away = state.away?.name ?? state.away?.short,
+           let home = state.home?.name ?? state.home?.short, !away.isEmpty, !home.isEmpty {
+            return "\(away) vs \(home) · \(day)"
+        }
+        return settings.youtube.lastTitle
+    }
+
+    /// Creates the game's YouTube broadcast with this title, then goes live.
+    /// If YouTube can't be reached, goes live anyway on the stream key's own settings.
+    func goLive(title: String) {
+        guard !isStreaming, !isPreparingStream else { return }
+        guard !settings.stream.streamKey.isEmpty else {
+            lastMessage = "Add your YouTube stream key in Settings first."
+            return
+        }
+        // Back on air after a failed connection: same game, same broadcast.
+        endStaleBroadcast()
+        if currentBroadcastID != nil {
+            startStreaming(broadcastID: nil)
+            return
+        }
+        // A scheduled start already made one: use it, so it isn't left behind.
+        if settings.schedule.armed, let id = settings.schedule.broadcastID {
+            settings.schedule.broadcastID = nil
+            startStreaming(broadcastID: id)
+            return
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { settings.youtube.lastTitle = trimmed }
+        isPreparingStream = true
+        let key = settings.stream.streamKey
+        Task {
+            var id: String?
+            var problem: String?
+            do {
+                id = try await youtube.createBroadcast(title: trimmed, start: Date(), streamKey: key)
+            } catch {
+                problem = error.localizedDescription
             }
-            let fps = configuration?.format.fps ?? 30
-            let stream = settings.stream
-            // Always go through the buffer (even with 0 s delay): it scales both cameras to the
-            // stream size, so the encoder never sees a size change, e.g. after a thermal step-down
-            // leaves the two cameras at different resolutions.
-            let buffer = StreamDelayBuffer(delay: max(0, stream.delaySeconds), width: stream.width, height: stream.height,
-                                           fps: fps, initialCamera: liveProgram.get())
-            let streamer = self.streamer
-            let overlay = self.overlay, layers = streamLayers
-            buffer.overlayImage = { t, height in overlay.image(at: t, height: height, layers: layers.get()) }
-            buffer.onVideo = { streamer.appendVideo($0) }
-            buffer.onAudio = { streamer.appendAudio($0, when: $1) }
-            delayBuffer.set(buffer)
-            streamer.start(settings: stream, fps: fps)
-            UIApplication.shared.isIdleTimerDisabled = true
-        default:
-            streamer.stop()
-            delayBuffer.set(nil)
-            onAirCamera = nil
-            updateIdleTimer()
+            await MainActor.run {
+                self.isPreparingStream = false
+                self.startStreaming(broadcastID: id)
+                if let problem { self.lastMessage = "No title set (\(problem)). Live on the stream key's own settings." }
+            }
+        }
+    }
+
+    func startStreaming(broadcastID: String?) {
+        guard !isStreaming else { return }
+        guard !settings.stream.streamKey.isEmpty else {
+            lastMessage = "Add your YouTube stream key in Settings first."
+            if let broadcastID { Task { await youtube.delete(broadcastID) } }
+            return
+        }
+        // After a failed connection, going live again carries on the same game.
+        endStaleBroadcast()
+        currentBroadcastID = broadcastID ?? currentBroadcastID
+        streamFailedAt = nil
+        let fps = configuration?.format.fps ?? 30
+        let stream = settings.stream
+        // Always go through the buffer (even with 0 s delay): it scales both cameras to the
+        // stream size, so the encoder never sees a size change, e.g. after a thermal step-down
+        // leaves the two cameras at different resolutions.
+        let buffer = StreamDelayBuffer(delay: max(0, stream.delaySeconds), width: stream.width, height: stream.height,
+                                       fps: fps, initialCamera: liveProgram.get())
+        let streamer = self.streamer
+        let overlay = self.overlay, layers = streamLayers
+        buffer.overlayImage = { t, height in overlay.image(at: t, height: height, layers: layers.get()) }
+        buffer.onVideo = { streamer.appendVideo($0) }
+        buffer.onAudio = { streamer.appendAudio($0, when: $1) }
+        delayBuffer.set(buffer)
+        streamer.start(settings: stream, fps: fps)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    /// A broadcast left over from a stream that failed long ago belongs to an earlier game: end it.
+    private func endStaleBroadcast() {
+        guard !isStreaming, let id = currentBroadcastID, let failed = streamFailedAt,
+              Date().timeIntervalSince(failed) > 20 * 60 else { return }
+        currentBroadcastID = nil
+        let youtube = self.youtube
+        Task { await youtube.end(id) }
+    }
+
+    /// Ends the stream, and the game's YouTube broadcast with it.
+    func stopStreaming() {
+        streamer.stop()
+        delayBuffer.set(nil)
+        onAirCamera = nil
+        updateIdleTimer()
+        if let id = currentBroadcastID {
+            currentBroadcastID = nil
+            let youtube = self.youtube
+            // YouTube's own auto-stop is off (a dropped connection would end the game), so end it here.
+            Task { await youtube.end(id) }
         }
     }
 
@@ -342,6 +433,7 @@ final class AppModel: NSObject, ObservableObject {
         settings.save()
         if settings.radar != old.radar { radar.settings = settings.radar }
         if settings.liveScore != old.liveScore { liveScore.configure(settings.liveScore) }
+        if settings.youtube != old.youtube { youtube.configure(settings.youtube) }
         if settings.radar != old.radar || settings.liveScore != old.liveScore { updateOverlayLayers() }
         if settings.director != old.director {
             applyAnalyzerConfig()

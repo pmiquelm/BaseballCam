@@ -7,6 +7,8 @@ struct ContentView: View {
     @State private var showRecordings = false
     @State private var showSchedule = false
     @State private var confirmStop = false
+    @State private var askTitle = false
+    @State private var title = ""
 
     var body: some View {
         ZStack {
@@ -48,6 +50,13 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .sheet(isPresented: $showRecordings) { RecordingsView().environmentObject(model) }
         .sheet(isPresented: $showSchedule) { ScheduleView().environmentObject(model) }
+        .alert("Title on YouTube", isPresented: $askTitle) {
+            TextField("e.g. Tigers vs Bears", text: $title)
+            Button("Go live") { model.goLive(title: title) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("A new YouTube video for this game.")
+        }
         .confirmationDialog("Stop recording?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop recording", role: .destructive) { model.stopRecording() }
         }
@@ -202,13 +211,23 @@ struct ContentView: View {
 
             Spacer()
 
-            Button { model.toggleStreaming() } label: {
-                Label(isStreaming ? "End stream" : "Go live", systemImage: "antenna.radiowaves.left.and.right")
+            Button {
+                if !isStreaming && model.asksForTitle {
+                    title = model.suggestedTitle(for: Date())
+                    askTitle = true
+                } else if !isStreaming && model.youtube.isSignedIn {
+                    model.goLive(title: "") // uses the scheduled game's broadcast
+                } else {
+                    model.toggleStreaming()
+                }
+            } label: {
+                Label(model.isPreparingStream ? "Setting up…" : isStreaming ? "End stream" : "Go live",
+                      systemImage: "antenna.radiowaves.left.and.right")
                     .font(.headline)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(isStreaming ? Color.red : Color.white.opacity(0.2), in: Capsule())
             }
-            .disabled(model.configuration == nil)
+            .disabled(model.configuration == nil || model.isPreparingStream)
         }
         .foregroundStyle(.white)
     }

@@ -13,6 +13,30 @@ struct ScheduleSettings: Codable, Equatable {
     var warmUpMinutes: Double = 3
     /// Stop recording/streaming automatically after this many hours (0 = never).
     var stopAfterHours: Double = 0
+    /// The game's title on YouTube (when signed in with Google).
+    var title = ""
+    /// The YouTube broadcast created for this start, if any. Deleted if the start is cancelled.
+    var broadcastID: String?
+
+    init() {}
+
+    /// Tolerant decoding, so a new field doesn't drop an armed schedule.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
+        let d = ScheduleSettings()
+        armed = value(.armed, d.armed)
+        startAt = value(.startAt, d.startAt)
+        record = value(.record, d.record)
+        stream = value(.stream, d.stream)
+        standby = value(.standby, d.standby)
+        warmUpMinutes = value(.warmUpMinutes, d.warmUpMinutes)
+        stopAfterHours = value(.stopAfterHours, d.stopAfterHours)
+        title = value(.title, d.title)
+        broadcastID = (try? c.decodeIfPresent(String.self, forKey: .broadcastID)) ?? nil
+    }
 }
 
 /// Starts recording and/or streaming at a set time.
@@ -47,12 +71,23 @@ final class GameScheduler: ObservableObject {
 
     // MARK: - Arming
 
-    /// Returns a problem to show the user, or nil when armed.
-    func arm(_ schedule: ScheduleSettings) -> String? {
+    /// A problem that stops this schedule from being armed, or nil.
+    func check(_ schedule: ScheduleSettings) -> String? {
         guard let model else { return nil }
         guard schedule.record || schedule.stream else { return "Choose record, stream or both." }
         guard schedule.startAt > Date().addingTimeInterval(10) else { return "Pick a time in the future." }
         if schedule.stream && model.settings.stream.streamKey.isEmpty { return "Add your YouTube stream key in Settings first." }
+        return nil
+    }
+
+    /// Returns a problem to show the user, or nil when armed.
+    /// A YouTube broadcast in `schedule.broadcastID` is the caller's; one this replaces is deleted.
+    func arm(_ schedule: ScheduleSettings) -> String? {
+        guard let model else { return nil }
+        if let problem = check(schedule) { return problem }
+        if let old = model.settings.schedule.broadcastID, old != schedule.broadcastID {
+            Task { await model.youtube.delete(old) }
+        }
 
         var s = schedule
         s.armed = true
@@ -65,6 +100,10 @@ final class GameScheduler: ObservableObject {
     }
 
     func cancel() {
+        if let id = model?.settings.schedule.broadcastID, let youtube = model?.youtube {
+            Task { await youtube.delete(id) }
+        }
+        model?.settings.schedule.broadcastID = nil
         model?.settings.schedule.armed = false
         autoStopAt = nil
         cancelNotifications()
@@ -161,8 +200,11 @@ final class GameScheduler: ObservableObject {
             if !model.isRecording { problems.append("recording") }
         }
         if s.stream && !model.isStreaming {
-            model.toggleStreaming()
+            model.startStreaming(broadcastID: s.broadcastID)
+        } else if let id = s.broadcastID, id != model.currentBroadcastID {
+            Task { await model.youtube.delete(id) } // already live some other way
         }
+        model.settings.schedule.broadcastID = nil
         model.settings.schedule.armed = false
         cancelNotifications()
         if s.stopAfterHours > 0 { autoStopAt = Date().addingTimeInterval(s.stopAfterHours * 3600) }
