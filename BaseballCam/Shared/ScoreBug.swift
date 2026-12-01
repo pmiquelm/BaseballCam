@@ -155,29 +155,33 @@ enum ScoreBug {
 
         let mainWidth = teamsWidth + diamondWidth + infoWidth + speedWidth
 
-        // Pitcher and batter underneath.
+        // Pitcher and batter underneath, at most `stripMax` wide (a quarter of a 16:9 frame): long names are cut
+        // first, then the batter's line gets what's left.
         struct StripRow { let label: Line; let main: Line; let extra: Line? }
         var stripRows: [StripRow] = []
         let stripLabelSize = 18 * s, stripSize = 23 * s
+        let stripLabelWidth = 44 * s, stripPad = 12 * s, stripGap = 14 * s
+        let stripMax = max(mainWidth, 480 * s), nameMax = 240 * s
+        let roomAfter = { (main: Line) in max(120 * s, stripMax - stripPad - stripLabelWidth - main.width - stripGap - stripPad) }
         let pitcherName = st.pitcher?.name ?? ""
         let pitches = st.pitcher?.pitches ?? 0
         if !pitcherName.isEmpty || pitches > 0 {
             stripRows.append(StripRow(
                 label: Line("P", size: stripLabelSize, bold: true, color: muted),
-                main: Line(pitcherName.isEmpty ? "Pitcher" : pitcherName, size: stripSize, bold: true, color: white, maxWidth: 300 * s),
+                main: Line(pitcherName.isEmpty ? "Pitcher" : pitcherName, size: stripSize, bold: true, color: white, maxWidth: nameMax),
                 extra: Line("\(pitches) P", size: stripSize, bold: false, color: muted)))
         }
         let batterName = st.batter?.name ?? ""
         if !batterName.isEmpty {
             let number = st.batter?.number ?? ""
             let line = st.batter?.line ?? ""
+            let main = Line(number.isEmpty ? batterName : "#\(number) \(batterName)", size: stripSize, bold: true, color: white, maxWidth: nameMax)
             stripRows.append(StripRow(
                 label: Line("AB", size: stripLabelSize, bold: true, color: muted),
-                main: Line(number.isEmpty ? batterName : "#\(number) \(batterName)", size: stripSize, bold: true, color: white, maxWidth: 300 * s),
-                extra: line.isEmpty ? nil : Line(line, size: stripSize, bold: false, color: yellow, maxWidth: 380 * s)))
+                main: main,
+                extra: line.isEmpty ? nil : Line(line, size: stripSize, bold: false, color: yellow, maxWidth: roomAfter(main))))
         }
         let stripRowHeight = 38 * s
-        let stripLabelWidth = 44 * s, stripPad = 12 * s, stripGap = 14 * s
         let stripWidth = stripRows.map { r in
             stripPad + stripLabelWidth + r.main.width + (r.extra.map { stripGap + $0.width } ?? 0) + stripPad
         }.max() ?? 0
@@ -226,12 +230,9 @@ enum ScoreBug {
 
             if let speedValue, let speedLabel {
                 let x = infoX + infoWidth
-                fill(ctx, CGRect(x: x, y: 0, width: width - x, height: mainHeight), yellow)
+                fill(ctx, CGRect(x: x, y: 0, width: speedWidth, height: mainHeight), yellow)
                 speedLabel.draw(ctx, x: x + 16 * s, centeredIn: 8 * s, height: 26 * s)
                 speedValue.draw(ctx, x: x + 16 * s, centeredIn: 34 * s, height: 50 * s)
-            } else if width > mainWidth {
-                // The names underneath are wider than the scoreboard: keep its colour to the edge.
-                fill(ctx, CGRect(x: mainWidth, y: 0, width: width - mainWidth, height: mainHeight), panel)
             }
 
             // Pitcher and batter.

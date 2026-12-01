@@ -147,7 +147,7 @@ suddenly several people sprint at once. That contrast is what the director explo
                 ┌───────────────────────────────┬───────────────┼──────────────────────────────────┐
                 ▼                               ▼                                                  ▼
        RecordingSession                  FrameAnalyzer                                   StreamDelayBuffer
-       wide.mov + tele.mov               (analysis queue, ~10/s)                         (both cameras, held ~3 s)
+       wide.mov + tele.mov               (analysis queue, ~10/s)                         (both cameras, held ~5 s)
        + logs (.jsonl)                         │ FrameFeatures                                     │
                 ▲                              ▼                                                  │ program frames
                 │                        DirectorEngine ── DirectorDecision ──► addCut ──────────►│
@@ -1076,9 +1076,9 @@ can't: by the time the director decides "cut to wide, starting 0.8 s ago", those
 
 ### 6.2 The solution: hold both cameras for a few seconds
 
-`StreamDelayBuffer` keeps the last few seconds (3 by default) of **both** cameras in memory, and decides which
-camera to send only when a frame is *released* from the buffer. By then, the director has had 3 seconds of
-hindsight.
+`StreamDelayBuffer` keeps the last few seconds (5 by default) of **both** cameras in memory, and decides which
+camera to send only when a frame is *released* from the buffer. By then, the director has had that many seconds of
+hindsight. (The picture below uses 3 s.)
 
 ```
   capture time ─────────────────────────────────────────────────────────────►
@@ -1166,6 +1166,10 @@ var requiredStreamDelay: Double {
 A veto can arrive as late as `vetoWindow` after the decision, and it reaches back to a cut that was itself
 `triggerHold + cutLeadTime` before the decision. Settings warns if the stream delay is shorter.
 
+The live score (Part 14) is the other reason for a longer delay: a score change is drawn from the scorer's tap, at
+most `delay − 0.5 s` back. The default of 5 s covers the trip through PitchTracker's sheet script even when the signal
+is poor; with 3 s, a trip over 2.5 s would show the count late.
+
 **If the delay is too short, it degrades gracefully.** Cuts already folded into `baseCamera` can't be undone, so a
 late cut simply takes effect at the release point (a slightly late cut), and a late veto becomes a quick cut back
 (the false alarm flashes on screen briefly). With a delay of **0**, the stream cuts exactly when the director
@@ -1173,8 +1177,12 @@ decides, like a live TV director with slow reflexes.
 
 ### 6.6 Memory
 
-Holding frames costs RAM: delay × fps × 2 cameras, at stream size. At 1080p NV12 a frame is
-1920 × 1080 × 1.5 bytes ≈ 3.1 MB, so 3 s at 30 fps is about 180 frames, about **560 MB**. The pool has an
+Holding frames costs RAM: delay × fps × 2 cameras, at stream size. The frames are kept uncompressed, because the
+camera to send is only chosen as each frame leaves, and a cut can land on any frame. At 1080p NV12 a frame is
+1920 × 1080 × 1.5 bytes ≈ 3.1 MB, so each second of delay at 30 fps is 60 frames, about **187 MB**: 3 s is about
+560 MB, the default 5 s about **930 MB** (at 720p, 1.4 MB a frame: about 410 MB). The recording's resolution doesn't
+matter: frames are scaled to the stream size as they come in. Holding 4K frames would take four times as much
+(about 3.7 GB for 5 s at 30 fps). The pool has an
 allocation cap (`kCVPixelBufferPoolAllocationThresholdKey`); if it's full, new frames are dropped instead of
 growing memory without bound.
 
