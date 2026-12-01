@@ -23,6 +23,7 @@ Read it top to bottom the first time. Each part builds on the one before. The lo
 - [Part 11: Pitch radar](#part-11-pitch-radar)
 - [Part 12: Settings](#part-12-settings)
 - [Part 13: DirectorLab: the same brain, offline](#part-13-directorlab-the-same-brain-offline)
+- [Part 14: Live score from PitchTracker](#part-14-live-score-from-pitchtracker)
 - [Appendix A: Threads and locks](#appendix-a-threads-and-locks)
 - [Appendix B: Every director setting](#appendix-b-every-director-setting)
 - [Appendix C: Glossary](#appendix-c-glossary)
@@ -166,19 +167,22 @@ In words:
 4. When the director decides to cut, it emits a `DirectorDecision`. That decision goes to the recorder (saved as a
    switch) and to the stream buffer (which uses it to pick which camera's frames to send).
 5. On the side: the **thermal governor** lowers quality when the phone gets hot, the **scheduler** starts
-   everything at a set time, and the **radar** adds pitch speeds.
+   everything at a set time, the **radar** adds pitch speeds, and the **live score** from PitchTracker adds the
+   game situation. Speeds and score are drawn as one graphic over the stream (and optionally the files), from the
+   **overlay timeline** (Part 14).
 
 Where the code lives:
 
 ```
 BaseballCam/
-  App/        BaseballCamApp, AppModel (the wiring), AppSettings, ThermalGovernor, GameScheduler
+  App/        BaseballCamApp, AppModel (the wiring), AppSettings, ThermalGovernor, GameScheduler,
+              LiveScore (PitchTracker link, polling)
   Capture/    CameraDiscovery, FormatSelector, MultiCamController
   Director/   FrameAnalyzer (motion + Vision), DirectorEngine (the decision rules)
   Recording/  CameraFileWriter, RecordingSession, StorageLocation
-  Streaming/  StreamDelayBuffer, YouTubeStreamer
+  Streaming/  StreamDelayBuffer, YouTubeStreamer, OverlayTimeline (what's drawn over the video, when)
   Radar/      RadarManager
-  Shared/     CameraRole, SwitchLog (file formats), Radar, SmartCoach, SpeedBadge
+  Shared/     CameraRole, SwitchLog (file formats), Radar, SmartCoach, SpeedBadge, ScoreBug (the graphic)
   UI/         SwiftUI screens
 Tools/
   DirectorLabSources/  Mac tool that runs the same analyzer + director over video files
@@ -1137,7 +1141,7 @@ private func drain(now: Double) {
     timelineLock.unlock()
 
     for (frame, pick) in zip(released, picks) where frame.role == pick {
-        // draw the pitch-speed badge if one is active (Part 11)
+        // draw the graphic (score and/or pitch speed) for this frame's time, if any (Part 14)
         onVideo?(frame.sb)                                                // → YouTubeStreamer
     }
     // audio older than cutoff goes out too, so sound stays in sync with the delayed picture
@@ -1347,31 +1351,34 @@ out:
 - **De-duplication.** Radars repeat a reading in several packets; the same speed within 2 s is ignored (this applies
   to the Smart Coach too).
 
-Each reading is logged to `radar.jsonl` on the shared timeline. On the stream, `addBadge` schedules a "PITCH 72 mph"
-graphic from the reading's host time. Because the badge is drawn when frames are released from the delay buffer,
-it appears at the right moment in the delayed picture. It's drawn only into the buffer's own copy of the frame,
-never into the camera's buffer.
+Each reading is logged to `radar.jsonl` on the shared timeline, and `AppModel.handleRadar` puts it on the
+**overlay timeline** from the reading's host time for *Show speed for … s* (6 s by default). A new pitch replaces the
+previous one. The stream and the files then draw it as part of the top-left graphic: a yellow "PITCH 72 mph" cell
+beside the count when there's a live score, or the same yellow box on its own when there isn't. How that works,
+for the score and the speed together, is in [Part 14](#part-14-live-score-from-pitchtracker).
 
-With *Show speed in saved video* on, `RecordingSession` also keeps the badge's time window, and `CameraFileWriter`
-draws the badge into frames inside it (`BadgeStamper`). Each such frame is copied at full size into the writer's own
-pool, the badge is drawn on the copy, and the copy is encoded. The camera's buffer is shared with the preview, the
-director and the stream, so it is never drawn on. If the pool is exhausted the original frame is written without the
-badge, rather than dropped. Those readings get `"burnedIn": true` in `radar.jsonl`, so DirectorLab exports don't
-draw them a second time. Re-analysing such a recording with DirectorLab means the director sees the badge in the
-bottom-left corner for a few seconds after each pitch.
+*Show speed on live stream* and *Show speed in saved video* (Pitch radar settings) decide where the speed appears. Readings drawn into
+the files get `"burnedIn": true` in `radar.jsonl`, so DirectorLab exports don't draw them a second time
+(DirectorLab still draws its own, older badge: bottom left, "PITCH 72 mph" on white). Re-analysing such a
+recording with DirectorLab means the director sees the graphic in the top-left corner for a few seconds after each
+pitch.
 
 ---
 
 ## Part 12: Settings
 
-`AppSettings` is one `Codable` struct saved as JSON in `UserDefaults`. Two details:
+`AppSettings` is one `Codable` struct saved as JSON in `UserDefaults`, and saved again after every change, so
+everything in Settings survives app restarts and TestFlight updates (only deleting the app wipes it). That
+includes the PitchTracker dashboard link for the live score: it carries a read-only key, so it stays in the JSON.
+Two details:
 
 - **The stream key goes into the Keychain**, not `UserDefaults`, and is blanked out of the JSON copy.
 - **Tolerant decoding.** Each section is decoded separately and falls back to its defaults if missing or changed.
   A new version that adds a field doesn't wipe your saved settings.
 
 When settings change, `AppModel.settingsChanged` pushes only what changed: director thresholds to the analyzer and
-director (live, mid-game), zoom to the cameras, thermal limits to the governor. Lens or quality changes rebuild the
+director (live, mid-game), zoom to the cameras, thermal limits to the governor, the link to the live score client,
+and which graphics go on the stream and into the files to the overlay timeline. Lens or quality changes rebuild the
 camera session, but only when not recording.
 
 ---
@@ -1425,6 +1432,144 @@ videos, and what each change did to the results.
   `detect.json` with every box (confidence and which detector found it) and role, and a summary: people per frame,
   how often each role is found, and the analyzer's time per frame. It exists because a person can't watch hours of
   video to judge a change, but can look at a contact sheet in seconds.
+- **`scorebug-sample <folder>`** draws the live score graphic (`Shared/ScoreBug.swift`) for a few made-up
+  situations, at 1080p and 720p, as PNGs, after checking it decodes the JSON PitchTracker sends. CI runs it on every
+  build and keeps the PNGs as the `scorebug-samples-<run>` artifact, so a change to the graphic can be looked at
+  without a phone.
+
+---
+
+## Part 14: Live score from PitchTracker
+
+[PitchTracker](https://github.com/pmiquelm/PitchTracker) is the team's pitch-by-pitch scoring app (a web app on
+another phone). In a game marked **live**, it sends the whole game situation after every tap, and BaseballCam draws
+it over the stream. This part follows one tap from the scorer's finger to the viewers' screen.
+
+### 14.1 What's on screen
+
+`ScoreBug` (`Shared/ScoreBug.swift`) draws one picture, top left:
+
+```
+┌────────────┬────────┬───────┬──────────┐
+│▌SKY      1 │   ◇    │  ▲3   │  PITCH   │   ▌ = yellow edge on the team batting
+│ FLA      2 │ ◇   ◆  │  1-2  │  72 mph  │   ◆ = runner; two dots under the bases = outs
+│            │  ● ○   │       │          │   the yellow PITCH cell shows for a few seconds after a pitch
+├────────────┴────────┴───────┴──────────┤
+│ P   Goll Leander  54 P                 │   pitcher and their pitch count
+│ AB  #12 Granowski Henri  1-2, K, 1B    │   batter and what they've done so far (yellow)
+└────────────────────────────────────────┘
+```
+
+- Sizes are in units of the frame height (`s = height / 1080`), so it looks the same at 720p and 1080p.
+- It's **opaque, square-cornered and placed on even pixels**. The frames are YUV 4:2:0 (NV12): colour is stored once
+  per 2×2 pixels, and CoreImage writes the picture straight into the frame without blending. A transparent corner
+  would come out black, and an odd edge would smear colour into the next pixel.
+- Without a live score, only the speed is drawn, as the same yellow box.
+- It's drawn with CoreGraphics and CoreText only (no UIKit), so the Mac tool DirectorLab compiles it too
+  (`scorebug-sample`, Part 13).
+
+The data is a `ScoreBugState`: exactly what PitchTracker's `buildLiveState` sends (team names and short names, runs,
+inning and half, outs, balls, strikes, runners, the pitcher and pitch count, the batter, number and line, and a few
+times). Every field is optional, so an older or newer PitchTracker never breaks decoding. All the baseball rules
+(the count, the batter's line, who's batting) stay in PitchTracker: BaseballCam only draws.
+
+### 14.2 From the scorer's tap to this phone
+
+```
+ scorer taps ──► PitchTracker ──POST {action: live, token, state}──► sheet script ──► script cache (not the sheet)
+                                                                                         │
+ BaseballCam ◄──── answer as soon as a newer state is there ◄── POST {action: liveState, key, since, wait: 20}
+```
+
+1. **PitchTracker sends.** After every tap in a live game (pitch, result, run, runner, undo), it sends the whole
+   situation to the Google sheet script with its upload token. The script keeps it in its **cache** (up to 6 h), not
+   in the sheet, with no lock, so it never waits for a pitch upload. It stamps it with `receivedAt`, always later
+   than the state it replaces.
+2. **BaseballCam asks, and the script waits.** `LiveScoreClient` (`App/LiveScore.swift`) sends
+   `{action: "liveState", key, since, wait: 20}`: `since` is the `receivedAt` of the newest state it already has.
+   The script checks its cache every 0.2 s and answers **as soon as there's something newer**, or after 20 s with
+   the same state. BaseballCam then asks again at once. This is called *long polling*: a tap reaches the camera about
+   as soon as the script has it, without asking hundreds of times a minute.
+   - The first request (`wait: 0`) is answered at once, so the status shows straight away.
+   - A script from before long polling (version < 12) answers at once every time; the client then asks once a
+     second.
+   - After a failed request it waits 2 s. A failure keeps the graphic as it was: a dropped request shouldn't take
+     it down.
+   - Apps Script answers a web app request with a redirect to the real reply. `RedirectAsGet` follows it with a plain
+     GET, as browsers do, so the body isn't sent twice. The request timeout (40 s) is longer than the wait.
+3. **Only real changes count.** PitchTracker resends the same state every minute (so the camera knows it's still
+   there). `ScoreBugState.content` leaves out the delivery times, and a state whose content hasn't changed is ignored.
+
+**The key.** BaseballCam reads with the **viewer key** from PitchTracker's team dashboard link, never the upload
+token: it can read, not write. `ViewerLink.parse` accepts the same link forms as PitchTracker's `js/connect.js`
+(`#v=<deployment id>.<key>`, or `#view=<base64 JSON>` for other addresses) and only exact Apps Script addresses.
+`sheetCode` shows the same 6-letter code as PitchTracker's Settings (the first 30 bits of a SHA-256 of the script
+address), so you can check the link points at your sheet.
+
+**How long it takes.** Roughly: the scorer's tap (1–3 s after the pitch, a person), PitchTracker → script (1–3 s:
+Apps Script is slow to answer), script → camera (a fraction of a second, thanks to the held request). Settings ›
+Live score › Now shows *Tap to this phone* for the last change, and every change is logged with it (14.5).
+
+### 14.3 Lining the change up with the picture
+
+The stream runs a few seconds behind real time (Part 6). If a new count were drawn from the moment it arrived, it
+would appear on the delayed picture a few seconds after the pitch. Instead, each change is **dated back to when the
+scorer tapped it** (`changedAt`, their phone's clock), as far as the delay allows:
+
+```swift
+let age = Date().timeIntervalSince1970 - changedAt / 1000      // seconds since the tap
+let back = min(max(age, 0), maxBackdate())                      // maxBackdate = stream delay − 0.5 s while streaming
+onChange(state, hostNow - back, age)                            // show it from this host time
+```
+
+So on the delayed stream the count changes right after the pitch. It can't be dated back further than the delay:
+frames older than that have already gone out. The two phones' clocks are both set from the network, so they agree
+to well under a second. When not streaming, nothing is dated back.
+
+### 14.4 One timeline, two destinations
+
+`OverlayTimeline` (`Streaming/OverlayTimeline.swift`) holds everything that's drawn over the video, on the host
+clock: live states from their (dated-back) time on, and pitch speeds for a few seconds each. Anyone with a frame asks
+it *what should be on this frame?*:
+
+```swift
+func image(at t: Double, height: Int, layers: Layers) -> CIImage?
+```
+
+- `layers` says what this destination shows. The stream and the files each have their own, set from Settings:
+  stream = live score if on, speed if *Show speed on live stream*; files = live score only with *Also in recordings*, speed
+  if *Show speed in saved video*.
+- The picture is drawn once per change (cached by frame height, live state and speed), not once per frame.
+- **The stream:** `StreamDelayBuffer` asks for each frame as it leaves the buffer, with that frame's own time, and
+  draws the answer into its own scaled copy of the frame (never the camera's buffer).
+- **The files:** `RecordingSession` asks for each frame as it arrives, and `CameraFileWriter` hands the answer to
+  `BadgeStamper`, which copies the full-size frame into its own pool, draws on the copy, and encodes the copy. The
+  camera's buffer is shared with the preview, the director and the stream, so it's never drawn on. If the pool is
+  exhausted the frame is written without the graphic, rather than dropped. With *Also in recordings* that's every
+  frame while a game is live: more GPU work and heat, which is why it's off by default.
+
+It's thread-safe (a lock): live states and speeds come in on the main queue, frames ask on the data queue.
+
+### 14.5 What gets logged
+
+Every change goes into `events.jsonl` while recording, at the time it was shown from:
+
+```json
+{"t": 1834.2, "kind": "live", "message": "SKY 1 – FLA 2 · ▲3 · 1-2, 1 out",
+ "live": { ...the whole state... }, "tapToCamera": 2.4}
+```
+
+`tapToCamera` is the seconds from the scorer's tap to this phone. The whole state is there, so the score could be
+added to an edited video later even if it wasn't burned in.
+
+### 14.6 When it goes away
+
+- PitchTracker turns live off (from its menu): it sends a last state with `off: true`, and the graphic comes down.
+- No message from the scorer for **45 minutes** (`staleAfter`): the game is taken as over.
+- Turning the live score off in Settings, or a different link.
+
+Leaving the game in PitchTracker, or its phone locking, doesn't take it down: the last situation stays until one of
+the above.
 
 ---
 
@@ -1435,13 +1580,15 @@ videos, and what each change did to the results.
 | `baseballcam.session` | configuring, starting and stopping the camera session, format and zoom changes | slow calls allowed |
 | `baseballcam.data` | every video and audio frame: recorder, analyzer submit, delay buffer push and drain | must return fast |
 | `baseballcam.analysis` | motion grid, Vision, tracker, `DirectorEngine.process` | may be slow; frames are skipped while busy |
-| main | UI, HUD timer (0.5 s), thermal governor, scheduler, Bluetooth | UI state lives here |
+| main | UI, HUD timer (0.5 s), thermal governor, scheduler, Bluetooth, live score state | UI state lives here |
+| live score task | `LiveScoreClient`'s request loop (mostly waiting on the network) | hands each answer to main |
 | per-file JSONL queues | appending log lines | fire and forget |
 | HaishinKit task | encoding and sending | fed through an `AsyncStream` |
 
 Shared state is protected by small locks: `Locked<T>` boxes in `AppModel` (current recording, live program
 camera, delay buffer), `directorLock` around the director (decisions on the analysis queue, manual mode changes
-on main), and `timelineLock` in the delay buffer (cuts added from the analysis queue, read on the data queue).
+on main), `timelineLock` in the delay buffer (cuts added from the analysis queue, read on the data queue), and the
+`OverlayTimeline` lock (live states and speeds added on main, read for every frame on the data queue).
 
 ## Appendix B: Every director setting
 
@@ -1517,3 +1664,6 @@ Rules of thumb for tuning:
 | **EDL** | edit decision list: which camera to use for which stretch of time |
 | **RTMP** | the protocol used to push a live stream to YouTube |
 | **NV12 / luma** | the camera's pixel format; the brightness plane the motion detector reads |
+| **Score bug** | the score graphic in a corner of a sports broadcast; here `ScoreBug` |
+| **Long polling** | a request the server holds open until there's news, instead of being asked over and over |
+| **Viewer key** | PitchTracker's read-only key, in its team dashboard link |
