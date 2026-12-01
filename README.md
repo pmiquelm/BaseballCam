@@ -184,7 +184,7 @@ stream or both, and optionally an auto-stop after 1.5–4 h. Then tap **Arm**.
 - **Checks before arming:** battery level and charging, and free space for the planned duration.
 
 For the stream, either use YouTube's default "Stream now" key, or schedule the broadcast in YouTube Studio for the
-same time with *Auto-start* on. Viewers see the game after the stream delay (3 s by default).
+same time with *Auto-start* on. Viewers see the game after the stream delay (5 s by default).
 
 ## Output files
 
@@ -293,7 +293,7 @@ in Settings (*Identify players*) to skip the body-pose analysis and the role-bas
 
 ### Delayed live stream (hindsight switching)
 
-By default the stream runs **3 s behind real time**. `StreamDelayBuffer` keeps both cameras, scaled to the stream size,
+By default the stream runs **5 s behind real time**. `StreamDelayBuffer` keeps both cameras, scaled to the stream size,
 for that long, and only decides which camera to send when a frame leaves the buffer. So the live stream gets the same
 benefits as the recorded edit:
 
@@ -301,8 +301,10 @@ benefits as the recorded edit:
 - Vetoed false alarms are never shown on the stream.
 
 The delay has to cover how far back the director looks. Settings warns you if it's set too short. That's about 2.6 s
-with the default settings: trigger hold + cut lead + veto window. The buffer costs about 560 MB of RAM at 1080p30 with
-3 s of delay (twice that at 60 fps). Frames are copied into the app's own memory, so the cameras' capture buffers
+with the default settings: trigger hold + cut lead + veto window. The live score needs more: a score change is dated
+back to the scorer's tap, by up to the delay minus 0.5 s, so 5 s hides even a slow trip through the sheet script.
+The buffer holds uncompressed frames of both cameras at the stream size: about 187 MB per second of delay at
+1080p30, so about 930 MB for 5 s (twice that at 60 fps; at 720p, about 410 MB). Frames are copied into the app's own memory, so the cameras' capture buffers
 are never held up. Set the delay to 0 to stream in real time; the stream then cuts when the director decides.
 The on-screen preview is always real time, and the HUD shows which camera is on air on the stream.
 

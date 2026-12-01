@@ -27,6 +27,12 @@ enum ScoreBugSample {
         first.batter = .init(name: "Christopher Montgomery-Smith", number: "", line: "")
         first.pitcher = .init(name: "", pitches: 0)
         let minimal = try JSONDecoder().decode(ScoreBugState.self, from: Data(#"{"v":1}"#.utf8))
+        var long = full
+        long.away = .init(name: "Bonn Capitals", short: "CAP", runs: 12)
+        long.home = .init(name: "Mainz Athletics", short: "ATH", runs: 9)
+        long.inning = 11
+        long.pitcher = .init(name: "Maximilian Alexander von Hohenberg-Schwarzenau", pitches: 104)
+        long.batter = .init(name: "Christopher Montgomery-Smith", number: "99", line: "2-5, K, 1B, GO, BB, HR, FO")
 
         let samples: [(String, ScoreBugState?, String?)] = [
             ("full", full, nil),
@@ -34,6 +40,8 @@ enum ScoreBugSample {
             ("first-pitch", first, nil),
             ("minimal", minimal, nil),
             ("speed-only", nil, "68 mph"),
+            ("long-names", long, nil),
+            ("long-names-speed", long, "102 km/h"),
         ]
         for height in [1080, 720] {
             for (name, state, speed) in samples {
