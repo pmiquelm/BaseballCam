@@ -37,6 +37,17 @@ struct RadarSettings: Codable, Equatable {
     var showInRecording = true
     /// How long a speed stays on screen.
     var badgeSeconds: Double = 6
+    /// Seconds from the radar reading (the ball is still in the air) to the speed appearing.
+    var speedDelay: Double = 1.0
+    /// Seconds from the speed appearing to the new count appearing (with a live score).
+    var countDelay: Double = 1.5
+
+    var timingConfig: PitchTiming.Config {
+        var c = PitchTiming.Config()
+        c.speedDelay = speedDelay
+        c.countDelay = countDelay
+        return c
+    }
 
     init() {}
 
@@ -57,6 +68,8 @@ struct RadarSettings: Codable, Equatable {
         showOnStream = value(.showOnStream, d.showOnStream)
         showInRecording = value(.showInRecording, d.showInRecording)
         badgeSeconds = value(.badgeSeconds, d.badgeSeconds)
+        speedDelay = value(.speedDelay, d.speedDelay)
+        countDelay = value(.countDelay, d.countDelay)
     }
 }
 

@@ -111,9 +111,8 @@ struct ViewerLink: Equatable {
 /// it, instead of at the next poll. A script from before that (version < 12) answers at once, and is
 /// then asked once a second.
 ///
-/// The change is dated back to when the scorer tapped it (as far as the stream delay allows), so on
-/// the delayed stream the count changes right after the pitch, not a few seconds later.
-/// All state is touched on the main queue.
+/// Each change comes with the host time of the scorer's tap, so `AppModel` can line it up with the
+/// pitch (`PitchTiming`) and date it back on the delayed stream. All state is touched on the main queue.
 final class LiveScoreClient: ObservableObject {
     enum Status: Equatable {
         case off
@@ -134,10 +133,9 @@ final class LiveScoreClient: ObservableObject {
     /// When the last answer from the script came in.
     @Published private(set) var lastContact: Date?
 
-    /// (state or nil to hide, host time to show it from, seconds since the tap). Main queue.
-    var onChange: ((ScoreBugState?, Double, Double?) -> Void)?
-    /// How far back a change may be dated: just under the stream delay while streaming, else 0.
-    var maxBackdate: () -> Double = { 0 }
+    /// (state or nil to hide, host time of the scorer's tap if known, host time it arrived, seconds
+    /// since the tap). Main queue.
+    var onChange: ((ScoreBugState?, Double?, Double, Double?) -> Void)?
 
     /// A live game counts as over after this long without any message from the scorer.
     static let staleAfter: Double = 45 * 60
@@ -278,16 +276,17 @@ final class LiveScoreClient: ObservableObject {
         lastContent = content
         let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         var delay: Double?
-        var back = 0.0
+        var tapHost: Double?
         if let changedAt = newState?.changedAt, changedAt > 0 {
             let age = Date().timeIntervalSince1970 - changedAt / 1000
             delay = age
-            back = min(max(age, 0), max(0, maxBackdate()))
+            // A tap "in the future" is clock disagreement between the phones: treat it as just now.
+            tapHost = hostNow - max(age, 0)
         }
         state = newState
         preview = newState.flatMap { ScoreBug.cgImage(state: $0, speed: nil, frameHeight: 360) }
         if let delay, delay >= 0, delay < 120 { lastDelay = delay }
-        onChange?(newState, hostNow - back, delay)
+        onChange?(newState, tapHost, hostNow, delay)
     }
 }
 

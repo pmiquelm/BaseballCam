@@ -161,8 +161,11 @@ func jsonlLines(_ url: URL) -> [Substring] {
 
 func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
     guard !args.flags.contains("--no-radar"), let url = inputs.radar else { return [] }
-    let readings = jsonlLines(url).compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
+    let all = jsonlLines(url).compactMap { try? JSONDecoder().decode(RadarReading.self, from: Data($0.utf8)) }
+    // Only pitches, from when the app showed them (not the ball off the bat, a throw back or a glitch).
+    let readings = all.filter(\.isPitch).map { r -> RadarReading in var r = r; r.t = r.shownAt ?? r.t; return r }
         .sorted { $0.t < $1.t }
+    if all.count > readings.count { print("\(all.count - readings.count) radar readings weren't pitches (see \"role\" in radar.jsonl)") }
     // Speeds the app already drew into the video files aren't drawn again.
     let burned = readings.filter { $0.burnedIn == true }.count
     if burned > 0 { print("\(burned) pitch speeds are already in the video (\"Show speed in saved video\")") }
@@ -498,6 +501,9 @@ func run() async throws {
     case "smartcoach-selftest":
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }
         try SmartCoachSelfTest.run(URL(fileURLWithPath: (input as NSString).expandingTildeInPath))
+
+    case "pitchtiming-selftest":
+        try PitchTimingSelfTest.run()
 
     case "scorebug-sample":
         guard let input = args.input else { throw LabError("scorebug-sample needs an output folder") }

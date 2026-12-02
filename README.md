@@ -87,7 +87,11 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
 The stream can show the game situation from [PitchTracker](https://github.com/pmiquelm/PitchTracker), top left:
 both teams' runs (a yellow edge on the team batting), the runners, the outs, the inning and the count, and under it
 the pitcher with their pitch count and the batter with what they've done so far (`0-1, Strikeout`, then `1-2, K, 1B`).
-For a few seconds after each pitch the radar's speed sits in its own yellow cell beside the count. Without a live
+For a few seconds after each pitch the radar's speed sits in its own yellow cell beside the count. As on TV, the
+speed appears once the ball has reached the catcher (1 s after the radar's reading) and the new count 1.5 s after
+that, timed from the radar (Pitch radar settings change both). Only pitches are shown: the ball off the bat or the
+throw back right after is saved in `radar.jsonl` but not shown. A ball in play, a strikeout or a walk keeps the
+scorer's timing, so the graphic never gives away how a play ends. Without a live
 score, the speed alone is shown in the same style, also top left.
 
 1. In PitchTracker, tick **Live score on the stream** on **New game**. The scorer keeps the runs and the runners up to
@@ -99,8 +103,10 @@ score, the speed alone is shown in the same style, also top left.
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
 in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
 key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
-has it (usually 1–3 s after the tap). A change is dated back to the moment the scorer tapped it, as far as the
-stream delay allows, so on the delayed stream the count changes right after the pitch. If a request fails, the
+has it (usually 1–3 s after the tap). A change is dated back (to 2.5 s after the pitch's radar reading, or
+else to the scorer's tap), as far as the stream delay allows, so on the delayed stream the count changes right
+after the pitch. That needs the tap to reach this phone within about *stream delay − 3 s* of the pitch: with a
+slow scorer or script, raise the stream delay. If a request fails, the
 graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
 
 - **On the stream only, by default.** *Also in recordings* burns it into every frame of the files while a game is

@@ -1359,9 +1359,25 @@ out:
 - **De-duplication.** Radars repeat a reading in several packets; the same speed within 2 s is ignored (this applies
   to the Smart Coach too).
 
-Each reading is logged to `radar.jsonl` on the shared timeline, and `AppModel.handleRadar` puts it on the
-**overlay timeline** from the reading's host time for *Show speed for … s* (6 s by default). A new pitch replaces the
-previous one. The stream and the files then draw it as part of the top-left graphic: a yellow "PITCH 72 mph" cell
+Each reading is logged to `radar.jsonl` on the shared timeline. `PitchTiming` (`Shared/PitchTiming.swift`) decides
+whether it's a pitch, and `AppModel.handleRadar` puts pitches on the **overlay timeline** *Speed appears … s after
+the reading* (1 s by default) for *Show speed for … s* (6 s by default). A new pitch replaces the previous one.
+
+**Why a delay.** The radar reports while the ball is still in the air (60 ft 6 in takes about 0.5–0.7 s at 60–80 mph),
+so drawing the speed from the reading gave the speed away before the pitch arrived. TV shows it once the pitch is
+over: Statcast knows the speed about 0.25 s after release, but the broadcast puts it up as the ball reaches the
+catcher or just after. One second after the reading lands about there.
+
+**Which readings are pitches.** All are logged, with a `role`; only `pitch` is shown:
+
+| role | what | why it isn't shown |
+|---|---|---|
+| `pitch` | the first in-range reading of a burst | (shown, `shownAt` is when) |
+| `followUp` | within 5 s after another reading | the ball off the bat (exit velocity, usually < 1.5 s later) or the catcher's throw back |
+| `outOfRange` | under 25 or over 110 mph | a lob, a glove, noise |
+| `outlier` | over 1.15 × the fastest of this pitcher's recent pitches (once 3 are known) | the radar missed the pitch and caught the hit. The same speed twice in a row is believed: a harder thrower came in. The history restarts when the live score shows a new pitcher |
+
+A reading that isn't shown still starts a burst, so a throw right after an outlier isn't taken for a pitch. The stream and the files then draw it as part of the top-left graphic: a yellow "PITCH 72 mph" cell
 beside the count when there's a live score, or the same yellow box on its own when there isn't. How that works,
 for the score and the speed together, is in [Part 14](#part-14-live-score-from-pitchtracker).
 
@@ -1521,18 +1537,35 @@ Live score › Now shows *Tap to this phone* for the last change, and every chan
 ### 14.3 Lining the change up with the picture
 
 The stream runs a few seconds behind real time (Part 6). If a new count were drawn from the moment it arrived, it
-would appear on the delayed picture a few seconds after the pitch. Instead, each change is **dated back to when the
-scorer tapped it** (`changedAt`, their phone's clock), as far as the delay allows:
+would appear on the delayed picture a few seconds after the pitch. Instead, each change is **dated back**, as far as
+the delay allows. On TV the count changes a second or two after the speed, once the umpire has called it; here
+the aim is the same, timed from the radar.
+
+`LiveScoreClient` works out when the scorer tapped (`changedAt`, their phone's clock) on this phone's host clock and
+hands both times to `AppModel`, which asks `PitchTiming` (Part 11) when to show it:
+
+| the change | shown from | `timedFrom` |
+|---|---|---|
+| a plain ball, strike or foul (pitch count +1, same batter, nothing else changed), with a radar reading of it | reading + *Speed appears after* + *Count follows* (1 + 1.5 s by default) | `radar` |
+| the same, but the radar missed the pitch, once 3 pitches have taught the scorer's usual tap delay | tap − usual delay + 2.5 s | `estimated` |
+| anything else: a ball in play, its result, a strikeout, a walk, a run, a correction; or nothing learned yet | the tap | `tap` |
+| no tap time | when it arrived | `arrival` |
+
+A ball in play, a strikeout or a walk keeps the scorer's timing on purpose: shown 2.5 s after the pitch, the outs
+or runners would change while the ball is still in play. The reading of the pitch is the newest unused one up to
+12 s before the tap (1 s after, for clock differences); every pitch uses one up, with any older ones, so a later
+pitch the radar missed never borrows an old reading.
 
 ```swift
-let age = Date().timeIntervalSince1970 - changedAt / 1000      // seconds since the tap
-let back = min(max(age, 0), maxBackdate())                      // maxBackdate = stream delay − 0.5 s while streaming
-onChange(state, hostNow - back, age)                            // show it from this host time
+let timing = pitchTiming.liveChange(state, tapTime: tapTime, now: now)
+let maxBackdate = isStreaming ? max(0, stream.delaySeconds - 0.5) : 0
+overlay.setLive(state, at: max(timing.at, now - maxBackdate))
 ```
 
-So on the delayed stream the count changes right after the pitch. It can't be dated back further than the delay:
-frames older than that have already gone out. The two phones' clocks are both set from the network, so they agree
-to well under a second. When not streaming, nothing is dated back.
+It can't be dated back further than the delay: frames older than that have already gone out. So the count lands
+2.5 s after the pitch only if the scorer's tap reaches this phone within about *stream delay − 3 s* of the pitch;
+otherwise it appears as soon as it can. The two phones' clocks are both set from the network, so they agree to well
+under a second. When not streaming, nothing is dated back.
 
 ### 14.4 One timeline, two destinations
 
@@ -1564,10 +1597,11 @@ Every change goes into `events.jsonl` while recording, at the time it was shown 
 
 ```json
 {"t": 1834.2, "kind": "live", "message": "SKY 1 – FLA 2 · ▲3 · 1-2, 1 out",
- "live": { ...the whole state... }, "tapToCamera": 2.4}
+ "live": { ...the whole state... }, "tapToCamera": 2.4, "timedFrom": "radar", "pitchT": 1831.7}
 ```
 
-`tapToCamera` is the seconds from the scorer's tap to this phone. The whole state is there, so the score could be
+`tapToCamera` is the seconds from the scorer's tap to this phone, `timedFrom` what the time was set from (14.3) and
+`pitchT` the radar reading it was matched to. The whole state is there, so the score could be
 added to an edited video later even if it wasn't burned in.
 
 ### 14.6 When it goes away

@@ -19,11 +19,17 @@ struct RadarSettingsSection: View {
             Toggle("Show speed in saved video", isOn: $model.settings.radar.showInRecording)
             Stepper(String(format: "Show speed for %.0f s", model.settings.radar.badgeSeconds),
                     value: $model.settings.radar.badgeSeconds, in: 2...15)
+            Stepper(String(format: "Speed appears %.2g s after the reading", model.settings.radar.speedDelay),
+                    value: $model.settings.radar.speedDelay, in: 0...3, step: 0.25)
+            if model.settings.liveScore.enabled {
+                Stepper(String(format: "Count follows %.2g s later", model.settings.radar.countDelay),
+                        value: $model.settings.radar.countDelay, in: 0...4, step: 0.25)
+            }
         } header: {
             Text("Pitch radar")
         } footer: {
             if model.settings.radar.kind == .smartCoach {
-                Text("Close the Pocket Radar app first: the radar takes one phone at a time. Then open Find radar, tap the SC-… radar and tap Use as my radar. There is no pairing code: the app logs in to the radar itself. Use the radar's Constant-on mode (hold MODE until it shows Con) so it measures every pitch. Speeds are saved to radar.jsonl in each recording. They can be shown on the live stream and drawn into the saved video (both cameras' files) right after each pitch.")
+                Text("Close the Pocket Radar app first: the radar takes one phone at a time. Then open Find radar, tap the SC-… radar and tap Use as my radar. There is no pairing code: the app logs in to the radar itself. Use the radar's Constant-on mode (hold MODE until it shows Con) so it measures every pitch. Speeds are saved to radar.jsonl in each recording. They can be shown on the live stream and drawn into the saved video (both cameras' files) right after each pitch. The speed appears a moment after the reading, once the ball has reached the catcher, and with a live score the new count shortly after it. Only pitches are shown: a second reading right after (the ball off the bat, the throw back) is saved but not shown.")
             } else {
                 Text("Use the explorer and Tools/ble_decode.py to find which characteristic and format carry the speed, then enter them below. Speeds are saved to radar.jsonl in each recording. They can be shown on the live stream (with a stream delay, viewers see them at the right moment) and drawn into the saved video.")
             }
