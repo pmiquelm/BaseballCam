@@ -204,8 +204,7 @@ final class GameScheduler: ObservableObject {
             if !model.isRecording { problems.append("recording") }
         }
         if s.stream && !model.isStreaming {
-            // Recording follows the schedule's own Record switch (already started above if on).
-            model.startStreaming(broadcastID: s.broadcastID, owned: s.ownsBroadcast, record: false)
+            model.startStreaming(broadcastID: s.broadcastID, owned: s.ownsBroadcast)
         } else if let id = s.broadcastID, id != model.currentBroadcastID, s.ownsBroadcast {
             Task { await model.youtube.delete(id) } // already live some other way
         }

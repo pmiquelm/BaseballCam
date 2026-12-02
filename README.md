@@ -78,9 +78,7 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
    work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
 5. **Go live**: paste your YouTube *Stream URL* and *Stream key* (YouTube Studio › Go Live › Stream) into Settings first.
-   With **Record while live** (Settings › YouTube live, on by default), going live starts recording too and ending
-   the stream stops it, so each game gets its own recording folder. Turned off, streaming and recording are
-   independent. A dropped stream reconnects automatically. Signed in with Google,
+   Streaming and recording are independent, and a dropped stream reconnects automatically. Signed in with Google,
    each game gets its own title on YouTube (see [Game titles on YouTube](#game-titles-on-youtube)).
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
@@ -195,8 +193,7 @@ same time with *Auto-start* on. Viewers see the game after the stream delay (5 s
 Signed in with Google, each game streams to its own YouTube video. Either make the videos ahead of time in
 YouTube Studio (so you can share the links days before), or let the app make one when you go live.
 
-- **Go live** lists your live and upcoming YouTube videos, plus **New video…**. Pick the game there; the list in
-  Settings is only to check what the phone sees. A new video asks
+- **Go live** lists your live and upcoming YouTube videos, plus **New video…**. Pick the game. A new video asks
   for the title, filled in from the live score's team names when PitchTracker has a game live, otherwise with
   the last title used.
 - **Scheduled start** has the same choice. Picking a game made in YouTube Studio sets the start time to the
