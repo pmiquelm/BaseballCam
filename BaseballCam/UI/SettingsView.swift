@@ -116,6 +116,7 @@ struct SettingsPageView: View {
             Stepper(value: $model.settings.stream.videoBitrateKbps, in: 1500...12000, step: 500) {
                 Text("Video bitrate: \(model.settings.stream.videoBitrateKbps) kbps")
             }
+            Toggle("Record while live", isOn: $model.settings.recordWhenLive)
             Toggle("Auto-reconnect", isOn: $model.settings.stream.autoReconnect)
             sliderRow("Stream delay (s)", value: $model.settings.stream.delaySeconds, range: 0...8, format: "%.1f")
             if model.settings.stream.delaySeconds > 0 {
@@ -133,7 +134,7 @@ struct SettingsPageView: View {
         } header: {
             Text("YouTube live")
         } footer: {
-            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here (or sign in with Google below and pick the key). The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Changes apply the next time you go live.")
+            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here (or sign in with Google below and pick the key). The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Record while live starts recording when you go live and stops it when you end the stream, so each game of a double-header gets its own recording. Changes apply the next time you go live.")
         }
     }
 

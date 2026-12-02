@@ -58,6 +58,8 @@ final class AppModel: NSObject, ObservableObject {
     private var currentBroadcastOwned = false
     /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
     private var streamFailedAt: Date?
+    /// The running recording was started by going live: ending the stream stops it.
+    private var recordingStartedByStream = false
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
     let overlay = OverlayTimeline()
     private let streamLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
@@ -208,6 +210,7 @@ final class AppModel: NSObject, ObservableObject {
 
     func startRecording() {
         guard let configuration, !isRecording, !isFinishing else { return }
+        recordingStartedByStream = false
         let target = storage.recordingTarget(preferDrive: settings.recordToDrive)
         if let warning = target.warning { lastMessage = warning }
         do {
@@ -343,7 +346,8 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
-    func startStreaming(broadcastID: String?, owned: Bool) {
+    /// `record`: also start recording (nil: Settings › Record while live).
+    func startStreaming(broadcastID: String?, owned: Bool, record: Bool? = nil) {
         guard !isStreaming else { return }
         guard !settings.stream.streamKey.isEmpty else {
             lastMessage = "Add your YouTube stream key in Settings first."
@@ -372,6 +376,14 @@ final class AppModel: NSObject, ObservableObject {
         delayBuffer.set(buffer)
         streamer.start(settings: stream, fps: fps)
         UIApplication.shared.isIdleTimerDisabled = true
+        if record ?? settings.recordWhenLive, !isRecording {
+            if isFinishing {
+                lastMessage = "Live, but not recording: the last recording is still being saved. Tap Record in a moment."
+            } else {
+                startRecording()
+                recordingStartedByStream = isRecording
+            }
+        }
     }
 
     /// A broadcast left over from a stream that failed long ago belongs to an earlier game: end it.
@@ -388,6 +400,8 @@ final class AppModel: NSObject, ObservableObject {
         streamer.stop()
         delayBuffer.set(nil)
         onAirCamera = nil
+        if recordingStartedByStream && isRecording { stopRecording() }
+        recordingStartedByStream = false
         updateIdleTimer()
         if let id = currentBroadcastID {
             currentBroadcastID = nil

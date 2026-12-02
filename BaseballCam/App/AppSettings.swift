@@ -20,6 +20,8 @@ struct AppSettings: Codable, Equatable {
     var schedule = ScheduleSettings()
     /// Record to the external drive folder chosen in Settings (falls back to the iPhone if it's not plugged in).
     var recordToDrive = false
+    /// Going live starts recording too, and ending the stream stops that recording.
+    var recordWhenLive = true
 
     init() {}
 
@@ -44,6 +46,7 @@ struct AppSettings: Codable, Equatable {
         thermal = value(.thermal, d.thermal)
         schedule = value(.schedule, d.schedule)
         recordToDrive = value(.recordToDrive, d.recordToDrive)
+        recordWhenLive = value(.recordWhenLive, d.recordWhenLive)
     }
 
     private static let defaults = AppSettings()
