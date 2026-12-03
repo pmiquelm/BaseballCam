@@ -166,6 +166,9 @@ jobs:
       - name: Test the Pocket Radar Smart Coach handshake
         run: .build/xcode/Build/Products/Release/DirectorLab smartcoach-selftest Tools/ci/smartcoach_vectors.json
 
+      - name: Test pitch speed and count timing
+        run: .build/xcode/Build/Products/Release/DirectorLab pitchtiming-selftest
+
       - name: Test BLE decoder script
         run: python3 Tools/ci/test_ble_decode.py
 

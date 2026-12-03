@@ -60,6 +60,8 @@ final class AppModel: NSObject, ObservableObject {
     private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
     let overlay = OverlayTimeline()
+    /// When the pitch speed and the count appear, and which radar readings are pitches. Main queue.
+    private let pitchTiming = PitchTiming()
     private let streamLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
     private let recordLayers = Locked(OverlayTimeline.Layers(live: false, speed: true))
     let storage = StorageLocation()
@@ -121,20 +123,21 @@ final class AppModel: NSObject, ObservableObject {
         }
         analyzer.onFeatures = { [weak self] f in self?.handleFeatures(f) }
         radar.settings = settings.radar
+        pitchTiming.config = settings.radar.timingConfig
         radar.onReading = { [weak self] speed, unit, host, raw in
             self?.handleRadar(speed: speed, unit: unit, hostTime: host, raw: raw)
         }
         updateOverlayLayers()
-        // A score change is dated back to the scorer's tap, as far as the stream delay allows,
-        // so viewers see the count change right after the pitch.
-        liveScore.maxBackdate = { [weak self] in
-            guard let self, self.isStreaming else { return 0 }
-            return max(0, self.settings.stream.delaySeconds - 0.5)
-        }
-        liveScore.onChange = { [weak self] state, hostTime, delay in
+        // A new count is shown shortly after the pitch speed (timed from the radar reading of that
+        // pitch), or else from the scorer's tap. It can be dated back only as far as the stream delay
+        // allows: older frames have already gone out.
+        liveScore.onChange = { [weak self] state, tapTime, now, delay in
             guard let self else { return }
-            self.overlay.setLive(state, at: hostTime)
-            self.recording.get()?.recordLive(state, at: hostTime, delay: delay)
+            let timing = self.pitchTiming.liveChange(state, tapTime: tapTime, now: now)
+            let maxBackdate = self.isStreaming ? max(0, self.settings.stream.delaySeconds - 0.5) : 0
+            let at = max(timing.at, now - maxBackdate)
+            self.overlay.setLive(state, at: at)
+            self.recording.get()?.recordLive(state, at: at, delay: delay, timing: timing)
         }
         liveScore.configure(settings.liveScore)
         youtube.currentStreamKey = { [weak self] in self?.settings.stream.streamKey ?? "" }
@@ -455,13 +458,19 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Radar
 
     /// Main queue (CoreBluetooth delivers on main).
+    /// Every reading is logged; only pitches are shown (not the ball off the bat, the throw back, or a
+    /// glitch: see PitchTiming), a moment after the reading so the ball has reached the catcher.
     private func handleRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data) {
-        let text = SpeedBadge.label(speed: speed, unit: unit)
-        lastPitch = text
-        // Shown on the stream and/or in the files according to the radar settings (see updateOverlayLayers).
-        overlay.addSpeed(text, at: hostTime, duration: settings.radar.badgeSeconds)
+        let verdict = pitchTiming.radarReading(speed: speed, unit: unit, at: hostTime)
+        if let showAt = verdict.showAt {
+            let text = SpeedBadge.label(speed: speed, unit: unit)
+            lastPitch = text
+            // Shown on the stream and/or in the files according to the radar settings (see updateOverlayLayers).
+            overlay.addSpeed(text, at: showAt, duration: settings.radar.badgeSeconds)
+        }
         recording.get()?.recordRadar(speed: speed, unit: unit, hostTime: hostTime, raw: raw,
-                                     burnedIn: settings.radar.showInRecording)
+                                     burnedIn: verdict.showAt != nil && settings.radar.showInRecording,
+                                     verdict: verdict)
     }
 
     /// Which graphics go on the stream and into the files.
@@ -475,7 +484,7 @@ final class AppModel: NSObject, ObservableObject {
 
     private func settingsChanged(from old: AppSettings) {
         settings.save()
-        if settings.radar != old.radar { radar.settings = settings.radar }
+        if settings.radar != old.radar { radar.settings = settings.radar; pitchTiming.config = settings.radar.timingConfig }
         if settings.liveScore != old.liveScore { liveScore.configure(settings.liveScore) }
         if settings.youtube != old.youtube { youtube.configure(settings.youtube) }
         if settings.radar != old.radar || settings.liveScore != old.liveScore { updateOverlayLayers() }

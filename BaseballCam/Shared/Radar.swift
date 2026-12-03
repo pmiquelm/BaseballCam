@@ -11,6 +11,17 @@ struct RadarReading: Codable {
     /// True when the speed graphic was drawn into the video files themselves, so exports
     /// (DirectorLab) don't draw it a second time.
     var burnedIn: Bool? = nil
+    /// What the reading was taken for: a pitch (shown), or the ball off the bat / a throw
+    /// ("followUp"), a speed no pitch has ("outOfRange"), or far faster than this pitcher ("outlier"),
+    /// which are only logged. Nil in recordings from before this was decided.
+    var role: PitchTiming.Role? = nil
+    /// When the speed appeared (seconds on the timeline), a moment after the reading.
+    var shownAt: Double? = nil
+    /// Why it wasn't taken for a pitch.
+    var note: String? = nil
+
+    /// Drawn as a pitch speed (older recordings logged only pitches).
+    var isPitch: Bool { role == nil || role == .pitch }
 }
 
 enum SpeedUnit: String, Codable, CaseIterable, Identifiable {

@@ -315,20 +315,25 @@ final class RecordingSession {
     }
 
     /// Logs a pitch speed. `burnedIn`: whether it's drawn into the files (by `overlayImage`).
-    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnedIn: Bool) {
+    func recordRadar(speed: Double, unit: SpeedUnit, hostTime: Double, raw: Data, burnedIn: Bool,
+                     verdict: PitchTiming.RadarVerdict) {
         guard let t = fileTime(hostSeconds: hostTime), t >= 0 else { return }
+        let shown = verdict.showAt.flatMap { fileTime(hostSeconds: $0) }.map { ($0 * 1000).rounded() / 1000 }
         currentLogs().radar.write(RadarReading(t: t, speed: speed, unit: unit, hex: raw.hexString,
-                                               burnedIn: burnedIn ? true : nil))
+                                               burnedIn: burnedIn ? true : nil, role: verdict.role,
+                                               shownAt: shown, note: verdict.note))
     }
 
     /// Logs a live score change from PitchTracker (nil: taken down) in events.jsonl, at the time it
     /// was shown from, with how long it took from the scorer's tap to this phone.
-    func recordLive(_ state: ScoreBugState?, at hostTime: Double, delay: Double?) {
+    func recordLive(_ state: ScoreBugState?, at hostTime: Double, delay: Double?, timing: PitchTiming.LiveTiming) {
         guard let t = fileTime(hostSeconds: hostTime) else { return }
+        let pitch = timing.pitchAt.flatMap { fileTime(hostSeconds: $0) }.map { ($0 * 1000).rounded() / 1000 }
         currentLogs().event.write(SessionEvent(t: max(0, t), kind: "live",
                                                message: state?.summary ?? "Live score taken down",
                                                wide: nil, tele: nil, live: state,
-                                               tapToCamera: delay.map { ($0 * 10).rounded() / 10 }))
+                                               tapToCamera: delay.map { ($0 * 10).rounded() / 10 },
+                                               timedFrom: timing.anchor.rawValue, pitchT: pitch))
     }
 
     /// Notable events, e.g. thermal quality changes, with each camera's format at that moment.
@@ -428,6 +433,10 @@ private struct SessionEvent: Encodable {
     /// kind "live": the whole live score, and seconds from the scorer's tap to this phone.
     var live: ScoreBugState? = nil
     var tapToCamera: Double? = nil
+    /// kind "live": what the time was set from ("radar", "estimated", "tap", "arrival"), and the
+    /// radar reading of the pitch it was matched to (seconds on the timeline).
+    var timedFrom: String? = nil
+    var pitchT: Double? = nil
 }
 
 private struct AnalysisRecord: Encodable {
