@@ -17,6 +17,9 @@ struct YouTubeSettings: Codable, Equatable {
     var description = ""
     /// The last title used, offered again when there's no better suggestion.
     var lastTitle = ""
+    /// A stream key picked by hand in Settings. false: the phone streams to its own key, which the
+    /// app creates on the channel (see `YouTubeAccount.ensureStream`).
+    var streamKeyByHand = false
 
     init() {}
 
@@ -30,6 +33,7 @@ struct YouTubeSettings: Codable, Equatable {
         privacy = value(.privacy, d.privacy)
         description = value(.description, d.description)
         lastTitle = value(.lastTitle, d.lastTitle)
+        streamKeyByHand = value(.streamKeyByHand, d.streamKeyByHand)
     }
 
     var usesOwnClient: Bool {
@@ -77,6 +81,9 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         let key: String
         /// The channel's "Default stream key".
         let isDefault: Bool
+
+        /// One of the keys the app makes, one per phone (`ownStreamTitle`).
+        var isPhoneKey: Bool { title.hasPrefix(YouTubeAccount.ownStreamPrefix) }
     }
 
     struct Broadcast: Identifiable, Equatable {
@@ -122,6 +129,9 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     private static let keychainAccount = "youtube-refresh-token"
     private static let scope = "https://www.googleapis.com/auth/youtube"
     private static let api = "https://www.googleapis.com/youtube/v3/"
+    static let ownStreamPrefix = "BaseballCam · "
+    /// A creation of this phone's own key in flight, so two callers don't make two. Main queue.
+    private var creatingOwnStream: Task<LiveStream?, Never>?
 
     private var refreshToken: String? {
         get { Keychain.read(account: Self.keychainAccount) }
@@ -282,15 +292,69 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             ?? list.first
     }
 
-    /// The stream key in Settings, if it's one of this channel's. Otherwise the channel's default
-    /// is put in Settings and returned. nil: the channel has no stream key at all.
+    /// This phone's own key on the channel: "BaseballCam · iPhone · 3F2A9C", from the app's
+    /// identifier for this device. It changes when the app is deleted and installed again (a new key is
+    /// then made) and on a phone restored from another one's backup, so two phones never share one.
+    /// nil if iOS hasn't given the identifier yet. Main queue.
+    @MainActor static var ownStreamTitle: String? {
+        guard let id = UIDevice.current.identifierForVendor?.uuidString else { return nil }
+        return ownStreamPrefix + UIDevice.current.model + " · " + String(id.replacingOccurrences(of: "-", with: "").prefix(6))
+    }
+
+    /// Puts the key this phone streams to in Settings and returns it:
+    /// - a key picked by hand in Settings, while it's still one of this channel's;
+    /// - otherwise the phone's own key (`ownStreamTitle`), made on the channel the first time. Each phone
+    ///   having its own means several phones can stream different games of the channel at once, and
+    ///   picking a game on one phone never touches the games waiting on another's key (see `prepare`);
+    /// - if that can't be made, the channel's default, as before.
+    /// nil: the channel has no stream key and none could be made.
     private func ensureStream(in list: [LiveStream]) async -> LiveStream? {
-        await MainActor.run { () -> LiveStream? in
-            let key = self.currentStreamKey()
-            if let match = list.first(where: { $0.key == key }) { return match }
-            let fallback = Self.defaultStream(in: list)
-            if let fallback { self.useStream(fallback) }
-            return fallback
+        let (key, byHand, title) = await MainActor.run { (self.currentStreamKey(), self.settings.streamKeyByHand, Self.ownStreamTitle) }
+        if byHand, let match = list.first(where: { $0.key == key }) { return match }
+        var pick = title.flatMap { t in list.first(where: { $0.title == t }) }
+        if pick == nil, let title {
+            pick = await createOwnStream(title: title)
+        }
+        if pick == nil { pick = Self.defaultStream(in: list) }
+        if let pick, pick.key != key {
+            await MainActor.run { self.useStream(pick) }
+        }
+        return pick
+    }
+
+    /// Makes this phone's own stream key on the channel (once, even if asked twice at the same time).
+    private func createOwnStream(title: String) async -> LiveStream? {
+        let task = await MainActor.run { () -> Task<LiveStream?, Never> in
+            if let running = self.creatingOwnStream { return running }
+            let task = Task { () -> LiveStream? in
+                let body: [String: Any] = [
+                    "snippet": [
+                        "title": title,
+                        "description": "Made by BaseballCam for one phone. Each phone streams to its own key.",
+                    ],
+                    "cdn": ["ingestionType": "rtmp", "resolution": "variable", "frameRate": "variable"],
+                    "contentDetails": ["isReusable": true],
+                ]
+                guard (try? await self.call("POST", "liveStreams", query: ["part": "snippet,cdn,contentDetails"], body: body)) != nil,
+                      let list = try? await self.fetchStreams()
+                else { return nil }
+                await MainActor.run { self.streams = list }
+                return list.first(where: { $0.title == title })
+            }
+            self.creatingOwnStream = task
+            return task
+        }
+        let result = await task.value
+        await MainActor.run { self.creatingOwnStream = nil }
+        return result
+    }
+
+    /// Settings › Stream key › Automatic: back to this phone's own key.
+    func useOwnStream() {
+        Task {
+            guard let list = try? await fetchStreams() else { return }
+            await MainActor.run { self.streams = list }
+            _ = await ensureStream(in: list)
         }
     }
 
@@ -335,9 +399,10 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     }
 
     /// Gets a broadcast made in YouTube Studio (or by the app) ready for this phone's stream:
-    /// tied to the stream key in Settings (made this channel's, see `ensureStream`), auto-start on, auto-stop off (a dropped connection would end the game).
+    /// tied to this phone's stream key (see `ensureStream`), auto-start on, auto-stop off (a dropped connection would end the game).
     /// Any other upcoming broadcast tied to the same key is untied, so YouTube can't start the wrong
-    /// game of a double-header.
+    /// game of a double-header. Other phones' games are on their own keys, so they're never touched.
+    /// Refused if another phone is streaming to this game right now.
     func prepare(_ id: String) async throws {
         let stream = try await channelStream()
         try await prepare(id, on: stream)
@@ -355,6 +420,11 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             throw APIError(message: "That YouTube video has already ended.")
         }
         let live = lifecycle == "live" || lifecycle == "liveStarting" || lifecycle == "testing"
+
+        // Picked on two phones by mistake: moving the game to this phone's key would cut the other one off.
+        if let bound = details["boundStreamId"] as? String, bound != stream.id, await isReceiving(bound) {
+            throw APIError(message: "Another phone is streaming to that game right now. Pick a different game, or end the stream on the other phone first.")
+        }
 
         if details["boundStreamId"] as? String != stream.id && !live {
             _ = try await call("POST", "liveBroadcasts/bind", query: ["id": id, "streamId": stream.id, "part": "id,contentDetails"])
@@ -377,6 +447,15 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         for other in others where other.id != id && other.boundStreamID == stream.id {
             _ = try? await call("POST", "liveBroadcasts/bind", query: ["id": other.id, "part": "id,contentDetails"])
         }
+    }
+
+    /// Whether video is arriving on this stream key now.
+    private func isReceiving(_ streamID: String) async -> Bool {
+        guard let json = try? await call("GET", "liveStreams", query: ["part": "status", "id": streamID]),
+              let item = (json["items"] as? [[String: Any]])?.first,
+              let status = (item["status"] as? [String: Any])?["streamStatus"] as? String
+        else { return false }
+        return status == "active"
     }
 
     /// Ends a broadcast that went live. One that never went live is deleted if the app made it
@@ -432,7 +511,7 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         let list = try await fetchStreams()
         await MainActor.run { self.streams = list }
         guard let stream = await ensureStream(in: list) else {
-            throw APIError(message: "This channel has no stream key yet. In YouTube Studio, open Create › Go live once, then try again.")
+            throw APIError(message: "Couldn't set up a stream key on this channel. In YouTube Studio, open Create › Go live once (live streaming may need turning on), then try again.")
         }
         return stream
     }

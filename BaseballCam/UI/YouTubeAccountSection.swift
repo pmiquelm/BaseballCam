@@ -78,27 +78,40 @@ struct YouTubeAccountSection: View {
         } header: {
             Text("Google sign-in")
         } footer: {
-            Text("Signed in with Google, Go live and Scheduled start let you pick a game you scheduled in YouTube Studio (e.g. both games of a double-header, days ahead), or make a new one with its own title, privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Sign in with the Google account of the channel you stream to: the stream goes to that channel's default stream key, unless you pick another. Signing out clears it, so a stream can never go to a channel you're no longer signed in to. Without signing in, paste a Stream URL and key from YouTube Studio (Go Live › Stream); that key's own settings are used.")
+            Text("Signed in with Google, Go live and Scheduled start let you pick a game you scheduled in YouTube Studio (e.g. both games of a double-header, days ahead), or make a new one with its own title, privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Sign in with the Google account of the channel you stream to: each phone gets its own stream key on that channel by itself, so several phones can stream different games at once. Just pick the game on each. Signing out clears it, so a stream can never go to a channel you're no longer signed in to. Without signing in, paste a Stream URL and key from YouTube Studio (Go Live › Stream); that key's own settings are used.")
         }
     }
 
-    /// The signed-in channel's stream keys; its default is picked automatically.
+    /// Automatic (this phone's own key, made by the app), or one of the channel's keys picked by hand.
     @ViewBuilder private var streamKeyPicker: some View {
         if account.streams.isEmpty {
-            Text("This channel has no stream key yet. In YouTube Studio, open Create › Go live once.")
+            Text("No stream key on this channel yet. It's made when you go live; if that fails, open Create › Go live once in YouTube Studio.")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         } else {
             Picker("Stream key", selection: Binding(
-                get: { model.settings.stream.streamKey },
+                get: {
+                    let key = model.settings.stream.streamKey
+                    return model.settings.youtube.streamKeyByHand && account.streams.contains(where: { $0.key == key }) ? key : Self.automatic
+                },
                 set: { key in
-                    if let stream = account.streams.first(where: { $0.key == key }) { account.useStream(stream) }
+                    if key == Self.automatic {
+                        model.settings.youtube.streamKeyByHand = false
+                        account.useOwnStream()
+                    } else if let stream = account.streams.first(where: { $0.key == key }) {
+                        model.settings.youtube.streamKeyByHand = true
+                        account.useStream(stream)
+                    }
                 }
             )) {
-                ForEach(account.streams) { stream in
+                Text("Automatic (this phone's own)").tag(Self.automatic)
+                ForEach(account.streams.filter { !$0.isPhoneKey }) { stream in
                     Text(stream.isDefault ? "\(stream.title) (default)" : stream.title).tag(stream.key)
                 }
             }
         }
     }
+
+    /// The picker's tag for Automatic (a stream key is never empty).
+    private static let automatic = ""
 }
