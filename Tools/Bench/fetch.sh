@@ -3,6 +3,7 @@
 #
 #   Tools/Bench/fetch.sh [name ...]           (no names: every clip that's missing)
 #   COOKIES=chrome Tools/Bench/fetch.sh ...   when YouTube asks to "confirm you're not a bot"
+#   COOKIES_FILE=~/DirectorLab/yt-cookies.txt Tools/Bench/fetch.sh ...   the same, from cookies exported once
 #
 # Needs yt-dlp, ffmpeg and deno (yt-dlp needs a JS runtime to see 4K formats); by default the copies in
 # ~/DirectorLab/bin. 4K arrives as VP9, which macOS 12 can't decode, so it's re-encoded to H.264 at high quality;
@@ -13,6 +14,7 @@ BIN=${BIN:-$HOME/DirectorLab/bin}
 CLIPS_DIR=${CLIPS_DIR:-$HOME/DirectorLab/videos/clips}
 mkdir -p "$CLIPS_DIR"
 cookies=(); [ -n "$COOKIES" ] && cookies=(--cookies-from-browser "$COOKIES")
+[ -n "$COOKIES_FILE" ] && cookies=(--cookies "$COOKIES_FILE")
 
 while IFS=$'\t' read -r name youtube start dur format camera; do
   case $name in ''|'#'*) continue ;; esac

@@ -105,4 +105,10 @@ continuous camera: no cuts to other angles, replays or adverts (the director dec
 Check with `ffmpeg -i <video> -an -vf "select='gt(scene,0.35)',showinfo" -f null - 2>&1 | grep pts_time`: no cut
 may fall inside the window. Add a line to
 `clips.tsv`, run `Tools/Bench/fetch.sh <name>` (`COOKIES=chrome` if YouTube asks to confirm you're not a bot),
-then make its ground truth as above. Adding a clip changes no fingerprint: the next bench run includes it.
+then make its ground truth as above.
+
+To check a candidate without downloading it, `Tools/Bench/check_clip.sh <youtube-id> <start>` streams the
+window at 360p and prints the cuts in it, how much field sound there is, and three stills to look at. When
+YouTube asks to confirm you're not a bot, export cookies once
+(`yt-dlp --cookies-from-browser chrome --cookies ~/DirectorLab/yt-cookies.txt --skip-download <any id>`) and pass
+`COOKIES_FILE=~/DirectorLab/yt-cookies.txt` to `check_clip.sh` and `fetch.sh`. Adding a clip changes no fingerprint: the next bench run includes it.
