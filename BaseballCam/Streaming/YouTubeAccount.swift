@@ -6,8 +6,10 @@ import UIKit
 /// Settings › YouTube live › Game titles. Saved with the other settings (the Google sign-in itself
 /// goes to the Keychain).
 struct YouTubeSettings: Codable, Equatable {
-    /// The OAuth client ID of an iOS client in the owner's Google Cloud project
-    /// (…apps.googleusercontent.com). Not a secret: it only names the app to Google.
+    /// BaseballCam's own Google client (an iOS client in the owner's Google Cloud project).
+    /// Not a secret: it only names the app to Google. Anyone can sign in with their own account.
+    static let builtInClientID = "928020807436-b3dbl9r9c32v355ht69vh24ujemgk3lb.apps.googleusercontent.com"
+    /// Another Google Cloud project's iOS client ID (Settings › Advanced). Empty: the built-in one.
     var clientID = ""
     /// "public", "unlisted" or "private".
     var privacy = "unlisted"
@@ -30,7 +32,15 @@ struct YouTubeSettings: Codable, Equatable {
         lastTitle = value(.lastTitle, d.lastTitle)
     }
 
-    var trimmedClientID: String { clientID.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var usesOwnClient: Bool {
+        let own = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !own.isEmpty && own != Self.builtInClientID
+    }
+
+    /// The client ID in use: another project's if one is set, else the built-in one.
+    var trimmedClientID: String {
+        usesOwnClient ? clientID.trimmingCharacters(in: .whitespacesAndNewlines) : Self.builtInClientID
+    }
 
     /// Google's redirect scheme for an iOS client: the client ID backwards.
     var redirectScheme: String? {

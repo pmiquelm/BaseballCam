@@ -80,8 +80,8 @@ struct SettingsPageView: View {
             case .cameras: cameraSection
             case .storage: StorageSettingsSection(storage: model.storage)
             case .stream:
-                streamSection
                 YouTubeAccountSection(account: model.youtube)
+                streamSection
             case .radar: RadarSettingsSection()
             case .liveScore: LiveScoreSettingsSection(client: model.liveScore)
             case .director: directorSection

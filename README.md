@@ -214,8 +214,17 @@ Schedule stream** (or the calendar icon). Make one per game with its title, time
 stream key and the auto-start/auto-stop settings don't matter: the app sets them when you pick the game. Share
 the two links. At the field: **Go live** › game 1. After it, **End stream**, then **Go live** › game 2.
 
-**Set up (once, about 10 minutes, on a computer or in Safari on the phone).** YouTube only lets an app create
-videos on your channel through a Google Cloud project of your own. It's free.
+**Set up.** Open **Settings › YouTube live**, tap **Sign in with Google** (at the top) and sign in with the
+Google account of the channel you stream to. Google says the app isn't verified: tap **Advanced › Go to
+BaseballCam (unsafe)**, then allow access to the YouTube account. That's all: the app's Google client ID is built
+in, so anyone with the TestFlight build can sign in with their own channel. Up to 100 Google accounts in total can
+sign in while the project is unverified, and all of them share its free daily allowance (10,000 units, about 200
+per game).
+
+**Your own Google Cloud project (optional).** The built-in client ID belongs to the owner's Google Cloud project,
+which is set up as below. Someone who'd rather not depend on it can make their own, the same way, and paste its
+client ID under **Settings › YouTube live › Advanced: your own Google project**. The steps take about 10 minutes,
+on a computer or in Safari on the phone, and are free:
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com), signed in with the Google account that
    owns the YouTube channel. Create a project, e.g. *BaseballCam*.
@@ -228,11 +237,11 @@ videos on your channel through a Google Cloud project of your own. It's free.
    your own project.
 5. **Clients › Create client**: type **iOS**, bundle ID `com.pmiquelm.baseballcam`. Copy the **Client ID**
    (it ends in `.apps.googleusercontent.com`).
-6. In the app: **Settings › YouTube live › Game titles**, paste the client ID, tap **Sign in with Google** and
-   allow access to your YouTube account.
+6. In the app: **Settings › YouTube live › Advanced: your own Google project**, paste the client ID, then tap
+   **Sign in with Google** and allow access to your YouTube account.
 
-The sign-in is kept in the phone's Keychain. The client ID isn't secret: it only names your project to Google.
-YouTube's free daily allowance (10,000 units) covers well over 50 games a day.
+The sign-in is kept in the phone's Keychain. A client ID isn't secret: it only names the project to Google, and
+can't do anything without someone signing in.
 
 ## Output files
 

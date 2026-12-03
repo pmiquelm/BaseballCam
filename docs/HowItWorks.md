@@ -1675,7 +1675,7 @@ means "the holder may do *this* on *this account*, for a while". Four parties ar
 creating and ending live broadcasts. It's what the consent screen lists, and what you can revoke later.
 
 **The Google Cloud project** is how Google knows *which app* is asking. Every app that uses Google sign-in must be
-registered, and the registration is a Cloud project. Yours holds three things:
+registered, and the registration is a Cloud project. BaseballCam's (the owner's) holds three things:
 
 1. **The YouTube Data API, enabled.** Requests from a project that hasn't enabled it are refused.
 2. **The consent screen (Google Auth Platform › Branding and Audience):** the name, email, homepage and privacy
@@ -1684,11 +1684,15 @@ registered, and the registration is a Cloud project. Yours holds three things:
    (`1234…-abc….apps.googleusercontent.com`). It's of type **iOS** and names the bundle ID
    `com.pmiquelm.baseballcam`.
 
-Why is it *your* project, pasted into Settings, rather than built into the app? Every project counts toward its
-owner: it has its own daily quota, its own consent screen, and Google's rules about unverified apps apply to it.
-With your own project you never share any of that with anyone, and nothing about it lives in the code. The client
-ID is not a secret: it only says "this is the BaseballCam registration". It can't do anything without a person
-signing in.
+That client ID is **built into the app** (`YouTubeSettings.builtInClientID`). It isn't a secret: it only says
+"this is the BaseballCam registration", and can't do anything without a person signing in. So anyone with the app
+taps Sign in and uses their own Google account and channel. What they share is the project: its name on the
+consent screen, its limit of 100 accounts while unverified, and its daily quota (15.6).
+
+Someone who'd rather have their own registration can make a Cloud project the same way and paste its client ID
+under **Settings › YouTube live › Advanced: your own Google project**. `trimmedClientID` then uses that one
+instead; clearing it goes back to the built-in one. Changing the client ID signs you out, because tokens belong
+to the client they were issued to.
 
 ### 15.4 The sign-in, step by step
 
@@ -1851,7 +1855,7 @@ the app uses the schedule's game rather than making another.
 
 | What you see | What happened |
 |---|---|
-| Orange "isn't an iOS client ID" under the client ID | the pasted text doesn't end in `.apps.googleusercontent.com` |
+| Orange "isn't an iOS client ID" under Advanced | the pasted text doesn't end in `.apps.googleusercontent.com` |
 | Google: "redirect_uri_mismatch" or "request is invalid" | the Cloud client isn't type iOS, or its bundle ID differs (15.4) |
 | "YouTube: YouTube Data API v3 has not been used in project…" | the API isn't enabled in *the same project* as the client |
 | "This Google account has no YouTube channel" | signed in with an account (or picked a channel) that isn't the team's |
@@ -1959,7 +1963,7 @@ Rules of thumb for tuning:
 | **Bind** | tie a broadcast to a stream key, so data on that key appears in that video |
 | **Data API** | YouTube's HTTPS interface for managing the channel (what YouTube Studio uses too) |
 | **OAuth** | the standard by which you let an app act on your Google account without giving it your password |
-| **Client ID** | the app's registration in your Google Cloud project; not secret |
+| **Client ID** | the app's registration in a Google Cloud project; built in, not secret |
 | **Scope** | what the app is allowed to do; here `youtube` ("manage your YouTube account") |
 | **Access / refresh token** | the 1-hour pass sent with each request / the long-lived one used to get new passes |
 | **PKCE** | the check that makes an intercepted sign-in code useless to anyone but the app that asked |
