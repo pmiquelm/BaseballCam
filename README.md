@@ -7,7 +7,8 @@ full-length videos plus the switch data, and can stream the auto-switched feed t
 
 For a step-by-step explanation of how everything works, from the basics up to the auto-switching rules, see
 **[docs/HowItWorks.md](docs/HowItWorks.md)**. Each change to people detection and the director, and what it did
-to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md)**.
+to the tests, is logged in **[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md)**. Scores on the test clips for
+every version of that code are in **[docs/TestResults.md](docs/TestResults.md)** (how: [Tools/Bench](Tools/Bench/README.md)).
 
 ## Install with TestFlight
 
@@ -387,7 +388,9 @@ classifier on the recorded games, without recording again.
 You don't need a live game to test the switching. **DirectorLab** is a Mac command-line tool that replays video files
 through the *same* `FrameAnalyzer` and `DirectorEngine` code the app runs. It writes `switches.json`, and it can render
 the switched result as a video you can watch, with a debug overlay. The test videos and results so far are in
-[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md).
+[docs/AlgorithmEvolution.md](docs/AlgorithmEvolution.md). The test bench ([Tools/Bench](Tools/Bench/README.md)) runs
+it over a fixed set of clips with ground truth, and every change to the detection code must record its scores in
+[docs/TestResults.md](docs/TestResults.md) (CI checks).
 
 ```bash
 Tools/directorlab analyze ~/Movies/last-season-game.mov --render

@@ -17,3 +17,6 @@ around that. Full description: "How changes ship" in README.md.
 - `.github/scripts/` (`asc-key.sh`, `build-number.sh`, `testflight-notes.py`) is shared with the owner's
   other app repo (pmiquelm/quiosc). Keep the copies identical: change both or neither.
 - `docs/AlgorithmEvolution.md`: the Commit column takes the commit id as it is on the branch; merge commits keep it valid on `main`.
+- **Changes to `BaseballCam/Director/` need a bench run** before they merge: commit, run `Tools/Bench/run.sh`
+  on the Mac with the clips, commit the updated `docs/TestResults.md`. CI (`test-ledger.yml`) fails the pull
+  request otherwise. See `Tools/Bench/README.md`.

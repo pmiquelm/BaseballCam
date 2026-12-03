@@ -1,0 +1,20 @@
+name: Test results recorded
+
+# Every change to the detection and director code needs a bench run in docs/TestResults.md (Tools/Bench/run.sh).
+# Separate from Build so a change still reaches TestFlight before the bench has run; this check just stays red
+# until the results are committed. Quick: no build, no videos.
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pull request's own head, not GitHub's trial merge with main.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Detection code has a recorded bench run
+        run: Tools/ci/check_test_ledger.sh

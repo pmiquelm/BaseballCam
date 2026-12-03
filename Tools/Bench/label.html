@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground Truth Labeller</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #1f6feb; --play: #1a7f37; --live: #9a6700; --neutral: #6e7781; --todo: #bf8700; --bad: #cf222e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151514; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #33332f;
+      --accent: #58a6ff; --play: #3fb950; --live: #d29922; --neutral: #8b949e; --todo: #e3b341; --bad: #f85149;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151514; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #33332f;
+    --accent: #58a6ff; --play: #3fb950; --live: #d29922; --neutral: #8b949e; --todo: #e3b341; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  header h1 { font-size: 17px; margin: 0 12px 0 0; }
+  label.file { border: 1px solid var(--line); background: var(--panel); padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+  label.file input { display: none; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  video { width: 100%; background: #000; border-radius: 8px; display: block; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
+  .timeline { position: relative; height: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; cursor: pointer; overflow: hidden; }
+  .timeline .seg { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; opacity: .85; }
+  .timeline .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 110px); }
+  @media (max-width: 900px) { aside { max-height: none; } }
+  .list { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .play { border: 1px solid var(--line); border-left: 4px solid var(--neutral); border-radius: 8px; padding: 8px; cursor: pointer; }
+  .play.sel { outline: 2px solid var(--accent); }
+  .play.todo { background: color-mix(in srgb, var(--todo) 12%, transparent); }
+  .play .top { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+  .play .kind { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .play input { width: 100%; margin-top: 6px; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); }
+  .k-inPlay { border-left-color: var(--play) !important; } .k-live { border-left-color: var(--live) !important; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .keys { font-size: 12px; color: var(--muted); columns: 2; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .status { font-size: 13px; }
+  .warn { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ground truth labeller</h1>
+  <label class="file">Open clip… <input id="clipFile" type="file" accept="video/*"></label>
+  <label class="file">Open truth / draft… <input id="truthFile" type="file" accept=".json,application/json"></label>
+  <button id="save" disabled>Save JSON</button>
+  <label><input id="complete" type="checkbox"> I watched the whole clip</label>
+  <span id="status" class="status muted"></span>
+</header>
+<main>
+  <section>
+    <video id="video" controls playsinline></video>
+    <div class="timeline" id="timeline"><div class="head" id="head"></div></div>
+    <div class="bar">
+      <span class="time" id="now">0:00.0</span>
+      <button data-seek="-5">−5 s</button><button data-seek="-1">−1 s</button><button data-seek="-0.2">−0.2</button>
+      <button data-seek="0.2">+0.2</button><button data-seek="1">+1 s</button><button data-seek="5">+5 s</button>
+      <span style="width:8px"></span>
+      <button data-rate="1">1×</button><button data-rate="2">2×</button><button data-rate="3" class="on">3×</button>
+    </div>
+    <div class="bar">
+      <button id="markStart"><b>S</b> new play starts here</button>
+      <button id="markEnd" disabled><b>E</b> play ends here</button>
+      <button data-kind="inPlay" disabled>1 · in play</button>
+      <button data-kind="live" disabled>2 · live</button>
+      <button data-kind="walk" disabled>3 · walk</button>
+      <button data-kind="unsure" disabled>4 · unsure</button>
+      <button id="ok" disabled><b>Enter</b> looks right</button>
+      <button id="del" disabled>Delete</button>
+    </div>
+  </section>
+  <aside>
+    <div class="muted" id="summary">Open a clip from ~/DirectorLab/videos/clips/ and its draft from Tools/Bench/truth/.</div>
+    <div class="list" id="list"></div>
+    <div class="keys">
+      <div><kbd>Space</kbd> play / pause</div><div><kbd>←</kbd><kbd>→</kbd> ±1 s (<kbd>⇧</kbd> ±0.2)</div>
+      <div><kbd>S</kbd> new play at this moment</div><div><kbd>E</kbd> selected play ends here</div>
+      <div><kbd>1</kbd>–<kbd>4</kbd> kind</div><div><kbd>Enter</kbd> mark checked</div>
+      <div><kbd>J</kbd><kbd>K</kbd> previous / next play</div><div><kbd>⌫</kbd> delete selected</div>
+    </div>
+    <div class="muted">
+      <b>Start</b> = bat contact (or the runner breaking, the wild pitch getting away). <b>End</b> = the play is over:
+      ball back to the pitcher or players walking back. <b>In play</b>: ball hit into play, outs included.
+      <b>Live</b>: steal, wild pitch, passed ball, pickoff. <b>Walk</b> and <b>unsure</b>: the director may cut or not.
+      Pitches with no action need no entry.
+    </div>
+  </aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const video = $("video");
+const colors = { inPlay: "var(--play)", live: "var(--live)", walk: "var(--neutral)", unsure: "var(--neutral)" };
+let truth = { clip: "", complete: false, plays: [] };
+let sel = -1, dirty = false;
+
+function tc(t) { if (!isFinite(t)) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; }
+function round(t) { return Math.round(t * 10) / 10; }
+function sort() {
+  const cur = truth.plays[sel];
+  truth.plays.sort((a, b) => a.start - b.start);
+  sel = cur ? truth.plays.indexOf(cur) : -1;
+}
+function touch() { dirty = true; render(); }
+
+function render() {
+  sort();
+  const list = $("list"); list.innerHTML = "";
+  truth.plays.forEach((p, i) => {
+    const el = document.createElement("div");
+    el.className = `play k-${p.kind}` + (i === sel ? " sel" : "") + (p.checked === false ? " todo" : "");
+    el.innerHTML = `<div class="top"><span>${tc(p.start)} → ${tc(p.end)}</span>
+      <span class="kind">${p.kind}${p.checked === false ? " · to check" : ""}</span></div>`;
+    const note = document.createElement("input");
+    note.placeholder = "note (optional)"; note.value = p.note || "";
+    note.onclick = e => e.stopPropagation();
+    note.oninput = () => { p.note = note.value || undefined; dirty = true; };
+    el.appendChild(note);
+    el.onclick = () => { sel = i; video.currentTime = Math.max(0, p.start - 3); render(); };
+    list.appendChild(el);
+  });
+  const todo = truth.plays.filter(p => p.checked === false).length;
+  $("summary").innerHTML = truth.clip
+    ? `<b>${truth.clip}</b> · ${truth.plays.length} plays` + (todo ? ` · <span class="warn">${todo} to check</span>` : "")
+    : $("summary").innerHTML;
+  $("complete").checked = !!truth.complete;
+  const has = sel >= 0;
+  ["markEnd", "ok", "del"].forEach(id => $(id).disabled = !has);
+  document.querySelectorAll("[data-kind]").forEach(b => { b.disabled = !has; b.classList.toggle("on", has && truth.plays[sel].kind === b.dataset.kind); });
+  $("save").disabled = !truth.clip;
+  drawTimeline();
+}
+function drawTimeline() {
+  const tl = $("timeline"), d = video.duration;
+  tl.querySelectorAll(".seg").forEach(e => e.remove());
+  if (!isFinite(d)) return;
+  for (const p of truth.plays) {
+    const s = document.createElement("div"); s.className = "seg";
+    s.style.left = (100 * p.start / d) + "%";
+    s.style.width = Math.max(0.4, 100 * (p.end - p.start) / d) + "%";
+    s.style.background = p.checked === false ? "var(--todo)" : colors[p.kind];
+    tl.appendChild(s);
+  }
+}
+
+$("clipFile").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  video.src = URL.createObjectURL(f);
+  video.playbackRate = 3;
+  if (!truth.clip) truth.clip = f.name.replace(/\.[^.]+$/, "");
+  $("status").textContent = f.name;
+  render();
+};
+$("truthFile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const t = JSON.parse(await f.text());
+    if (!Array.isArray(t.plays)) throw new Error("no plays list");
+    truth = { clip: t.clip || f.name.replace(/\.[^.]+$/, ""), complete: !!t.complete, plays: t.plays };
+    sel = -1; dirty = false; render();
+  } catch (err) { $("status").textContent = "Couldn't read that file: " + err.message; }
+};
+$("complete").onchange = e => { truth.complete = e.target.checked; touch(); };
+$("save").onclick = () => {
+  sort();
+  const out = { clip: truth.clip, complete: truth.complete,
+    plays: truth.plays.map(p => { const o = { start: round(p.start), end: round(p.end), kind: p.kind };
+      if (p.note) o.note = p.note; if (p.checked === false && !truth.complete) o.checked = false; return o; }) };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2) + "\n"], { type: "application/json" }));
+  a.download = `${truth.clip}.json`; a.click();
+  dirty = false;
+  $("status").textContent = `Saved ${truth.clip}.json — put it in Tools/Bench/truth/`;
+};
+
+function newPlay() {
+  const t = round(video.currentTime);
+  truth.plays.push({ start: t, end: round(Math.min(t + 10, video.duration || t + 10)), kind: "inPlay" });
+  sel = truth.plays.length - 1; touch();
+}
+function endHere() { if (sel < 0) return; const p = truth.plays[sel]; p.end = Math.max(round(video.currentTime), p.start + 0.5); touch(); }
+function kind(k) { if (sel < 0) return; truth.plays[sel].kind = k; touch(); }
+function ok() { if (sel < 0) return; delete truth.plays[sel].checked; touch(); }
+function del() { if (sel < 0) return; truth.plays.splice(sel, 1); sel = -1; touch(); }
+function step(d) {
+  if (!truth.plays.length) return;
+  sel = Math.min(truth.plays.length - 1, Math.max(0, sel + d));
+  video.currentTime = Math.max(0, truth.plays[sel].start - 3); render();
+}
+$("markStart").onclick = newPlay; $("markEnd").onclick = endHere; $("ok").onclick = ok; $("del").onclick = del;
+document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => kind(b.dataset.kind));
+document.querySelectorAll("[data-seek]").forEach(b => b.onclick = () => video.currentTime += +b.dataset.seek);
+document.querySelectorAll("[data-rate]").forEach(b => b.onclick = () => {
+  video.playbackRate = +b.dataset.rate;
+  document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", x === b));
+});
+$("timeline").onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  if (isFinite(video.duration)) video.currentTime = video.duration * (e.clientX - r.left) / r.width;
+};
+video.ontimeupdate = () => {
+  $("now").textContent = tc(video.currentTime);
+  if (isFinite(video.duration)) $("head").style.left = (100 * video.currentTime / video.duration) + "%";
+};
+video.onloadedmetadata = drawTimeline;
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key;
+  if (k === " ") { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+  else if (k === "ArrowLeft") { e.preventDefault(); video.currentTime -= e.shiftKey ? 0.2 : 1; }
+  else if (k === "ArrowRight") { e.preventDefault(); video.currentTime += e.shiftKey ? 0.2 : 1; }
+  else if (k === "s" || k === "S") newPlay();
+  else if (k === "e" || k === "E") endHere();
+  else if (k >= "1" && k <= "4") kind(["inPlay", "live", "walk", "unsure"][+k - 1]);
+  else if (k === "Enter") ok();
+  else if (k === "j" || k === "J") step(-1);
+  else if (k === "k" || k === "K") step(1);
+  else if (k === "Backspace" || k === "Delete") del();
+});
+window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } };
+render();
+</script>
+</body>
+</html>
