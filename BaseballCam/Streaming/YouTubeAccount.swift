@@ -75,6 +75,8 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         let title: String
         let url: String
         let key: String
+        /// The channel's "Default stream key".
+        let isDefault: Bool
     }
 
     struct Broadcast: Identifiable, Equatable {
@@ -109,6 +111,11 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     }
 
     private var settings = YouTubeSettings()
+
+    /// The stream key in Settings now (set by AppModel). Main queue.
+    var currentStreamKey: () -> String = { "" }
+    /// Puts this stream's address and key in Settings, or clears them (nil). Set by AppModel. Main queue.
+    var useStream: (LiveStream?) -> Void = { _ in }
     private var accessToken: String?
     private var accessExpiry = Date.distantPast
     private var authSession: ASWebAuthenticationSession?
@@ -197,6 +204,8 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         accessToken = nil
         streams = []
         upcoming = []
+        // The key belongs to the channel just signed out of: never stream there by accident.
+        useStream(nil)
         status = settings.redirectScheme == nil ? .notSetUp : .signedOut
     }
 
@@ -235,10 +244,10 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             }
             let name = snippet["title"] as? String ?? "YouTube"
             let list = try await fetchStreams()
-            await MainActor.run {
-                self.streams = list
-                self.status = .signedIn(name)
-            }
+            await MainActor.run { self.streams = list }
+            // A key left over from another channel (or none yet) becomes this channel's default.
+            _ = await ensureStream(in: list)
+            await MainActor.run { self.status = .signedIn(name) }
             await loadUpcoming()
         } catch {
             if refreshToken == nil {
@@ -258,17 +267,38 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
                   let ingestion = cdn["ingestionInfo"] as? [String: Any],
                   let key = ingestion["streamName"] as? String, !key.isEmpty
             else { return nil }
-            let title = (item["snippet"] as? [String: Any])?["title"] as? String ?? "Stream key"
+            let snippet = item["snippet"] as? [String: Any]
+            let title = snippet?["title"] as? String ?? "Stream key"
             let url = ingestion["ingestionAddress"] as? String ?? "rtmp://a.rtmp.youtube.com/live2"
-            return LiveStream(id: id, title: title, url: url, key: key)
+            return LiveStream(id: id, title: title, url: url, key: key,
+                              isDefault: snippet?["isDefaultStream"] as? Bool ?? false)
+        }
+    }
+
+    /// The channel's default stream key: marked as default, else named so, else the first.
+    static func defaultStream(in list: [LiveStream]) -> LiveStream? {
+        list.first(where: \.isDefault)
+            ?? list.first(where: { $0.title.localizedCaseInsensitiveContains("default") })
+            ?? list.first
+    }
+
+    /// The stream key in Settings, if it's one of this channel's. Otherwise the channel's default
+    /// is put in Settings and returned. nil: the channel has no stream key at all.
+    private func ensureStream(in list: [LiveStream]) async -> LiveStream? {
+        await MainActor.run { () -> LiveStream? in
+            let key = self.currentStreamKey()
+            if let match = list.first(where: { $0.key == key }) { return match }
+            let fallback = Self.defaultStream(in: list)
+            if let fallback { self.useStream(fallback) }
+            return fallback
         }
     }
 
     // MARK: - Broadcasts
 
-    /// Creates the game's broadcast and gets it ready on `streamKey` (see `prepare`). Returns its id.
-    func createBroadcast(title: String, start: Date, streamKey: String) async throws -> String {
-        let stream = try await streamFor(key: streamKey)
+    /// Creates the game's broadcast and gets it ready on the channel's stream key (see `prepare`). Returns its id.
+    func createBroadcast(title: String, start: Date) async throws -> String {
+        let stream = try await channelStream()
         // YouTube doesn't accept < or > in titles, and cuts them at 100 characters.
         var clean = title.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -305,11 +335,11 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     }
 
     /// Gets a broadcast made in YouTube Studio (or by the app) ready for this phone's stream:
-    /// tied to `streamKey`, auto-start on, auto-stop off (a dropped connection would end the game).
+    /// tied to the stream key in Settings (made this channel's, see `ensureStream`), auto-start on, auto-stop off (a dropped connection would end the game).
     /// Any other upcoming broadcast tied to the same key is untied, so YouTube can't start the wrong
     /// game of a double-header.
-    func prepare(_ id: String, streamKey: String) async throws {
-        let stream = try await streamFor(key: streamKey)
+    func prepare(_ id: String) async throws {
+        let stream = try await channelStream()
         try await prepare(id, on: stream)
         await loadUpcoming()
     }
@@ -397,11 +427,12 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         }
     }
 
-    private func streamFor(key: String) async throws -> LiveStream {
+    /// The signed-in channel's stream key to use (see `ensureStream`), fetched fresh.
+    private func channelStream() async throws -> LiveStream {
         let list = try await fetchStreams()
         await MainActor.run { self.streams = list }
-        guard let stream = list.first(where: { $0.key == key }) else {
-            throw APIError(message: "The stream key in Settings isn't one of this channel's. In Settings › YouTube live, pick one under \"Use a stream key from YouTube\".")
+        guard let stream = await ensureStream(in: list) else {
+            throw APIError(message: "This channel has no stream key yet. In YouTube Studio, open Create › Go live once, then try again.")
         }
         return stream
     }

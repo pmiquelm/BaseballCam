@@ -77,9 +77,10 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    screen. You get one file (`wide.mov` or `tele.mov`), roughly half the storage and less heat, and the best format one
    camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
    work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
-5. **Go live**: paste your YouTube *Stream URL* and *Stream key* (YouTube Studio › Go Live › Stream) into Settings first.
-   Streaming and recording are independent, and a dropped stream reconnects automatically. Signed in with Google,
-   each game gets its own title on YouTube (see [Game titles on YouTube](#game-titles-on-youtube)).
+5. **Go live**: first sign in with Google in **Settings › YouTube live** (the stream key then comes from your
+   channel, and each game gets its own video: see [Game titles on YouTube](#game-titles-on-youtube)), or paste a
+   *Stream URL* and *Stream key* from YouTube Studio › Go Live › Stream there instead.
+   Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
 ## Live score from PitchTracker
@@ -205,8 +206,11 @@ YouTube Studio (so you can share the links days before), or let the app make one
   if the connection dropped for a moment, and the rest of the game would go nowhere. If the app is killed
   mid-game, end it in YouTube Studio.
 - Privacy (public, unlisted or private) and a description for every game are in **Settings › YouTube live**.
-- Signed in, **Use a stream key from YouTube** fills in the Stream URL and key, so you don't need YouTube Studio
-  on a computer for them.
+- **The stream key is automatic.** Signed in, the stream goes to the channel's *Default stream key*; the
+  **Stream key** picker in Settings can choose another of that channel's keys. After signing in with another
+  account, the old channel's key is replaced by the new channel's default, and signing out clears it, so the app
+  can never stream to a channel you're no longer signed in to. Before every game the key is checked against the
+  signed-in channel again.
 - If YouTube can't be reached when you go live, the stream starts anyway with the stream key's own settings.
 
 **Double-header, set up days ahead (on a computer).** In YouTube Studio: **Create › Go live › Manage ›

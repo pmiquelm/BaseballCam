@@ -96,13 +96,6 @@ struct SettingsPageView: View {
 
     private var streamSection: some View {
         Section {
-            TextField("Stream URL", text: $model.settings.stream.serverURL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            SecureField("Stream key", text: $model.settings.stream.streamKey)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
             Picker("Resolution", selection: Binding(
                 get: { model.settings.stream.height },
                 set: { h in
@@ -131,9 +124,9 @@ struct SettingsPageView: View {
                     .foregroundStyle(.orange)
             }
         } header: {
-            Text("YouTube live")
+            Text("Stream quality")
         } footer: {
-            Text("In YouTube Studio choose Go Live → Stream, then copy the Stream URL and Stream key here (or sign in with Google below and pick the key). The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Changes apply the next time you go live.")
+            Text("The stream sends whichever camera the director picked. With a delay, the stream keeps both cameras for a few seconds and cuts using hindsight: exactly where the play started, with false alarms removed. Changes apply the next time you go live.")
         }
     }
 

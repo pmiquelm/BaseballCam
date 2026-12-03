@@ -32,21 +32,20 @@ struct YouTubeAccountSection: View {
                 }
                 TextField("Description (every game)", text: $model.settings.youtube.description, axis: .vertical)
                     .lineLimit(2...6)
-                keyStatus
+                streamKeyPicker
                 DisclosureGroup("Upcoming on YouTube (\(account.upcoming.count))") {
                     ForEach(account.upcoming) { Text($0.label).font(.footnote) }
                     Button("Refresh") { Task { await account.loadUpcoming() } }
                 }
-                if !account.streams.isEmpty {
-                    Menu("Use a stream key from YouTube") {
-                        ForEach(account.streams) { stream in
-                            Button(stream.title) {
-                                model.settings.stream.serverURL = stream.url
-                                model.settings.stream.streamKey = stream.key
-                            }
-                        }
-                    }
-                }
+            } else {
+                // Not signed in: stream to a key pasted from YouTube Studio, with its own settings.
+                TextField("Stream URL", text: $model.settings.stream.serverURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                SecureField("Stream key", text: $model.settings.stream.streamKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             }
 
             DisclosureGroup("Advanced: your own Google project") {
@@ -79,18 +78,27 @@ struct YouTubeAccountSection: View {
         } header: {
             Text("Google sign-in")
         } footer: {
-            Text("Signed in with Google, Go live and Scheduled start let you pick a game you scheduled in YouTube Studio (e.g. both games of a double-header, days ahead), or make a new one with its own title, privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Sign in with the Google account of the channel you stream to. Without signing in, the stream key's own settings in YouTube Studio are used.")
+            Text("Signed in with Google, Go live and Scheduled start let you pick a game you scheduled in YouTube Studio (e.g. both games of a double-header, days ahead), or make a new one with its own title, privacy and description. It goes live by itself when the stream arrives and ends when you end the stream. Sign in with the Google account of the channel you stream to: the stream goes to that channel's default stream key, unless you pick another. Signing out clears it, so a stream can never go to a channel you're no longer signed in to. Without signing in, paste a Stream URL and key from YouTube Studio (Go Live › Stream); that key's own settings are used.")
         }
     }
 
-    @ViewBuilder private var keyStatus: some View {
-        let key = model.settings.stream.streamKey
-        if let match = account.streams.first(where: { $0.key == key }) {
-            LabeledContent("Stream key", value: match.title)
-        } else {
-            Text(key.isEmpty ? "No stream key yet: pick one below." : "The stream key above isn't one of this channel's: pick one below.")
+    /// The signed-in channel's stream keys; its default is picked automatically.
+    @ViewBuilder private var streamKeyPicker: some View {
+        if account.streams.isEmpty {
+            Text("This channel has no stream key yet. In YouTube Studio, open Create › Go live once.")
                 .font(.footnote)
                 .foregroundStyle(.orange)
+        } else {
+            Picker("Stream key", selection: Binding(
+                get: { model.settings.stream.streamKey },
+                set: { key in
+                    if let stream = account.streams.first(where: { $0.key == key }) { account.useStream(stream) }
+                }
+            )) {
+                ForEach(account.streams) { stream in
+                    Text(stream.isDefault ? "\(stream.title) (default)" : stream.title).tag(stream.key)
+                }
+            }
         }
     }
 }
