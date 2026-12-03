@@ -12,7 +12,7 @@ code.
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
 | `draft.py` | Drafts ground truth for a clip from a run, to be corrected |
-| `label.html` | The labelling page: open a clip and its draft, correct, save |
+| `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
 
 ## The rule
 
@@ -37,8 +37,19 @@ the analyses: it rebuilds DirectorLab, re-scores (after ground truth was correct
 `truth/<clip>.json`, in clip time (seconds from the start of the clip file):
 
 ```json
-{ "clip": "SDBM", "complete": true,
-  "plays": [ { "start": 19.2, "end": 41.0, "kind": "inPlay", "note": "grounder to short" } ] }
+{
+  "clip": "SDBM",
+  "complete": true,
+  "plays": [
+    {"start": 19.2, "end": 41.0, "kind": "inPlay", "note": "grounder to short"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 12.31},
+    {"t": 33.8, "from": "detector"},
+    {"t": 301.05, "kind": "warmup"}
+  ]
+}
 ```
 
 - `start`: the moment the play starts: bat contact, the runner breaking on a steal, the wild pitch getting away.
@@ -47,17 +58,34 @@ the analyses: it rebuilds DirectorLab, re-scores (after ground truth was correct
   director must cut to wide. `walk` or `unsure`: either is fine. Pitches with no action need no entry.
 - `complete`: someone watched the whole clip, so any time not inside a play really was quiet. A cut to wide there
   is a false cut.
+- `pitches`: every pitch, at the moment the ball reaches the plate (into the mitt, off the bat, past the catcher).
+  `kind: "warmup"` = a pitch with no batter. `from: "detector"` = accepted from the pitch detector's proposal
+  rather than marked by hand (left out when measuring the detector's timing). `pitchesComplete`: every pitch in
+  the clip is marked, so a detector pitch that matches none is a false one.
 
-Making it, for a new clip:
+### The labelling page
 
-1. Run the bench once (it runs clips without ground truth too), then draft from that run:
-   `Tools/Bench/draft.py ~/DirectorLab/bench/runs/<fingerprint>/<clip> > Tools/Bench/truth/<clip>.json`.
-   Every stretch the director spent on the wide camera becomes a proposed play marked "to check".
-2. Open `Tools/Bench/label.html` in a browser, open the clip and the draft. At 3x, a 10-minute clip takes
-   about 4 minutes to watch. Fix each proposed play (`Enter` when it's right, `1`–`4` for the kind, `E` to set
-   the end, delete false ones), add the plays the director missed (`S` at the moment of contact), tick
-   "I watched the whole clip", save, and put the file in `Tools/Bench/truth/`.
-3. Commit it and run the bench again (it only re-scores).
+Double-click `Tools/Bench/Label.command` in Finder (or run `python3 Tools/Bench/label.py`). It opens the page in
+the browser; leave the Terminal window open while you work. Pick a clip from the list at the top: the video, its
+ground truth and the pitch detector's proposals load by themselves, and it starts where you left off. **Every
+change is saved a moment later** into `Tools/Bench/truth/<clip>.json` (the status line says when). `Z` undoes.
+The list shows each clip's progress; clips not downloaded yet are greyed out (`Tools/Bench/fetch.sh <name>`).
+
+A clip with no ground truth yet starts from a draft: each stretch the newest bench run spent on the wide camera,
+as a play marked "to check" (what `draft.py` does by hand).
+
+Two passes per clip work best:
+
+1. **Pitches**, at 1.5× or 2× with the sound on: `P` at each pitch (the pop of the mitt, the crack of the bat).
+   The time is moved back for your reaction. To fix one, pause on the right frame (`,` `.` step one frame) and
+   press `P` again: a pitch within 0.6 s is moved, not doubled. `W` = a warm-up pitch, `X` deletes the nearest.
+   If the detector has run, its pitches show as grey ticks under yours: `N` jumps to the next one you haven't
+   checked, `A` accepts it, `M` jumps to a pitch it missed (red). Tick *Marked every pitch* at the end.
+2. **Plays**, at 3×. A 10-minute clip takes about 4 minutes. Fix each proposed play (`Enter` when it's right,
+   `1`–`4` for the kind, `E` to set the end, delete false ones), add the plays the director missed (`S` at the
+   moment of contact), and tick *Watched the whole clip for plays*.
+
+Then commit the truth files and run the bench again (it only re-scores).
 
 Until "I watched the whole clip" is ticked, plays still marked "to check" are left out of the score, so an
 unchecked draft doesn't score the director against itself. Once it's ticked, every play left in the file counts as
