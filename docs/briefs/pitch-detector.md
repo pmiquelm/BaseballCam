@@ -15,6 +15,13 @@ the only question is whether each one leads to something the zoom shot would mis
 The stream runs 5 s behind, so the director can look at ~2.5 s after each pitch before choosing, and back-date a
 wide cut to the pitch.
 
+**Where the cut lands (the owner's rule):** right after bat contact, never before. A cut to wide while the ball
+is still on its way tells viewers something is about to happen: a spoiler. The pitch time you find (the ball
+reaching the plate) is therefore also the cut point, so its precision matters: a crack of the bat pins it to a
+few hundredths of a second; the delivery alone only roughly. Report how often your time is *later* than the
+owner's and how often *earlier*: earlier is the worse error. For a steal or wild pitch (no contact), the cut
+goes at the moment the ball reaches the plate too, not when the runner breaks.
+
 That all depends on finding the pitches. **Your job is that first step only, and to measure it.** It decides whether
 the per-pitch director is worth building:
 
