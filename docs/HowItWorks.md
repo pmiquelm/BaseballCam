@@ -1328,6 +1328,8 @@ DirectorLab can test it) implements it. It was worked out from the official Andr
    saved device ID. The status byte stays "in use" after the app is closed without logging out, so the saved
    radar is tried once even when it says it's in use (usually it's this phone's own old connection). After a
    failed try the app waits for the radar to say it's free; a good login allows one try again.
+   The app also lets go of the radar when it goes to the background (the radar has no log-out message, so
+   closing the link is the log-out) and reconnects when it comes back.
 2. **Channel.** Service `6E0FFFF0-19C8-039B-B046-B395E3A2A3B4`. The radar notifies on `…FFF1` and takes commands
    on `…FFF2`. Every message is 16 bytes: byte 2 is the type, byte 3 the subtype. Only `FFF1` is touched before
    the login. Reading other characteristics could trigger an iOS pairing prompt the radar doesn't use.

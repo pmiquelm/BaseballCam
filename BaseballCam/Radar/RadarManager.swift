@@ -1,6 +1,7 @@
 import CoreBluetooth
 import CoreMedia
 import Foundation
+import UIKit
 
 struct RadarInitWrite: Codable, Equatable, Identifiable {
     var id = UUID()
@@ -190,6 +191,25 @@ final class RadarManager: NSObject, ObservableObject {
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         // Creating the manager shows the Bluetooth permission prompt the first time.
         central = CBCentralManager(delegate: self, queue: .main)
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    /// Let go of the radar when the app leaves the screen. iOS pauses the app (so the heartbeat stops) but can
+    /// keep the Bluetooth link open, and if the app is then swiped away the radar still thinks a phone has it.
+    /// Closing the link cleanly frees it at once. The Smart Coach has no log-out message; this is its log-out.
+    @objc private func didEnterBackground() {
+        guard peripheral != nil || searchingFor != nil else { return }
+        log(kind: "note", note: "app in background: disconnecting from the radar")
+        disconnect()
+        central.stopScan()
+        peripheral = nil
+        status = .idle
+    }
+
+    @objc private func willEnterForeground() {
+        connectSaved()
     }
 
     private var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
@@ -564,6 +584,8 @@ extension RadarManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         log(kind: "disconnect", device: peripheral.identifier.uuidString, note: error?.localizedDescription)
+        // Late news of the background disconnect: a new search may already be running.
+        if !wantsConnection, searchingFor != nil { return }
         status = .idle
         let wasSmartCoach = session != nil
         endSession()
