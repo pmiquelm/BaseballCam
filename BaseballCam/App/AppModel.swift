@@ -140,6 +140,12 @@ final class AppModel: NSObject, ObservableObject {
             self.recording.get()?.recordLive(state, at: at, delay: delay, timing: timing)
         }
         liveScore.configure(settings.liveScore)
+        youtube.currentStreamKey = { [weak self] in self?.settings.stream.streamKey ?? "" }
+        youtube.useStream = { [weak self] stream in
+            guard let self else { return }
+            self.settings.stream.serverURL = stream?.url ?? StreamSettings().serverURL
+            self.settings.stream.streamKey = stream?.key ?? ""
+        }
         youtube.configure(settings.youtube)
         streamer.onStateChange = { [weak self] s in
             self?.streamState = s
@@ -275,7 +281,7 @@ final class AppModel: NSObject, ObservableObject {
     /// If YouTube can't be reached, goes live anyway on the stream key's own settings.
     func goLive(title: String) {
         guard !isStreaming, !isPreparingStream else { return }
-        guard !settings.stream.streamKey.isEmpty else {
+        guard !settings.stream.streamKey.isEmpty || youtube.isSignedIn else {
             lastMessage = "Add your YouTube stream key in Settings first."
             return
         }
@@ -295,12 +301,11 @@ final class AppModel: NSObject, ObservableObject {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { settings.youtube.lastTitle = trimmed }
         isPreparingStream = true
-        let key = settings.stream.streamKey
         Task {
             var id: String?
             var problem: String?
             do {
-                id = try await youtube.createBroadcast(title: trimmed, start: Date(), streamKey: key)
+                id = try await youtube.createBroadcast(title: trimmed, start: Date())
             } catch {
                 problem = error.localizedDescription
             }
@@ -316,7 +321,7 @@ final class AppModel: NSObject, ObservableObject {
     /// double-header days ahead). It's tied to this phone's stream key first. If that fails, nothing starts.
     func goLive(existing id: String) {
         guard !isStreaming, !isPreparingStream else { return }
-        guard !settings.stream.streamKey.isEmpty else {
+        guard !settings.stream.streamKey.isEmpty || youtube.isSignedIn else {
             lastMessage = "Add your YouTube stream key in Settings first."
             return
         }
@@ -327,11 +332,10 @@ final class AppModel: NSObject, ObservableObject {
             Task { await youtube.end(old, deleteIfUnused: owned) }
         }
         isPreparingStream = true
-        let key = settings.stream.streamKey
         Task {
             var problem: String?
             do {
-                try await youtube.prepare(id, streamKey: key)
+                try await youtube.prepare(id)
             } catch {
                 problem = error.localizedDescription
             }

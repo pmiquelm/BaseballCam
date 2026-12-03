@@ -127,12 +127,11 @@ struct ScheduleView: View {
         if s.stream && model.youtube.isSignedIn {
             busy = true
             do {
-                let key = model.settings.stream.streamKey
                 if game.isEmpty {
-                    s.broadcastID = try await model.youtube.createBroadcast(title: s.title, start: s.startAt, streamKey: key)
+                    s.broadcastID = try await model.youtube.createBroadcast(title: s.title, start: s.startAt)
                     s.ownsBroadcast = true
                 } else {
-                    try await model.youtube.prepare(game, streamKey: key)
+                    try await model.youtube.prepare(game)
                     s.broadcastID = game
                 }
             } catch {
