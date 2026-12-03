@@ -25,6 +25,10 @@
   main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 16px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   video { width: 100%; max-height: calc(100vh - 260px); background: #000; border-radius: 8px; display: block; }
+  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - 260px); background: #000; border-radius: 8px; overflow: hidden; }
+  #ytwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #ytcover { position: absolute; inset: 0; cursor: pointer; }  /* keeps clicks (and so the keyboard) on this page */
+  [hidden] { display: none !important; }
   .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
   button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 5px 10px; border-radius: 8px; cursor: pointer; }
   button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -68,6 +72,7 @@
 <header>
   <h1>Ground truth labeller</h1>
   <select id="clip"><option>Loading clips…</option></select>
+  <label>Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
   <label><input id="complete" type="checkbox"> Watched the whole clip for plays</label>
   <label><input id="pitchesComplete" type="checkbox"> Marked every pitch</label>
   <span id="status" class="status muted"></span>
@@ -75,6 +80,7 @@
 <main>
   <section>
     <video id="video" controls playsinline preload="auto"></video>
+    <div id="ytwrap" hidden></div>
     <div class="timeline" id="timeline"><div class="head" id="head"></div></div>
     <div class="legend">
       <i style="background:var(--play)"></i>play <i style="background:var(--pitch)"></i>pitch you marked
@@ -144,7 +150,71 @@
 <div class="toast" id="toast"></div>
 <script>
 const $ = id => document.getElementById(id);
-const video = $("video");
+const videoEl = $("video");
+let video = videoEl;   // the <video> element, or a YouTubePlayer with the same members the page uses
+let src = "files";     // where the video plays from: "files" (saved clip) or "stream" (YouTube)
+
+// ---- YouTube: the clip's window in an embedded player, in clip time (0 = clip0 s into the YouTube video) ----
+let ytApi = null;
+function loadYouTubeApi() {
+  if (!ytApi) ytApi = new Promise(resolve => {
+    window.onYouTubeIframeAPIReady = resolve;
+    const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+  });
+  return ytApi;
+}
+class YouTubePlayer {
+  constructor(host, c) {
+    this.c0 = c.clip0; this.duration = c.duration; this.ready = false; this.rate = 1; this.seekAt = 0; this.seekTo = 0;
+    this.ontimeupdate = null; this.onloadedmetadata = null;
+    host.innerHTML = '<div id="yt"></div><div id="ytcover"></div>';
+    $("ytcover").onclick = () => this.paused ? this.play() : this.pause();
+    loadYouTubeApi().then(() => {
+      this.p = new YT.Player("yt", {
+        videoId: c.youtube,
+        playerVars: { start: Math.floor(this.c0), controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3, origin: location.origin },
+        events: {
+          onReady: () => { this.ready = true; this.p.seekTo(this.c0, true); this.p.pauseVideo(); this.p.setPlaybackRate(this.rate); if (this.onloadedmetadata) this.onloadedmetadata(); },
+          onError: e => status(e.data === 101 || e.data === 150 ? "This video can't be embedded: play it from the saved file" : `YouTube player error ${e.data}`, "warn"),
+        },
+      });
+    });
+    this.timer = setInterval(() => {
+      if (!this.ready) return;
+      if (!this.paused && this.currentTime >= this.duration) this.pause();
+      if (this.ontimeupdate) this.ontimeupdate();
+    }, 100);
+  }
+  get currentTime() {
+    if (!this.ready) return 0;
+    if (Date.now() - this.seekAt < 400) return this.seekTo;  // the player reports the old time for a moment after a seek
+    return Math.min(this.duration, Math.max(0, this.p.getCurrentTime() - this.c0));
+  }
+  set currentTime(t) {
+    if (!this.ready) return;
+    t = Math.min(this.duration, Math.max(0, t));
+    this.seekTo = t; this.seekAt = Date.now(); this.p.seekTo(this.c0 + t, true);
+  }
+  get paused() { if (!this.ready) return true; const st = this.p.getPlayerState(); return st !== 1 && st !== 3; }  // 1 playing, 3 buffering
+  play() { if (this.ready) this.p.playVideo(); }
+  pause() { if (this.ready) this.p.pauseVideo(); }
+  get playbackRate() { return this.rate; }
+  set playbackRate(r) { this.rate = Math.min(2, r); if (this.ready) this.p.setPlaybackRate(this.rate); }  // YouTube goes up to 2x
+  destroy() { clearInterval(this.timer); if (this.p) this.p.destroy(); }
+}
+function usesStream(c) { return src === "stream" || !c.video; }
+function setPlayer(c) {
+  if (video !== videoEl) { video.destroy(); video = videoEl; }
+  if (usesStream(c)) {
+    videoEl.pause(); videoEl.removeAttribute("src"); videoEl.load(); videoEl.hidden = true; $("ytwrap").hidden = false;
+    video = new YouTubePlayer($("ytwrap"), c);
+  } else {
+    $("ytwrap").hidden = true; $("ytwrap").innerHTML = ""; videoEl.hidden = false;
+    videoEl.src = "/video/" + encodeURIComponent(c.name);
+  }
+  video.ontimeupdate = onTime;
+  document.querySelectorAll('[data-rate="3"]').forEach(b => b.disabled = video !== videoEl);
+}
 const colors = { inPlay: "var(--play)", live: "var(--live)", walk: "var(--neutral)", unsure: "var(--neutral)" };
 const REACTION = 0.2;   // seconds of reaction time taken off a pitch marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
@@ -163,28 +233,25 @@ function status(msg, cls = "muted") { $("status").className = "status " + cls; $
 async function loadClips() {
   const r = await fetch("/api/clips").then(r => r.json());
   clips = r.clips;
+  src = localStorage.getItem("label.src") || r.source || "files";
+  $("src").value = src;
   const sel = $("clip"); sel.innerHTML = "";
   for (const c of clips) {
     const o = document.createElement("option");
-    o.value = c.name; o.disabled = !c.video;
+    o.value = c.name; o.disabled = false;
     o.textContent = optionText(c);
     sel.appendChild(o);
   }
-  if (!clips.some(c => c.video)) {
-    $("summary").innerHTML = `<span class="warn">No clips downloaded yet.</span> Put them in ${r.clipsDir} with <code>Tools/Bench/fetch.sh</code>.`;
-    return;
-  }
   const last = localStorage.getItem("label.clip");
-  const first = clips.find(c => c.name === last && c.video) || clips.find(c => c.video);
+  const first = clips.find(c => c.name === last) || clips[0];
   sel.value = first.name;
   await openClip(first.name);
 }
 function optionText(c) {
-  if (!c.video) return `${c.name} · not downloaded`;
   const t = c.truth;
   const plays = !t ? "no plays yet" : `${t.plays} plays` + (t.complete ? " ✓" : t.toCheck ? `, ${t.toCheck} to check` : "");
   const pitches = !t || !t.pitches ? "no pitches yet" : `${t.pitches} pitches` + (t.pitchesComplete ? " ✓" : "");
-  return `${c.name} · ${plays} · ${pitches} — ${c.camera}`;
+  return `${c.name}${c.video ? "" : " · YouTube only"} · ${plays} · ${pitches} — ${c.camera}`;
 }
 async function openClip(name) {
   await flush();
@@ -193,20 +260,26 @@ async function openClip(name) {
   truth = r.truth; proposals = (r.proposals && r.proposals.pitches || []).map(p => p.t).sort((a, b) => a - b);
   sel = -1; undoStack = []; dirty = false;
   localStorage.setItem("label.clip", name);
-  video.src = "/video/" + encodeURIComponent(name);
+  setPlayer(clip);
   const rate = +(localStorage.getItem("label.rate") || 2);
   video.onloadedmetadata = () => {
-    video.playbackRate = rate; markRate(rate);
+    video.playbackRate = rate; markRate(video.playbackRate);
     const pos = +(localStorage.getItem("label.pos." + name) || 0);
     if (pos > 0 && pos < video.duration) video.currentTime = pos;
     render();
   };
   status(r.isDraft ? "Draft from the director's last bench run: plays to check" : r.saved ? "Loaded" : "New: nothing saved yet",
          r.isDraft ? "warn" : "muted");
+  if (usesStream(clip) && !clip.exact)
+    status(`Playing from YouTube, but where this saved clip starts on YouTube isn't measured yet (python3 Tools/Bench/align.py ${name}): times may be off by a few seconds. Use the saved file to label.`, "warn");
   hasDetector = !!r.proposals;
   render();
 }
 $("clip").onchange = e => { openClip(e.target.value); e.target.blur(); };
+$("src").onchange = e => {
+  src = e.target.value; localStorage.setItem("label.src", src); e.target.blur();
+  if (clip) { localStorage.setItem("label.pos." + clip.name, video.currentTime); openClip(clip.name); }
+};
 
 // ---- saving: automatic, a moment after each change ----
 function touch() { render(); scheduleSave(); }
@@ -389,7 +462,10 @@ function drawTimeline() {
 
 // ---- controls ----
 function markRate(rate) { document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", +x.dataset.rate === rate)); }
-function setRate(rate) { video.playbackRate = rate; localStorage.setItem("label.rate", rate); markRate(rate); }
+function setRate(rate) {
+  if (video !== videoEl && rate > 2) { toast("YouTube plays at most 2×"); rate = 2; }
+  video.playbackRate = rate; localStorage.setItem("label.rate", rate); markRate(rate);
+}
 $("markPitch").onclick = () => markPitch("pitch"); $("markWarmup").onclick = () => markPitch("warmup");
 $("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = undo;
 $("markStart").onclick = newPlay; $("markEnd").onclick = endHere; $("ok").onclick = ok; $("del").onclick = del;
@@ -404,11 +480,12 @@ $("timeline").onclick = e => {
   if (isFinite(video.duration)) video.currentTime = video.duration * (e.clientX - r.left) / r.width;
 };
 let lastPosSave = 0;
-video.ontimeupdate = () => {
+function onTime() {
   $("now").textContent = tc(video.currentTime);
   if (isFinite(video.duration)) $("head").style.left = (100 * video.currentTime / video.duration) + "%";
   if (clip && Date.now() - lastPosSave > 2000) { localStorage.setItem("label.pos." + clip.name, video.currentTime); lastPosSave = Date.now(); }
-};
+}
+videoEl.ontimeupdate = onTime;
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" && e.target.type === "text" || e.target.tagName === "SELECT") return;
   if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); } return; }

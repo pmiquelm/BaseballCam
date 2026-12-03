@@ -9,7 +9,8 @@ Ctrl-C) when done. Running it twice just opens the page again.
 
 What it reads (the same places as fetch.sh and run.sh; override with the same environment variables):
 - the clip list: Tools/Bench/clips.tsv
-- videos: $CLIPS_DIR/<clip>.mp4 (default ~/DirectorLab/videos/clips)
+- videos: $CLIPS_DIR/<clip>.mp4 (default ~/DirectorLab/videos/clips), or each clip's window on YouTube in an
+  embedded player (the page's "Play from" switch; the default follows BENCH_SOURCE, see bench.py)
 - ground truth: Tools/Bench/truth/<clip>.json (written here)
 - a draft for a clip without ground truth: the director's wide shots in the newest bench run
   ($BENCH_DIR/runs/*/<clip>/switches.json, default ~/DirectorLab/bench), as plays to check
@@ -28,28 +29,19 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-BENCH = os.path.join(REPO, "Tools", "Bench")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench  # noqa: E402
+
+BENCH = bench.BENCH
 TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
-CLIPS_DIR = os.path.expanduser(os.environ.get("CLIPS_DIR", "~/DirectorLab/videos/clips"))
-BENCH_DIR = os.path.expanduser(os.environ.get("BENCH_DIR", "~/DirectorLab/bench"))
+CLIPS_DIR = bench.CLIPS_DIR
+BENCH_DIR = bench.BENCH_DIR
 PORT = int(os.environ.get("LABEL_PORT", "8765"))
 
 
 def clips():
-    """The test set from clips.tsv, in its order."""
-    out = []
-    for line in open(os.path.join(BENCH, "clips.tsv"), encoding="utf-8"):
-        line = line.rstrip("\n")
-        if not line.strip() or line.startswith("#"):
-            continue
-        f = line.split("\t")
-        f += [""] * (6 - len(f))
-        name, youtube, start, duration, fmt, camera = f[:6]
-        fps = int(fmt.split("p", 1)[1]) if re.match(r"^\d+p\d+$", fmt) else 30
-        out.append({"name": name, "youtube": youtube, "start": float(start or 0), "duration": float(duration or 0),
-                    "format": fmt, "fps": fps, "camera": camera})
-    return out
+    """The test set from clips.tsv, in its order, with each clip's time base (bench.py)."""
+    return bench.clips()
 
 
 def clip_names():
@@ -57,11 +49,7 @@ def clip_names():
 
 
 def video_path(name):
-    for ext in ("mp4", "mov", "m4v"):
-        p = os.path.join(CLIPS_DIR, "%s.%s" % (name, ext))
-        if os.path.exists(p):
-            return p
-    return None
+    return bench.video_path(name)
 
 
 def truth_path(name):
@@ -217,7 +205,8 @@ class Handler(BaseHTTPRequestHandler):
                     pr = proposals(c["name"])
                     out.append(dict(c, video=video_path(c["name"]) is not None, truth=summary(c["name"]),
                                     proposals=len(pr["pitches"]) if pr else None))
-                self.send_json({"clips": out, "clipsDir": CLIPS_DIR})
+                self.send_json({"clips": out, "clipsDir": CLIPS_DIR,
+                                "source": os.environ.get("BENCH_SOURCE", "files")})
             elif path.startswith("/api/clip/"):
                 name = self.clip_from("/api/clip/")
                 if name is None:
@@ -313,7 +302,7 @@ def main():
     server.daemon_threads = True
     have = sum(1 for c in clips() if video_path(c["name"]))
     print("Labeller: %s" % url)
-    print("  clips: %d of %d downloaded, in %s" % (have, len(clips()), CLIPS_DIR))
+    print("  clips: %d of %d saved in %s; the rest play from YouTube" % (have, len(clips()), CLIPS_DIR))
     print("  saving to %s" % TRUTH_DIR)
     print("Leave this window open while labelling. Ctrl-C (or close the window) to stop.")
     if "--no-open" not in sys.argv:

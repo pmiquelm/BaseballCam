@@ -5,6 +5,8 @@
     python3 Tools/Bench/pitches.py SDBM tgW7        named clips
     python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | both (default)
     python3 Tools/Bench/pitches.py --holdout tgW7   mark clips not used for tuning (reported apart)
+    python3 Tools/Bench/pitches.py --source stream  sound streamed from YouTube instead of the saved clips
+                                                    (default: $BENCH_SOURCE, else files; see bench.py)
 
 Writes ~/DirectorLab/bench/pitches/<clip>.json (the labeller shows it) and prints, per clip: pitches marked,
 found, missed, extra, median and 90th-percentile timing error, and how often the time is late vs early.
@@ -26,12 +28,12 @@ import os
 import subprocess
 import sys
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-BENCH = os.path.join(REPO, "Tools", "Bench")
-TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
-CLIPS_DIR = os.path.expanduser(os.environ.get("CLIPS_DIR", "~/DirectorLab/videos/clips"))
-BENCH_DIR = os.path.expanduser(os.environ.get("BENCH_DIR", "~/DirectorLab/bench"))
-FFMPEG = os.path.expanduser(os.environ.get("FFMPEG", "~/DirectorLab/bin/ffmpeg"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench  # noqa: E402
+
+TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(bench.BENCH, "truth")))
+BENCH_DIR = bench.BENCH_DIR
+FFMPEG = bench.FFMPEG
 OUT_DIR = os.path.join(BENCH_DIR, "pitches")
 CACHE_DIR = os.path.join(OUT_DIR, "cache")
 
@@ -53,36 +55,31 @@ MATCH = 0.5          # s, scoring window (same as the labeller)
 
 
 def clips():
-    out = []
-    for line in open(os.path.join(BENCH, "clips.tsv"), encoding="utf-8"):
-        if line.strip() and not line.startswith("#"):
-            out.append(line.split("\t")[0])
-    return out
-
-
-def video_path(name):
-    for ext in ("mp4", "mov", "m4v"):
-        p = os.path.join(CLIPS_DIR, "%s.%s" % (name, ext))
-        if os.path.exists(p):
-            return p
-    return None
+    return [c["name"] for c in bench.clips()]
 
 
 # ---------------------------------------------------------------- audio
 
-def envelope(name):
-    """Band-passed RMS per 10 ms frame, in dB, or None if the clip has no sound. Cached."""
+def envelope(name, src):
+    """Band-passed RMS per 10 ms frame, in dB, or None if the clip has no sound. Cached per source (a stream's
+    window is checked once, then never read again)."""
     os.makedirs(CACHE_DIR, exist_ok=True)
-    cache = os.path.join(CACHE_DIR, "%s-%d-%d.env" % (name, BAND[0], BAND[1]))
+    c = bench.clip(name)
+    tag = "" if src == "files" else "-stream%.3f" % c["clip0"]
+    cache = os.path.join(CACHE_DIR, "%s%s-%d-%d.env" % (name, tag, BAND[0], BAND[1]))
     if os.path.exists(cache):
         env = array.array("f")
         with open(cache, "rb") as f:
             env.frombytes(f.read())
         return env if len(env) else None
-    src = video_path(name)
     env = array.array("f")
-    if src:
-        cmd = [FFMPEG, "-nostdin", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", str(RATE),
+    try:
+        inp = bench.ffmpeg_input(name, "audio", src)
+    except bench.BenchError as e:
+        sys.stderr.write("  %s: %s\n" % (name, e))
+        inp = None
+    if inp:
+        cmd = [FFMPEG, "-nostdin", "-v", "error"] + inp + ["-vn", "-ac", "1", "-ar", str(RATE),
                "-af", "highpass=f=%d,highpass=f=%d,lowpass=f=%d" % (BAND[0], BAND[0], BAND[1]),
                "-f", "s16le", "-"]
         pcm = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
@@ -194,8 +191,8 @@ def nms(cands, gap):
     return sorted(kept, key=lambda c: c["t"])
 
 
-def detect(name, signal):
-    env = envelope(name) if signal in ("audio", "both") else None
+def detect(name, signal, src):
+    env = envelope(name, src) if signal in ("audio", "both") else None
     onsets = audio_onsets(env) if env else []
     breaks = setup_breaks(name) if signal in ("setup", "both") else None
     cands = []
@@ -267,19 +264,24 @@ def main():
     ap.add_argument("--signal", default="both", choices=("audio", "setup", "both"))
     ap.add_argument("--holdout", nargs="*", default=[])
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
+    ap.add_argument("--source", choices=bench.SOURCES, default=None)
     a = ap.parse_args()
+    src = bench.source(a.source)
     names = a.clips or clips()
     os.makedirs(OUT_DIR, exist_ok=True)
     print("%-6s %-5s %-5s %6s %5s %6s %5s %6s %6s %9s" % ("clip", "sound", "setup", "marked", "found", "missed",
                                                           "extra", "med s", "p90 s", "late/early"))
     tot = {"tune": [0, 0, 0, 0, []], "holdout": [0, 0, 0, 0, []]}
     for name in names:
-        if not video_path(name):
-            print("%-6s (no video)" % name)
+        if src == "files" and not bench.video_path(name):
+            print("%-6s (not saved; --source stream to stream it)" % name)
             continue
-        det, has_audio, has_setup = detect(name, a.signal)
+        if src == "stream" and not bench.clip(name)["exact"]:
+            sys.stderr.write("  %s: clip0 not measured (Tools/Bench/align.py %s): times may be off by a few s\n"
+                             % (name, name))
+        det, has_audio, has_setup = detect(name, a.signal, src)
         with open(os.path.join(OUT_DIR, name + ".json"), "w", encoding="utf-8") as f:
-            json.dump({"clip": name, "signal": a.signal, "pitches": det}, f, indent=1)
+            json.dump({"clip": name, "signal": a.signal, "source": src, "pitches": det}, f, indent=1)
         truth = {}
         try:
             truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))

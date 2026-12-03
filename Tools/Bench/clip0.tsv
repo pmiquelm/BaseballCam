@@ -1,0 +1,16 @@
+# Where clip time 0 really is, for clips saved before fetch.sh cut them exactly: those clips begin at the keyframe
+# before `start` in clips.tsv, up to a few seconds earlier. Streaming them from `start` would shift every label.
+# Measure with `python3 Tools/Bench/align.py <clip>` (matches the saved video against the stream); `?` = not
+# measured yet (streaming uses `start`, and the tools warn that times may be off by a few seconds).
+# Clips not listed here start exactly at `start`.
+# name	clip0 (s into the YouTube video)	how
+SDBM	?
+keR0	895.000	align (motion match 0.72, next best 0.22)
+Tke	?
+edR	?
+QmSA	?
+tgW7	?
+yfhH	?
+NwEP	?
+h3fV	?
+I63g	?

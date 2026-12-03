@@ -10,12 +10,18 @@ final class FrameSource {
     let size: CGSize
     let hasAudio: Bool
 
-    private let reader: AVAssetReader
-    private let output: AVAssetReaderTrackOutput
+    private let reader: AVAssetReader?
+    private let output: AVAssetReaderTrackOutput?
+    /// A stream window read through ffmpeg instead of a file (see StreamSource.swift).
+    private let stream: StreamPipe?
     private let orientation: CGImagePropertyOrientation
     private let scale: CGFloat
 
     static func open(_ url: URL, start: Double = 0, length: Double? = nil, maxWidth: CGFloat = 1920) async throws -> FrameSource {
+        if let window = StreamWindow.parse(url) {
+            return FrameSource(url: url, window: window,
+                               stream: try StreamPipe(window, start: start, length: length, maxWidth: maxWidth))
+        }
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw LabError("\(url.lastPathComponent) has no video track")
@@ -26,6 +32,19 @@ final class FrameSource {
         return try FrameSource(url: url, asset: asset, track: track, transform: transform, naturalSize: naturalSize,
                                fps: Double(nominalFPS), duration: duration, hasAudio: hasAudio,
                                start: start, length: length, maxWidth: maxWidth)
+    }
+
+    private init(url: URL, window: StreamWindow, stream: StreamPipe) {
+        self.url = url
+        fps = stream.fps
+        duration = window.length
+        hasAudio = false
+        size = CGSize(width: stream.width, height: stream.height)
+        orientation = .up
+        scale = 1  // ffmpeg already scaled to maxWidth
+        reader = nil
+        output = nil
+        self.stream = stream
     }
 
     private init(url: URL, asset: AVAsset, track: AVAssetTrack, transform: CGAffineTransform, naturalSize: CGSize,
@@ -48,8 +67,9 @@ final class FrameSource {
         scale = min(1, maxWidth / rotated.width)
         size = CGSize(width: (rotated.width * scale).rounded(), height: (rotated.height * scale).rounded())
 
-        reader = try AVAssetReader(asset: asset)
-        output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        stream = nil
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         ])
         output.alwaysCopiesSampleData = false
@@ -63,6 +83,8 @@ final class FrameSource {
         guard reader.startReading() else {
             throw LabError("Cannot read \(url.lastPathComponent): \(reader.error?.localizedDescription ?? "unknown error")")
         }
+        self.reader = reader
+        self.output = output
     }
 
     /// Next frame: presentation time (seconds, file timeline) and upright image with origin at (0,0).
@@ -71,7 +93,11 @@ final class FrameSource {
         // DirectorLab's main loop never drains an outer pool, so without this pool every frame of the video
         // stayed in memory (tens of GB for a game). The returned image keeps only the frame the caller uses.
         autoreleasepool {
-            guard let sample = output.copyNextSampleBuffer(), let pixelBuffer = sample.imageBuffer else { return nil }
+            if let stream {
+                guard let frame = stream.next() else { return nil }
+                return (frame.t, CIImage(cvPixelBuffer: frame.buffer))
+            }
+            guard let sample = output?.copyNextSampleBuffer(), let pixelBuffer = sample.imageBuffer else { return nil }
             var image = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
             if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
             image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))

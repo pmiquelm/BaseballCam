@@ -2,7 +2,7 @@
 # Checks a candidate test clip by streaming it from YouTube, without downloading the video to disk.
 #
 #   Tools/Bench/check_clip.sh <youtube-id> <start s> [duration s, default 600]
-#   COOKIES_FILE=~/DirectorLab/yt-cookies.txt Tools/Bench/check_clip.sh ...   when YouTube asks to confirm you're not a bot
+#   (cookies when YouTube asks to confirm you're not a bot: see bench.py)
 #
 # Prints: camera cuts inside the window (there must be none), loudness, and sharp high-band sounds per minute
 # (mitt pops and bat cracks; a game with field sound shows a few per minute spaced like pitches). Saves three
@@ -12,12 +12,13 @@ id=$1; start=$2; dur=${3:-600}
 [ -n "$id" ] && [ -n "$start" ] || { sed -n '2,10p' "$0"; exit 2; }
 BIN=${BIN:-$HOME/DirectorLab/bin}
 HERE=$(cd "$(dirname "$0")" && pwd)
-cookies=(); [ -n "$COOKIES_FILE" ] && cookies=(--cookies "$COOKIES_FILE")
+cookies=()
+if [ -n "$COOKIES_FILE" ]; then cookies=(--cookies "$COOKIES_FILE")
+elif [ -e "$HOME/DirectorLab/yt-cookies.txt" ]; then cookies=(--cookies "$HOME/DirectorLab/yt-cookies.txt"); fi
 stills=${STILLS_DIR:-/tmp/clipcheck}/$id; mkdir -p "$stills"
 
-urls=$("$BIN/yt-dlp" -q "${cookies[@]}" --js-runtimes "deno:$BIN/deno" -g \
-  -f "bv*[height<=360]+ba/b[height<=360]/bv*[height<=480]+ba/b" -- "$id" < /dev/null)
-v=$(echo "$urls" | sed -n 1p); a=$(echo "$urls" | sed -n 2p); [ -n "$a" ] || a=$v
+v=$(python3 "$HERE/bench.py" stream "$id" video 360 < /dev/null)
+a=$(python3 "$HERE/bench.py" stream "$id" audio < /dev/null)
 info=$("$BIN/yt-dlp" -q "${cookies[@]}" --js-runtimes "deno:$BIN/deno" --skip-download \
   -f "bv*" --print "%(duration)s s, up to %(height)sp, %(channel)s: %(title)s" -- "$id" < /dev/null)
 echo "$id: $info"

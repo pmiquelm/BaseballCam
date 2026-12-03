@@ -179,6 +179,11 @@ func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
 }
 
 func resolveInputs(_ path: String) throws -> Inputs {
+    if StreamWindow.isStream(path) {  // a streamed clip (Tools/Bench/bench.py): read like a single video file
+        let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        return Inputs(wide: singleFile(mediaURL(path)), tele: nil, analysis: nil, radar: nil,
+                      base: here.appendingPathComponent("stream"))
+    }
     let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
@@ -334,7 +339,7 @@ func progressBar(_ label: String) -> (Double) -> Void {
 
 func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, config: DirectorConfig, folder: URL) async throws {
     guard args.flags.contains("--render") else { return }
-    let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }
+    let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(mediaURL($0)) }
     guard let wideSequence else { throw LabError("--render needs the wide video (pass --video <file>)") }
 
     let tele: ProgramRenderer.TeleInput
@@ -365,7 +370,7 @@ func run() async throws {
     switch args.command {
     case "analyze":
         guard var input = args.input else { throw LabError("analyze needs a video or recording folder") }
-        if WebVideo.isURL(input) {
+        if WebVideo.isURL(input) && !StreamWindow.isStream(input) {
             input = try WebVideo.download(input, cookiesFrom: args.options["--cookies-from-browser"]).path
         }
         let inputs = try resolveInputs(input)
@@ -409,7 +414,10 @@ func run() async throws {
     case "export":
         guard let input = args.input else { throw LabError("export needs an app recording folder") }
         let inputs = try resolveInputs(input)
-        guard let wideSequence = inputs.wide else { throw LabError("No wide.mov in \(input)") }
+        // --video: the wide video to use instead of the folder's wide.mov (a file or a stream window).
+        guard let wideSequence = args.options["--video"].map({ singleFile(mediaURL($0)) }) ?? inputs.wide else {
+            throw LabError("No wide.mov in \(input) (or pass --video <file or stream>)")
+        }
         let switchesURL = args.options["--switches"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? inputs.base.appendingPathComponent("switches.json")
         let document: SwitchDocument

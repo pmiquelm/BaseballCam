@@ -1,8 +1,9 @@
 # The test set: 10-minute clips of public YouTube games. Clip time 0 = <start> in the YouTube video (to the
-# keyframe; clips are cut without re-encoding, so they can begin up to a few seconds earlier).
-# Clips live outside the repo, in ~/DirectorLab/videos/clips/<name>.mp4 (Tools/Bench/fetch.sh rebuilds them).
+# keyframe for the first ten clips, which can begin up to a few seconds earlier: see clip0.tsv).
+# Clips stream from YouTube (BENCH_SOURCE=stream) or are saved outside the repo in ~/DirectorLab/videos/clips/<name>.mp4
+# (Tools/Bench/fetch.sh). See README.md, 'Files or streams'.
 # name	youtube	start	duration	format	camera
-SDBM	SDBMQAUSGys	497	600	1080p	Night under lights, low behind the backstop
+SDBM	SDBMQAUSGys	497	600	1080p	Night under lights, low behind the backstop. No sound: the YouTube upload is silent
 keR0	keR0cS2m9LA	900	600	1080p60	Day, high and far back, pre-game crew and cutaways
 Tke	TkeUMDakwx8	600	600	720p50	Wide angle clamped right behind the umpire
 edR	edRaHp1Kv2U	1400	600	720p	Fixed fisheye security camera, high
@@ -12,3 +13,4 @@ yfhH	yf-hHTYHRks	2100	600	2160p	Adult MSBL 30+, Detroit: raised fixed camera beh
 NwEP	NwEPB0ulI-I	2100	600	2160p	Adult MSBL, Detroit: fixed camera filming through the backstop fence (wire in front of the lens)
 h3fV	h3fVm-UKoE8	2100	600	1080p60	Adult over-35 league: low camera right behind the plate
 I63g	I63g9oGAelo	3300	600	1080p	Adult MSBL Caribbean: behind the netting, night under lights
+TE6G	TE6GoqVGAh4	1800	600	1080p	High school, Scripps Ranch @ Maranatha: fixed centre-field camera looking in at the pitcher and plate, day, crowd behind the backstop, field sound (mitt pops audible)
