@@ -24,6 +24,7 @@ Read it top to bottom the first time. Each part builds on the one before. The lo
 - [Part 12: Settings](#part-12-settings)
 - [Part 13: DirectorLab: the same brain, offline](#part-13-directorlab-the-same-brain-offline)
 - [Part 14: Live score from PitchTracker](#part-14-live-score-from-pitchtracker)
+- [Part 15: YouTube games: the Data API and Google sign-in](#part-15-youtube-games-the-data-api-and-google-sign-in)
 - [Appendix A: Threads and locks](#appendix-a-threads-and-locks)
 - [Appendix B: Every director setting](#appendix-b-every-director-setting)
 - [Appendix C: Glossary](#appendix-c-glossary)
@@ -1195,6 +1196,9 @@ capture, but that can't share our multi-cam session, so the app feeds it frames 
 
 - **Encoder:** H.264 High profile, 1080p by default, 6 Mbps, a keyframe at least every 2 s (YouTube wants one every
   2–4 s), AAC audio at 128 kbps.
+- **Which video it becomes:** the stream itself only carries the stream key. Choosing the YouTube video (its
+  title, privacy, start and end) happens separately, over YouTube's Data API: see
+  [Part 15](#part-15-youtube-games-the-data-api-and-google-sign-in).
 - **Hand-off:** frames are pushed into an `AsyncStream` with room for 90 items (`bufferingNewest(90)`). A single
   consumer task appends them to HaishinKit in order. If the network is slow and the queue fills, the oldest frames
   are dropped, so the capture side is never blocked by the network.
@@ -1304,6 +1308,8 @@ idle ──arm──► standby ──(start − warm-up)──► warmingUp ─
 - If the app isn't open at the start time, notifications ask you to open it; it still starts if you're within 15
   minutes.
 - An optional auto-stop ends recording and streaming after a set number of hours.
+- With streaming on and Google signed in, the YouTube video is chosen or created when you arm, not at the start
+  time (see [15.9](#159-with-a-scheduled-start)).
 
 ---
 
@@ -1380,7 +1386,8 @@ everything in Settings survives app restarts and TestFlight updates (only deleti
 includes the PitchTracker dashboard link for the live score: it carries a read-only key, so it stays in the JSON.
 Two details:
 
-- **The stream key goes into the Keychain**, not `UserDefaults`, and is blanked out of the JSON copy.
+- **The stream key goes into the Keychain**, not `UserDefaults`, and is blanked out of the JSON copy. So does the
+  Google refresh token ([15.5](#155-tokens-short-lived-and-long-lived)); the client ID isn't secret and stays in the JSON.
 - **Tolerant decoding.** Each section is decoded separately and falls back to its defaults if missing or changed.
   A new version that adds a field doesn't wipe your saved settings.
 
@@ -1581,6 +1588,281 @@ the above.
 
 ---
 
+## Part 15: YouTube games: the Data API and Google sign-in
+
+Parts 6 and 7 get the pictures to YouTube. This part is about the paperwork around them: which YouTube video the
+stream turns into, with what title, and how the app is allowed to arrange that on your channel. The code is
+`Streaming/YouTubeAccount.swift` (everything that talks to Google), `UI/YouTubeAccountSection.swift` (the settings),
+and `goLive` / `startStreaming` / `stopStreaming` in `AppModel`. Setting it up is in the README under
+*Game titles on YouTube*.
+
+### 15.1 Two separate pipes
+
+Streaming to YouTube uses two completely separate connections, and it helps to keep them apart:
+
+```
+                 ┌─────── RTMP (Part 7): video + sound, ~6 Mbps, all game long ───────┐
+                 │        rtmp://a.rtmp.youtube.com/live2/<stream key>                 ▼
+  BaseballCam ───┤                                                         YouTube ingest server
+                 │                                                                     │
+                 └─── HTTPS (this part): a few small JSON requests per game ───┐       │ "data is arriving
+                          https://www.googleapis.com/youtube/v3/...            ▼       │  on stream key X"
+                                                                         YouTube Data API
+                                                                                 │
+                                                       "the video for key X is 'Tigers vs Bears'"
+```
+
+- **The RTMP pipe** only knows the stream key. A stream key is like a mail slot: whatever is pushed through it
+  arrives at your channel, but the key says nothing about which video it should become, its title or its privacy.
+  Before this feature, that was all the app had, so YouTube used whatever the key's default settings were.
+- **The Data API pipe** is YouTube's normal programming interface: the same one YouTube Studio uses behind the
+  scenes. Through it the app can say "make a video called *Tigers vs Bears*, unlisted, and when data arrives on
+  my stream key, show it in that video".
+
+The stream works without the Data API (that's what happens when you're not signed in). The Data API without the
+stream just produces an empty video that's waiting. Together, each game gets its own video.
+
+### 15.2 YouTube's two objects: streams and broadcasts
+
+YouTube models a live video with two kinds of object, and the app uses both.
+
+**A `liveStream` is a stream key.** It's the input side: an ingest address (`rtmp://a.rtmp.youtube.com/live2`) and a
+key (`streamName`). It's reusable: the same key can feed one game after another. Your channel has at least one,
+"Default stream key", and you can create more in YouTube Studio. **Use a stream key from YouTube** in Settings is
+just a list of these (`liveStreams.list`), and picking one copies its address and key into the stream settings.
+
+**A `liveBroadcast` is the video viewers see.** It's the output side: title, description, scheduled time, privacy,
+thumbnail, the watch link you share. A broadcast made in YouTube Studio (Create › Go live › Manage › Schedule
+stream) is one of these, and so is one the app creates. Each has a **lifecycle**:
+
+```
+ created ──► ready ──► (testing) ──► live ──► complete
+ made, no     tied to a   optional      viewers    ended: becomes a normal
+ stream yet   stream key  preview       see it     video on the channel
+```
+
+**Binding** ties a broadcast to a stream (`liveBroadcasts.bind`). The broadcast records it as `boundStreamId`. Many
+broadcasts can be bound to the same stream key, which is why a double-header needs care (15.7).
+
+Two switches on a broadcast (its `contentDetails`) matter here:
+
+- **`enableAutoStart`**: when data starts arriving on the bound stream key, go live by yourself. Without it,
+  someone has to press "Go live" in YouTube Studio.
+- **`enableAutoStop`**: when data stops arriving, end the broadcast. The app always turns this **off**. A
+  reconnect after a dropped connection (Part 7) would otherwise arrive at a broadcast that has already ended, and
+  the rest of the game would be lost. The app ends the broadcast itself instead (15.8).
+
+There's one special broadcast: YouTube's **"Stream now"** broadcast, which belongs to the default stream key and
+has no scheduled time. It's what you see as "*Your name* Live Stream" with no date in the upcoming list. Streaming
+to it works, but with YouTube's default title.
+
+### 15.3 Why the app needs permission: OAuth
+
+Reading the stream key list or creating a video on your channel is acting *as you*. Google never lets an app see
+your password. Instead it uses **OAuth 2.0**, a standard where you sign in on Google's own page, Google asks you
+whether this app may do a specific thing, and if you agree it hands the app a **token**: a long random string that
+means "the holder may do *this* on *this account*, for a while". Four parties are involved:
+
+| Party | Here | Role |
+|---|---|---|
+| You (the *resource owner*) | your Google account and its YouTube channel | decides whether to allow it |
+| The *authorization server* | `accounts.google.com`, `oauth2.googleapis.com` | shows the sign-in, hands out tokens |
+| The *resource server* | `www.googleapis.com/youtube/v3` | accepts requests that carry a valid token |
+| The *client* | BaseballCam on the phone | asks for permission, then uses the token |
+
+**The scope** is the "specific thing". The app asks for exactly one:
+`https://www.googleapis.com/auth/youtube`, "manage your YouTube account". That's the narrowest scope that allows
+creating and ending live broadcasts. It's what the consent screen lists, and what you can revoke later.
+
+**The Google Cloud project** is how Google knows *which app* is asking. Every app that uses Google sign-in must be
+registered, and the registration is a Cloud project. Yours holds three things:
+
+1. **The YouTube Data API, enabled.** Requests from a project that hasn't enabled it are refused.
+2. **The consent screen (Google Auth Platform › Branding and Audience):** the name, email, homepage and privacy
+   policy Google shows when you sign in, and whether the app is in *Testing* or *In production* (15.5).
+3. **A client (Clients):** the app's identity, the **client ID**
+   (`1234…-abc….apps.googleusercontent.com`). It's of type **iOS** and names the bundle ID
+   `com.pmiquelm.baseballcam`.
+
+Why is it *your* project, pasted into Settings, rather than built into the app? Every project counts toward its
+owner: it has its own daily quota, its own consent screen, and Google's rules about unverified apps apply to it.
+With your own project you never share any of that with anyone, and nothing about it lives in the code. The client
+ID is not a secret: it only says "this is the BaseballCam registration". It can't do anything without a person
+signing in.
+
+### 15.4 The sign-in, step by step
+
+Tapping **Sign in with Google** runs `YouTubeAccount.signIn()`. The flow is OAuth's *authorization code flow with
+PKCE*, the one Google prescribes for phone apps:
+
+```
+ BaseballCam                          Google sign-in page                    oauth2.googleapis.com
+     │ 1. make verifier (random) and challenge = SHA-256(verifier)
+     │ 2. open accounts.google.com/o/oauth2/v2/auth?client_id=…&scope=youtube
+     │       &code_challenge=…&state=…&redirect_uri=com.googleusercontent.apps.…:/oauth2redirect
+     │ ─────────────────────────────────────►│
+     │                                       │ 3. you sign in, pick the channel,
+     │                                       │    "unverified app" › Advanced, Allow
+     │ 4. redirect: com.googleusercontent.apps.…:/oauth2redirect?code=…&state=…
+     │ ◄─────────────────────────────────────│
+     │ 5. check state, then POST code + verifier ──────────────────────────────────►│
+     │                                                                              │ 6. SHA-256(verifier)
+     │ 7. access token (1 h) + refresh token  ◄─────────────────────────────────────│    == challenge? yes
+```
+
+1. **Verifier and challenge.** The app makes a random secret, the *code verifier*, and sends only its SHA-256
+   hash, the *code challenge*, in the sign-in link.
+2. **The sign-in page** opens in an `ASWebAuthenticationSession`: a Safari sheet inside the app that shares
+   Safari's cookies (so if you're already signed in to Google in Safari, it may skip straight to the account
+   choice). The app can't see or touch what you type there. `state` is another random value, to recognise the
+   answer as the one to *this* request.
+3. **You** sign in and agree. This is where Google shows the scope and the "unverified app" warning.
+4. **The redirect.** Google sends the browser to `redirect_uri` with a one-time **authorization code**. That
+   address isn't a website: it's a custom URL scheme, the client ID written backwards
+   (`com.googleusercontent.apps.<number>-<id>`). iOS hands it back to the waiting sign-in session, which closes
+   the sheet. Google only redirects to that scheme for an **iOS** client, and only for the bundle ID on the client:
+   that's why the client type and bundle ID in Cloud Console have to be exactly right
+   (otherwise "redirect_uri_mismatch").
+5. **The exchange.** The app checks `state`, then posts the code *and the original verifier* to
+   `oauth2.googleapis.com/token`.
+6. **PKCE check.** Google hashes the verifier and compares it to the challenge from step 2.
+7. **Tokens.** If they match, Google returns an **access token** and a **refresh token**.
+
+Why PKCE (steps 1 and 6)? A web server can hold a secret password for its client, but an app can't: anything in an
+app can be extracted from it. So an iOS client has *no* secret. Instead, the code from step 4 is useless on its own:
+only whoever holds the verifier, which never left the phone, can turn it into tokens. If another app intercepted
+the redirect, it would get a code it can't use.
+
+### 15.5 Tokens: short-lived and long-lived
+
+| Token | Lasts | Kept | Used for |
+|---|---|---|---|
+| **Access token** | 1 hour | in memory only | sent with every API request as `Authorization: Bearer <token>` |
+| **Refresh token** | until revoked (see below) | iOS Keychain, `youtube-refresh-token` | getting a new access token |
+
+Every API call goes through `validAccessToken()`. If the access token has less than a minute left, it first posts
+the refresh token to `oauth2.googleapis.com/token` (`grant_type=refresh_token`) and gets a fresh one. That's why
+you sign in once, not every game. The refresh token is in the Keychain next to the stream key (Part 12), never in
+the settings JSON.
+
+A refresh token stops working when:
+
+- **You sign out in the app.** `signOut()` sends it to `oauth2.googleapis.com/revoke` and deletes it.
+- **You remove BaseballCam at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).**
+- **The project is in *Testing*.** Google expires them after 7 days. That's why the setup has you **Publish app**
+  (*In production*).
+
+When that happens, Google answers the refresh with `invalid_grant`. The app then deletes the token and shows
+"The Google sign-in has expired. Sign in again" in Settings. A game in progress isn't affected: the RTMP stream
+doesn't use tokens at all. Only creating or ending a broadcast needs one.
+
+**"In production" but unverified.** Publishing only means "not a test anymore". Verification is a separate review
+by Google that this project never went through, so Google shows the warning screen and allows at most 100 accounts
+in total to sign in. For your own channel neither matters. (README › Game titles on YouTube explains what
+verification would involve.)
+
+### 15.6 The requests the app makes
+
+All requests go to `https://www.googleapis.com/youtube/v3/` with the access token. Each one costs **quota units**
+from the project's free daily allowance of 10,000:
+
+| Request | When | Units |
+|---|---|---|
+| `GET channels?mine=true` | after sign-in: the channel name | 1 |
+| `GET liveStreams?mine=true` | after sign-in and before each game: the stream keys | 1 |
+| `GET liveBroadcasts?broadcastStatus=active` and `=upcoming` | Go live, Scheduled start, Settings: the game list | 1 each |
+| `POST liveBroadcasts` | **New video**: creates it, with auto-start on and auto-stop off | 50 |
+| `POST liveBroadcasts/bind` | ties a game to the stream key, or unties another one | 50 |
+| `PUT liveBroadcasts` (contentDetails) | turns auto-start on / auto-stop off on a game made in Studio | 50 |
+| `POST liveBroadcasts/transition?broadcastStatus=complete` | **End stream** | 50 |
+| `DELETE liveBroadcasts` | cancelling a scheduled start whose video the app made | 50 |
+
+A game costs about 200 units at most, so the allowance covers dozens of games a day.
+
+One rule of this API matters for the `PUT`: **an update replaces the whole part**. Sending only
+`{"enableAutoStart": true}` would wipe everything else in `contentDetails` (DVR, latency, the monitor stream…). So
+`prepare` reads the broadcast's `contentDetails`, changes only the two switches, removes the fields YouTube manages
+itself (`boundStreamId`, `boundStreamLastUpdateTimeMs`), and sends all of it back.
+
+### 15.7 Getting a game ready: `prepare`
+
+Whether you pick a game made in YouTube Studio or the app creates one, it ends up in `prepare(id, on: stream)`:
+
+1. **Find the stream key.** The key in Settings is looked up among the channel's `liveStream`s. If it isn't one
+   of them (a key from another channel, or a typo), the app stops with a message instead of guessing.
+2. **Read the broadcast.** If it has already ended, stop. If it's already live (the app was restarted mid-game),
+   leave it as it is.
+3. **Bind** it to the stream key, if it isn't already. A game made in Studio may have been bound to a different
+   key: that doesn't matter, the app moves it to its own.
+4. **Auto-start on, auto-stop off** (15.2), with the whole-part update from 15.6, if they aren't already.
+5. **Untie the other games.** Every other *upcoming* broadcast bound to the same stream key is unbound (`bind`
+   with no stream). This is for double-headers. If game 1 and game 2 were both bound to the same key with
+   auto-start on, YouTube wouldn't know which one the incoming data is for, and could start game 2. After
+   `prepare`, only the chosen game is waiting on the key. Game 2 is bound again when you pick it later.
+
+**New video…** (`createBroadcast`) first creates the broadcast with the title you typed, the privacy and
+description from Settings, the scheduled time, and auto-start on / auto-stop off. Then it runs the same
+`prepare`. If that fails, it deletes what it just created, so a failed attempt leaves nothing behind.
+
+### 15.8 Going live, and ending
+
+**Going live.** The app starts the RTMP stream (Part 7). The stream delay (Part 6) means data reaches YouTube a few
+seconds later. YouTube sees data arriving on the stream key, finds the one broadcast bound to it with auto-start,
+and switches it to *live*. That usually takes 10–30 seconds. The app doesn't wait or check: from here on it's only
+pushing video.
+
+**If YouTube can't be reached** when you tap Go live:
+
+- **New video:** the stream starts anyway, without a title (the key's defaults). A missed title is better than a
+  missed game.
+- **A game you picked:** nothing starts, and the message says why. Streaming anyway could put the game into the
+  wrong video.
+
+**Ending.** End stream stops the RTMP stream, then calls `end(id)`:
+
+- If the broadcast is *live*, it's moved to *complete* (`transition`). It becomes a normal video on the channel,
+  with the recording of the stream.
+- If it never went live (*created* or *ready*), it's deleted, **but only if the app created it**. A video you made
+  in YouTube Studio is never deleted, by any path. The app tracks this with an "owned" flag
+  (`currentBroadcastOwned`, and `ownsBroadcast` for a scheduled start).
+
+**After a failed connection.** If reconnecting gives up (Part 7), the broadcast is kept for 20 minutes: tapping Go
+live again in that time carries on in the same video. After that it's considered an earlier game, is ended, and the
+next Go live asks again.
+
+**If the app is killed mid-game,** nobody ends the broadcast (auto-stop is off). End it in YouTube Studio.
+
+### 15.9 With a scheduled start
+
+Arming (Part 10) does the YouTube part immediately, not at the start time, so problems show up while you're still
+standing next to the phone:
+
+- **A game from YouTube Studio:** `prepare` runs when you tap Arm, and **Start at** was already set to that game's
+  time when you picked it.
+- **New video:** created when you tap Arm, with the start time as its scheduled time. It then shows under
+  *Upcoming* in YouTube Studio, with its watch link, straight away.
+
+The broadcast's id is saved in the schedule (`broadcastID`). At the start time, `fire` passes it to
+`startStreaming`, and from there it's the same as a manual Go live. Cancelling deletes the video if the app made it;
+re-arming with a different choice replaces it the same way. If you tap Go live by hand while a schedule is armed,
+the app uses the schedule's game rather than making another.
+
+### 15.10 When something goes wrong
+
+| What you see | What happened |
+|---|---|
+| Orange "isn't an iOS client ID" under the client ID | the pasted text doesn't end in `.apps.googleusercontent.com` |
+| Google: "redirect_uri_mismatch" or "request is invalid" | the Cloud client isn't type iOS, or its bundle ID differs (15.4) |
+| "YouTube: YouTube Data API v3 has not been used in project…" | the API isn't enabled in *the same project* as the client |
+| "This Google account has no YouTube channel" | signed in with an account (or picked a channel) that isn't the team's |
+| Orange "stream key isn't one of this channel's" | the key in Settings belongs to another channel (15.7) |
+| "The Google sign-in has expired" | refresh token revoked or expired (15.5): sign in again |
+| "No title set (…). Live on the stream key's own settings." | New video couldn't be created; the stream started anyway (15.8) |
+| "Not live: …" | a picked game couldn't be prepared; nothing started (15.8) |
+| A game stays "Upcoming" while you're streaming | it wasn't bound to the key with auto-start: pick it from the app rather than only in Studio |
+
+---
+
 ## Appendix A: Threads and locks
 
 | Queue | What runs there | Rule |
@@ -1590,6 +1872,7 @@ the above.
 | `baseballcam.analysis` | motion grid, Vision, tracker, `DirectorEngine.process` | may be slow; frames are skipped while busy |
 | main | UI, HUD timer (0.5 s), thermal governor, scheduler, Bluetooth, live score state | UI state lives here |
 | live score task | `LiveScoreClient`'s request loop (mostly waiting on the network) | hands each answer to main |
+| YouTube API tasks | `YouTubeAccount`'s sign-in, token refresh and broadcast requests (a few per game) | publish state on main; never touch frames |
 | per-file JSONL queues | appending log lines | fire and forget |
 | HaishinKit task | encoding and sending | fed through an `AsyncStream` |
 
@@ -1671,6 +1954,16 @@ Rules of thumb for tuning:
 | **Fragment** | a 10-second piece inside a `.mov`, so a crashed file stays playable |
 | **EDL** | edit decision list: which camera to use for which stretch of time |
 | **RTMP** | the protocol used to push a live stream to YouTube |
+| **Stream key / `liveStream`** | YouTube's input: where the RTMP data goes. Reusable from game to game |
+| **Broadcast / `liveBroadcast`** | YouTube's output: the video viewers see, with its title, time and privacy |
+| **Bind** | tie a broadcast to a stream key, so data on that key appears in that video |
+| **Data API** | YouTube's HTTPS interface for managing the channel (what YouTube Studio uses too) |
+| **OAuth** | the standard by which you let an app act on your Google account without giving it your password |
+| **Client ID** | the app's registration in your Google Cloud project; not secret |
+| **Scope** | what the app is allowed to do; here `youtube` ("manage your YouTube account") |
+| **Access / refresh token** | the 1-hour pass sent with each request / the long-lived one used to get new passes |
+| **PKCE** | the check that makes an intercepted sign-in code useless to anyone but the app that asked |
+| **Quota units** | the YouTube API's daily allowance per project (10,000 free) |
 | **NV12 / luma** | the camera's pixel format; the brightness plane the motion detector reads |
 | **Score bug** | the score graphic in a corner of a sports broadcast; here `ScoreBug` |
 | **Long polling** | a request the server holds open until there's news, instead of being asked over and over |
