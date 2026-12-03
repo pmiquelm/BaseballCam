@@ -1628,8 +1628,18 @@ YouTube models a live video with two kinds of object, and the app uses both.
 
 **A `liveStream` is a stream key.** It's the input side: an ingest address (`rtmp://a.rtmp.youtube.com/live2`) and a
 key (`streamName`). It's reusable: the same key can feed one game after another. Your channel has at least one,
-"Default stream key", and you can create more in YouTube Studio. **Use a stream key from YouTube** in Settings is
-just a list of these (`liveStreams.list`), and picking one copies its address and key into the stream settings.
+"Default stream key" (`snippet.isDefaultStream`), and you can create more in YouTube Studio. Signed in, the app
+takes care of the key itself (`ensureStream`):
+
+- After signing in, if the key in Settings isn't one of this channel's (none yet, or one from another account),
+  it's replaced by this channel's default.
+- The **Stream key** picker in Settings lists the channel's keys (`liveStreams.list`); picking one copies its
+  address and key into the stream settings.
+- Signing out clears the key, so nothing can be streamed to a channel you're no longer signed in to.
+- Before every game (15.7) the check runs again on a fresh list.
+
+The rule behind all of these: **the stream only ever goes to the signed-in channel.** Without signing in, you
+paste a Stream URL and key from YouTube Studio by hand instead.
 
 **A `liveBroadcast` is the video viewers see.** It's the output side: title, description, scheduled time, privacy,
 thumbnail, the watch link you share. A broadcast made in YouTube Studio (Create › Go live › Manage › Schedule
@@ -1675,7 +1685,7 @@ means "the holder may do *this* on *this account*, for a while". Four parties ar
 creating and ending live broadcasts. It's what the consent screen lists, and what you can revoke later.
 
 **The Google Cloud project** is how Google knows *which app* is asking. Every app that uses Google sign-in must be
-registered, and the registration is a Cloud project. Yours holds three things:
+registered, and the registration is a Cloud project. BaseballCam's (the owner's) holds three things:
 
 1. **The YouTube Data API, enabled.** Requests from a project that hasn't enabled it are refused.
 2. **The consent screen (Google Auth Platform › Branding and Audience):** the name, email, homepage and privacy
@@ -1684,11 +1694,15 @@ registered, and the registration is a Cloud project. Yours holds three things:
    (`1234…-abc….apps.googleusercontent.com`). It's of type **iOS** and names the bundle ID
    `com.pmiquelm.baseballcam`.
 
-Why is it *your* project, pasted into Settings, rather than built into the app? Every project counts toward its
-owner: it has its own daily quota, its own consent screen, and Google's rules about unverified apps apply to it.
-With your own project you never share any of that with anyone, and nothing about it lives in the code. The client
-ID is not a secret: it only says "this is the BaseballCam registration". It can't do anything without a person
-signing in.
+That client ID is **built into the app** (`YouTubeSettings.builtInClientID`). It isn't a secret: it only says
+"this is the BaseballCam registration", and can't do anything without a person signing in. So anyone with the app
+taps Sign in and uses their own Google account and channel. What they share is the project: its name on the
+consent screen, its limit of 100 accounts while unverified, and its daily quota (15.6).
+
+Someone who'd rather have their own registration can make a Cloud project the same way and paste its client ID
+under **Settings › YouTube live › Advanced: your own Google project**. `trimmedClientID` then uses that one
+instead; clearing it goes back to the built-in one. Changing the client ID signs you out, because tokens belong
+to the client they were issued to.
 
 ### 15.4 The sign-in, step by step
 
@@ -1789,7 +1803,8 @@ itself (`boundStreamId`, `boundStreamLastUpdateTimeMs`), and sends all of it bac
 Whether you pick a game made in YouTube Studio or the app creates one, it ends up in `prepare(id, on: stream)`:
 
 1. **Find the stream key.** The key in Settings is looked up among the channel's `liveStream`s. If it isn't one
-   of them (a key from another channel, or a typo), the app stops with a message instead of guessing.
+   of them, the channel's default key takes its place in Settings (`ensureStream`, 15.2), so the stream and the
+   game are on the same channel. Only a channel with no stream key at all stops here, with a message.
 2. **Read the broadcast.** If it has already ended, stop. If it's already live (the app was restarted mid-game),
    leave it as it is.
 3. **Bind** it to the stream key, if it isn't already. A game made in Studio may have been bound to a different
@@ -1851,11 +1866,11 @@ the app uses the schedule's game rather than making another.
 
 | What you see | What happened |
 |---|---|
-| Orange "isn't an iOS client ID" under the client ID | the pasted text doesn't end in `.apps.googleusercontent.com` |
+| Orange "isn't an iOS client ID" under Advanced | the pasted text doesn't end in `.apps.googleusercontent.com` |
 | Google: "redirect_uri_mismatch" or "request is invalid" | the Cloud client isn't type iOS, or its bundle ID differs (15.4) |
 | "YouTube: YouTube Data API v3 has not been used in project…" | the API isn't enabled in *the same project* as the client |
 | "This Google account has no YouTube channel" | signed in with an account (or picked a channel) that isn't the team's |
-| Orange "stream key isn't one of this channel's" | the key in Settings belongs to another channel (15.7) |
+| "This channel has no stream key yet" | the channel has never been live: open Create › Go live once in YouTube Studio |
 | "The Google sign-in has expired" | refresh token revoked or expired (15.5): sign in again |
 | "No title set (…). Live on the stream key's own settings." | New video couldn't be created; the stream started anyway (15.8) |
 | "Not live: …" | a picked game couldn't be prepared; nothing started (15.8) |
@@ -1959,7 +1974,7 @@ Rules of thumb for tuning:
 | **Bind** | tie a broadcast to a stream key, so data on that key appears in that video |
 | **Data API** | YouTube's HTTPS interface for managing the channel (what YouTube Studio uses too) |
 | **OAuth** | the standard by which you let an app act on your Google account without giving it your password |
-| **Client ID** | the app's registration in your Google Cloud project; not secret |
+| **Client ID** | the app's registration in a Google Cloud project; built in, not secret |
 | **Scope** | what the app is allowed to do; here `youtube` ("manage your YouTube account") |
 | **Access / refresh token** | the 1-hour pass sent with each request / the long-lived one used to get new passes |
 | **PKCE** | the check that makes an intercepted sign-in code useless to anyone but the app that asked |

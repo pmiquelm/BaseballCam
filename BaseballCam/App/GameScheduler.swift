@@ -79,7 +79,9 @@ final class GameScheduler: ObservableObject {
         guard let model else { return nil }
         guard schedule.record || schedule.stream else { return "Choose record, stream or both." }
         guard schedule.startAt > Date().addingTimeInterval(10) else { return "Pick a time in the future." }
-        if schedule.stream && model.settings.stream.streamKey.isEmpty { return "Add your YouTube stream key in Settings first." }
+        if schedule.stream && model.settings.stream.streamKey.isEmpty && !model.youtube.isSignedIn {
+            return "Sign in with Google or add a stream key in Settings › YouTube live first."
+        }
         return nil
     }
 
