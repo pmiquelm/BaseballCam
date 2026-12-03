@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Pitch detector prototype: find the moment each pitch reaches the plate, and measure it against the owner's marks.
+
+    python3 Tools/Bench/pitches.py                  every clip in clips.tsv
+    python3 Tools/Bench/pitches.py SDBM tgW7        named clips
+    python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | both (default)
+    python3 Tools/Bench/pitches.py --holdout tgW7   mark clips not used for tuning (reported apart)
+
+Writes ~/DirectorLab/bench/pitches/<clip>.json (the labeller shows it) and prints, per clip: pitches marked,
+found, missed, extra, median and 90th-percentile timing error, and how often the time is late vs early.
+
+Signals (see docs/briefs/pitch-detector.md):
+- audio: a sharp, short, loud onset in 1-6 kHz (mitt pop, bat crack) well above the local background.
+- setup: from the newest bench run's analysis.jsonl, pitcher and batter set, then the pitcher moves while the
+  batter stays; the pitch is predicted SETUP_OFFSET s after the delivery starts.
+- both: an audio onset inside the window the set-up predicts is confident; either alone is weaker.
+
+Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
+"""
+import argparse
+import array
+import audioop
+import glob
+import json
+import os
+import subprocess
+import sys
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BENCH = os.path.join(REPO, "Tools", "Bench")
+TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
+CLIPS_DIR = os.path.expanduser(os.environ.get("CLIPS_DIR", "~/DirectorLab/videos/clips"))
+BENCH_DIR = os.path.expanduser(os.environ.get("BENCH_DIR", "~/DirectorLab/bench"))
+FFMPEG = os.path.expanduser(os.environ.get("FFMPEG", "~/DirectorLab/bin/ffmpeg"))
+OUT_DIR = os.path.join(BENCH_DIR, "pitches")
+CACHE_DIR = os.path.join(OUT_DIR, "cache")
+
+RATE = 16000
+HOP = 160            # 10 ms envelope frames
+FPS = RATE // HOP    # envelope frames per second
+
+# Tunables (to be set from labels, not guessed further).
+BAND = (1000, 6000)  # Hz
+BG_WINDOW = 2.0      # s, local background = median envelope around the frame
+RISE_DB = 6.0        # dB rise over 20 ms
+PROM_DB = 12.0       # dB above background at the peak
+DECAY_DB = 6.0       # must drop this much within DECAY_S: short, not a cheer or a horn
+DECAY_S = 0.25
+MIN_GAP = 4.0        # s between pitches
+SETUP_OFFSET = 1.0   # s from delivery start to the ball at the plate (learn from labels)
+PAIR_WINDOW = 0.8    # s around the set-up prediction where an audio onset confirms it
+MATCH = 0.5          # s, scoring window (same as the labeller)
+
+
+def clips():
+    out = []
+    for line in open(os.path.join(BENCH, "clips.tsv"), encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            out.append(line.split("\t")[0])
+    return out
+
+
+def video_path(name):
+    for ext in ("mp4", "mov", "m4v"):
+        p = os.path.join(CLIPS_DIR, "%s.%s" % (name, ext))
+        if os.path.exists(p):
+            return p
+    return None
+
+
+# ---------------------------------------------------------------- audio
+
+def envelope(name):
+    """Band-passed RMS per 10 ms frame, in dB, or None if the clip has no sound. Cached."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    cache = os.path.join(CACHE_DIR, "%s-%d-%d.env" % (name, BAND[0], BAND[1]))
+    if os.path.exists(cache):
+        env = array.array("f")
+        with open(cache, "rb") as f:
+            env.frombytes(f.read())
+        return env if len(env) else None
+    src = video_path(name)
+    env = array.array("f")
+    if src:
+        cmd = [FFMPEG, "-nostdin", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", str(RATE),
+               "-af", "highpass=f=%d,highpass=f=%d,lowpass=f=%d" % (BAND[0], BAND[0], BAND[1]),
+               "-f", "s16le", "-"]
+        pcm = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        step = HOP * 2
+        log10 = __import__("math").log10
+        for i in range(0, len(pcm) - step + 1, step):
+            r = audioop.rms(pcm[i:i + step], 2)
+            env.append(20 * log10(r + 1.0))
+    with open(cache, "wb") as f:
+        f.write(env.tobytes())
+    return env if len(env) else None
+
+
+def background(env):
+    """Median of the envelope in a BG_WINDOW around each frame (computed every 0.25 s)."""
+    half = int(BG_WINDOW * FPS / 2)
+    stride = FPS // 4
+    n = len(env)
+    bg = array.array("f", [0.0]) * n
+    for c in range(0, n, stride):
+        w = sorted(env[max(0, c - half):c + half])
+        m = w[len(w) // 2]
+        for j in range(c, min(n, c + stride)):
+            bg[j] = m
+    return bg
+
+
+def audio_onsets(env):
+    """Candidate pitch sounds: [(t, prominence dB)]."""
+    bg = background(env)
+    out = []
+    n = len(env)
+    decay = int(DECAY_S * FPS)
+    i = 2
+    while i < n - decay:
+        if env[i] - env[i - 2] >= RISE_DB:
+            p = max(range(i, min(n, i + 4)), key=lambda k: env[k])
+            prom = env[p] - bg[p]
+            if prom >= PROM_DB and env[p] - min(env[p:p + decay]) >= DECAY_DB:
+                # the time is the onset (the sound starts when the ball arrives), not the peak
+                out.append((i / FPS, prom))
+                i = p + decay
+                continue
+        i += 1
+    return out
+
+
+# ---------------------------------------------------------------- set-up break
+
+def analysis_path(name):
+    runs = sorted(glob.glob(os.path.join(BENCH_DIR, "runs", "*", name, "analysis.jsonl")), key=os.path.getmtime)
+    return runs[-1] if runs else None
+
+
+def percentile(xs, q):
+    if not xs:
+        return 0.0
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * len(xs)))]
+
+
+def setup_breaks(name):
+    """Delivery starts: pitcher and batter set and still, then the pitcher moves and the batter doesn't.
+    Returns [(t of delivery start, strength 0..1)] or None if the clip has no analysis."""
+    path = analysis_path(name)
+    if not path:
+        return None
+    rows = []
+    for line in open(path, encoding="utf-8"):
+        d = json.loads(line)
+        s = d.get("features", {}).get("scene", {})
+        rows.append((d["t"], bool(s.get("pitcherOnMound")), bool(s.get("batterAtPlate")),
+                     s.get("pitcherSpeed") or 0.0, s.get("batterSpeed") or 0.0))
+    speeds = [r[3] for r in rows if r[1]]
+    still, move = percentile(speeds, 0.5), percentile(speeds, 0.9)
+    bstill = percentile([r[4] for r in rows if r[2]], 0.6)
+    # The role flags flicker frame to frame, so judge "set" over the last 2 s rather than demanding every frame.
+    out = []
+    last = -1e9
+    n = len(rows)
+    lo = 0
+    for i in range(n):
+        t = rows[i][0]
+        while rows[lo][0] < t - 2.0:
+            lo += 1
+        past = rows[lo:i]
+        if len(past) < 10:
+            continue
+        mound = sum(r[1] for r in past) / len(past)
+        plate = sum(r[2] for r in past) / len(past)
+        calm = sum(1 for r in past if r[3] <= still) / len(past)
+        now = rows[i:i + 3]
+        ps = sum(r[3] for r in now) / len(now)
+        bs = sum(r[4] for r in now) / len(now)
+        if mound >= 0.6 and plate >= 0.5 and calm >= 0.7 and ps >= move and bs <= bstill and t - last >= MIN_GAP:
+            out.append((t, round(min(1.0, (mound + plate + calm) / 3), 2)))
+            last = t
+    return out
+
+
+# ---------------------------------------------------------------- combine
+
+def nms(cands, gap):
+    """Keep the strongest candidate in each gap-second neighbourhood. cands: [dict with t, score]."""
+    kept = []
+    for c in sorted(cands, key=lambda c: -c["score"]):
+        if all(abs(c["t"] - k["t"]) >= gap for k in kept):
+            kept.append(c)
+    return sorted(kept, key=lambda c: c["t"])
+
+
+def detect(name, signal):
+    env = envelope(name) if signal in ("audio", "both") else None
+    onsets = audio_onsets(env) if env else []
+    breaks = setup_breaks(name) if signal in ("setup", "both") else None
+    cands = []
+    if signal == "audio" or (signal == "both" and not breaks):
+        for t, prom in onsets:
+            cands.append({"t": round(t, 2), "score": round(min(1.0, prom / 30.0), 2),
+                          "why": "audio pop %.0f dB" % prom})
+    elif signal == "setup" or (signal == "both" and not onsets):
+        for t, s in breaks or []:
+            cands.append({"t": round(t + SETUP_OFFSET, 2), "score": round(0.3 + 0.3 * s, 2),
+                          "why": "set-up break at %.2f" % t})
+    else:
+        used = set()
+        for t, s in breaks:
+            pred = t + SETUP_OFFSET
+            near = [(abs(ot - pred), k) for k, (ot, _) in enumerate(onsets) if abs(ot - pred) <= PAIR_WINDOW]
+            if near:
+                k = min(near)[1]
+                used.add(k)
+                ot, prom = onsets[k]
+                cands.append({"t": round(ot, 2), "score": round(min(1.0, 0.6 + prom / 60.0), 2),
+                              "why": "audio pop %.0f dB + set-up break at %.2f" % (prom, t)})
+            else:
+                cands.append({"t": round(pred, 2), "score": round(0.25 + 0.2 * s, 2),
+                              "why": "set-up break at %.2f, no sound" % t})
+        for k, (ot, prom) in enumerate(onsets):
+            if k not in used:
+                cands.append({"t": round(ot, 2), "score": round(min(0.55, prom / 50.0), 2),
+                              "why": "audio pop %.0f dB, no set-up break" % prom})
+    return nms(cands, MIN_GAP), bool(env), breaks is not None
+
+
+# ---------------------------------------------------------------- scoring
+
+def score(truth, det):
+    """Same rule as the labeller: each marked pitch pairs with the nearest unused detected one within MATCH s,
+    closest pairs first. Returns found, missed, extra (None if pitches aren't complete), timing errors (det - truth)."""
+    marked = [p for p in truth.get("pitches", []) if p.get("kind") != "warmup"]
+    warm = [p["t"] for p in truth.get("pitches", []) if p.get("kind") == "warmup"]
+    pairs = sorted((abs(d["t"] - m["t"]), i, j) for i, m in enumerate(marked) for j, d in enumerate(det)
+                   if abs(d["t"] - m["t"]) <= MATCH)
+    mi, dj, errs = set(), set(), []
+    for _, i, j in pairs:
+        if i in mi or j in dj:
+            continue
+        mi.add(i)
+        dj.add(j)
+        if marked[i].get("from") != "detector":
+            errs.append(det[j]["t"] - marked[i]["t"])
+    extra = None
+    if truth.get("pitchesComplete"):
+        extra = sum(1 for j, d in enumerate(det) if j not in dj and all(abs(d["t"] - w) > MATCH for w in warm))
+    missed = [marked[i]["t"] for i in range(len(marked)) if i not in mi]
+    return len(marked), len(mi), missed, extra, errs
+
+
+def fmt_err(errs):
+    if not errs:
+        return "-", "-", "-"
+    a = sorted(abs(e) for e in errs)
+    late = sum(1 for e in errs if e > 0.04)
+    early = sum(1 for e in errs if e < -0.04)
+    return "%.2f" % a[len(a) // 2], "%.2f" % a[min(len(a) - 1, int(0.9 * len(a)))], "%d/%d" % (late, early)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("clips", nargs="*")
+    ap.add_argument("--signal", default="both", choices=("audio", "setup", "both"))
+    ap.add_argument("--holdout", nargs="*", default=[])
+    ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
+    a = ap.parse_args()
+    names = a.clips or clips()
+    os.makedirs(OUT_DIR, exist_ok=True)
+    print("%-6s %-5s %-5s %6s %5s %6s %5s %6s %6s %9s" % ("clip", "sound", "setup", "marked", "found", "missed",
+                                                          "extra", "med s", "p90 s", "late/early"))
+    tot = {"tune": [0, 0, 0, 0, []], "holdout": [0, 0, 0, 0, []]}
+    for name in names:
+        if not video_path(name):
+            print("%-6s (no video)" % name)
+            continue
+        det, has_audio, has_setup = detect(name, a.signal)
+        with open(os.path.join(OUT_DIR, name + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"clip": name, "signal": a.signal, "pitches": det}, f, indent=1)
+        truth = {}
+        try:
+            truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        flags = ("yes" if has_audio else "no", "yes" if has_setup else "no")
+        if not truth.get("pitches"):
+            print("%-6s %-5s %-5s %6s %5s %6s %5s   (%d detected, no pitch labels)" % (
+                (name,) + flags + ("-",) * 4 + (len(det),)))
+            continue
+        n, found, missed, extra, errs = score(truth, det)
+        med, p90, le = fmt_err(errs)
+        tag = " (held out)" if name in a.holdout else ""
+        print("%-6s %-5s %-5s %6d %5d %6d %5s %6s %6s %9s%s" % (
+            name, flags[0], flags[1], n, found, len(missed), "-" if extra is None else extra, med, p90, le, tag))
+        t = tot["holdout" if name in a.holdout else "tune"]
+        t[0] += n; t[1] += found; t[2] += len(missed); t[3] += extra or 0; t[4] += errs
+        if a.misses:
+            for m in missed:
+                print("         missed %.2f" % m)
+            for d in det:
+                if all(abs(d["t"] - p["t"]) > MATCH for p in truth.get("pitches", [])):
+                    print("         extra  %.2f  %s" % (d["t"], d["why"]))
+    for k, t in tot.items():
+        if t[0]:
+            med, p90, le = fmt_err(t[4])
+            print("%-18s %6d %5d %6d %5d %6s %6s %9s   found %.0f%%" % (
+                "total " + k, t[0], t[1], t[2], t[3], med, p90, le, 100.0 * t[1] / t[0]))
+
+
+if __name__ == "__main__":
+    main()
