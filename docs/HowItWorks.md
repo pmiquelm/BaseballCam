@@ -1325,7 +1325,9 @@ DirectorLab can test it) implements it. It was worked out from the official Andr
 1. **Advertisement.** The radar advertises as `SC-…`. Its manufacturer data has company ID `0xCDAB`, then a status
    byte (`1` = free, otherwise another phone has it), then a **9-byte password**. The password is only in the
    advertisement, so the app scans before every connection, reconnects included. It can't just reconnect from the
-   saved device ID.
+   saved device ID. The status byte stays "in use" after the app is closed without logging out, so the saved
+   radar is tried once even when it says it's in use (usually it's this phone's own old connection). After a
+   failed try the app waits for the radar to say it's free; a good login allows one try again.
 2. **Channel.** Service `6E0FFFF0-19C8-039B-B046-B395E3A2A3B4`. The radar notifies on `…FFF1` and takes commands
    on `…FFF2`. Every message is 16 bytes: byte 2 is the type, byte 3 the subtype. Only `FFF1` is touched before
    the login. Reading other characteristics could trigger an iOS pairing prompt the radar doesn't use.
