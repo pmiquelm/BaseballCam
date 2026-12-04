@@ -15,7 +15,11 @@ Signals (see docs/briefs/pitch-detector.md):
 - audio: a sharp, short, loud onset in 1-6 kHz (mitt pop, bat crack) well above the local background.
 - setup: from the newest bench run's analysis.jsonl, pitcher and batter set, then the pitcher moves while the
   batter stays; the pitch is predicted SETUP_OFFSET s after the delivery starts.
-- both: an audio onset inside the window the set-up predicts is confident; either alone is weaker.
+- mound: movement in a box around where the pitcher stands (from the bench run's pitcher boxes), read from the
+  video at 30 fps: a delivery is stillness, then motion building to a peak at the follow-through, which comes
+  within ~0.1 s of the ball reaching the plate (seen on tgW7: 50.33 vs 50.35, 30.20 vs 30.22).
+- both: sound plus the best picture signal there is (mound, else setup). A sound within PAIR_WINDOW of a
+  delivery is confident and timed by the sound; either alone is weaker.
 
 Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
 """
@@ -51,6 +55,10 @@ DECAY_S = 0.25
 MIN_GAP = 4.0        # s between pitches
 SETUP_OFFSET = 1.0   # s from delivery start to the ball at the plate (learn from labels)
 PAIR_WINDOW = 0.8    # s around the set-up prediction where an audio onset confirms it
+MOUND_PAIR = 0.35    # s between a delivery's motion peak and a sound for them to be the same pitch
+MOUND_FPS = 30
+MOUND_PEAK = 0.6     # smallest motion peak (mean grey-level change per pixel, 48x36 crop) that can be a delivery
+MOUND_STILL = 0.35   # largest mean motion 2.0-1.2 s before the peak: the pitcher was set
 MATCH = 0.5          # s, scoring window (same as the labeller)
 
 
@@ -180,6 +188,84 @@ def setup_breaks(name):
     return out
 
 
+# ---------------------------------------------------------------- mound motion
+
+def mound_box(name):
+    """Where the pitcher usually stands, from the newest bench run (median 'P' box), as a crop (x, y, w, h)
+    in 0-1 of the frame, top-left origin, with room for the stride. None without an analysis."""
+    path = analysis_path(name)
+    if not path:
+        return None
+    xs, ys, ws, hs = [], [], [], []
+    for line in open(path, encoding="utf-8"):
+        for b in json.loads(line).get("features", {}).get("personBoxes", []):
+            if b.get("role") == "P":
+                xs.append(b["x"]); ys.append(b["y"]); ws.append(b["w"]); hs.append(b["h"])
+    if len(xs) < 50:
+        return None
+    med = lambda v: sorted(v)[len(v) // 2]
+    x, y, w, h = med(xs), med(ys), med(ws), med(hs)
+    cw, ch = max(6 * w, 0.05), max(2.2 * h, 0.08)
+    cx, cy = x + w / 2, y + h / 2
+    return (max(0.0, cx - cw / 2), max(0.0, cy - ch / 2), min(cw, 1.0), min(ch, 1.0))
+
+
+def mound_motion(name, src):
+    """Mean absolute change per pixel between consecutive frames of the mound crop, at MOUND_FPS. Cached."""
+    box = mound_box(name)
+    if not box:
+        return None
+    c = bench.clip(name)
+    tag = "" if src == "files" else "-stream%.3f" % c["clip0"]
+    cache = os.path.join(CACHE_DIR, "%s%s-mound-%.3f-%.3f.mot" % (name, tag, box[0], box[1]))
+    mot = array.array("f")
+    if os.path.exists(cache):
+        with open(cache, "rb") as f:
+            mot.frombytes(f.read())
+        return mot if len(mot) else None
+    try:
+        inp = bench.ffmpeg_input(name, "video", src)
+    except bench.BenchError as e:
+        sys.stderr.write("  %s: %s\n" % (name, e))
+        return None
+    W, H = 48, 36
+    vf = "crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f,scale=%d:%d,format=gray,fps=%d" % (
+        box[2], box[3], box[0], box[1], W, H, MOUND_FPS)
+    cmd = [FFMPEG, "-nostdin", "-v", "error"] + inp + ["-an", "-vf", vf, "-f", "rawvideo", "-"]
+    raw = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    F = W * H
+    prev = None
+    for i in range(0, len(raw) - F + 1, F):
+        cur = raw[i:i + F]
+        mot.append(0.0 if prev is None else sum(abs(x - y) for x, y in zip(cur, prev)) / float(F))
+        prev = cur
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(cache, "wb") as f:
+        f.write(mot.tobytes())
+    return mot if len(mot) else None
+
+
+def deliveries(mot):
+    """[(t of the motion peak, peak, stillness before)]: stillness, then motion building to a peak."""
+    n = len(mot)
+    sm = [0.0] * n
+    for i in range(n):  # 0.3 s centred mean
+        lo, hi = max(0, i - 4), min(n, i + 5)
+        sm[i] = sum(mot[lo:hi]) / (hi - lo)
+    out = []
+    last = -1e9
+    f = MOUND_FPS
+    for i in range(2 * f, n - f // 2):
+        v = sm[i]
+        if v < MOUND_PEAK or v > 4 or v != max(sm[i - f // 2:i + f // 2 + 1]):
+            continue
+        still = sum(sm[i - 2 * f:i - int(1.2 * f)]) / (int(0.8 * f))
+        if still < MOUND_STILL and sm[i - f // 2] < v and i / f - last > MIN_GAP:
+            out.append((i / float(f), v, still))
+            last = i / float(f)
+    return out
+
+
 # ---------------------------------------------------------------- combine
 
 def nms(cands, gap):
@@ -194,9 +280,32 @@ def nms(cands, gap):
 def detect(name, signal, src):
     env = envelope(name, src) if signal in ("audio", "both") else None
     onsets = audio_onsets(env) if env else []
-    breaks = setup_breaks(name) if signal in ("setup", "both") else None
+    mot = mound_motion(name, src) if signal in ("mound", "both") else None
+    dels = deliveries(mot) if mot else None
+    breaks = setup_breaks(name) if signal == "setup" or (signal == "both" and not dels) else None
     cands = []
-    if signal == "audio" or (signal == "both" and not breaks):
+    if signal == "mound" or (signal == "both" and dels and not onsets):
+        for t, pk, still in dels or []:
+            cands.append({"t": round(t, 2), "score": round(min(0.6, 0.2 + pk / 5.0), 2),
+                          "why": "delivery (mound motion peak %.1f)" % pk})
+    elif signal == "both" and dels:
+        used = set()
+        for t, pk, still in dels:
+            near = [(abs(ot - t), k) for k, (ot, _) in enumerate(onsets) if abs(ot - t) <= MOUND_PAIR]
+            if near:
+                k = min(near)[1]
+                used.add(k)
+                ot, prom = onsets[k]
+                cands.append({"t": round(ot, 2), "score": round(min(1.0, 0.65 + prom / 60.0), 2),
+                              "why": "audio pop %.0f dB + delivery (peak %+.2f s)" % (prom, t - ot)})
+            else:
+                cands.append({"t": round(t, 2), "score": round(min(0.5, 0.2 + pk / 6.0), 2),
+                              "why": "delivery, no sound (mound motion peak %.1f)" % pk})
+        for k, (ot, prom) in enumerate(onsets):
+            if k not in used:
+                cands.append({"t": round(ot, 2), "score": round(min(0.45, prom / 60.0), 2),
+                              "why": "audio pop %.0f dB, no delivery seen" % prom})
+    elif signal == "audio" or (signal == "both" and not breaks):
         for t, prom in onsets:
             cands.append({"t": round(t, 2), "score": round(min(1.0, prom / 30.0), 2),
                           "why": "audio pop %.0f dB" % prom})
@@ -222,7 +331,7 @@ def detect(name, signal, src):
             if k not in used:
                 cands.append({"t": round(ot, 2), "score": round(min(0.55, prom / 50.0), 2),
                               "why": "audio pop %.0f dB, no set-up break" % prom})
-    return nms(cands, MIN_GAP), bool(env), breaks is not None
+    return nms(cands, MIN_GAP), bool(env), bool(dels) or breaks is not None
 
 
 # ---------------------------------------------------------------- scoring
@@ -261,7 +370,7 @@ def fmt_err(errs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clips", nargs="*")
-    ap.add_argument("--signal", default="both", choices=("audio", "setup", "both"))
+    ap.add_argument("--signal", default="both", choices=("audio", "setup", "mound", "both"))
     ap.add_argument("--holdout", nargs="*", default=[])
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
     ap.add_argument("--source", choices=bench.SOURCES, default=None)
