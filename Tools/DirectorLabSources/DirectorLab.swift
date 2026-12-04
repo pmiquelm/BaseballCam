@@ -25,6 +25,10 @@ USAGE
       If YouTube says "confirm you're not a bot", add --cookies-from-browser safari
       (or chrome, firefox) to use the sign-in from that browser.
 
+  directorlab score <run-folder | switches.json> --truth <Tools/Bench/truth/clip.json> [--json <out.json>]
+      Compares the director's cuts with a clip's ground truth: plays caught and missed, false
+      cuts to wide, how late each cut was and how soon it went back. See Tools/Bench/README.md.
+
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
@@ -90,7 +94,7 @@ struct Arguments {
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
-                                   "--times", "--times-file", "--every", "--crop", "--warmup"]
+                                   "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -175,6 +179,11 @@ func loadRadar(_ inputs: Inputs, _ args: Arguments) -> [RadarReading] {
 }
 
 func resolveInputs(_ path: String) throws -> Inputs {
+    if StreamWindow.isStream(path) {  // a streamed clip (Tools/Bench/bench.py): read like a single video file
+        let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        return Inputs(wide: singleFile(mediaURL(path)), tele: nil, analysis: nil, radar: nil,
+                      base: here.appendingPathComponent("stream"))
+    }
     let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
@@ -330,7 +339,7 @@ func progressBar(_ label: String) -> (Double) -> Void {
 
 func renderIfRequested(_ args: Arguments, inputs: Inputs, result: ReplayResult, config: DirectorConfig, folder: URL) async throws {
     guard args.flags.contains("--render") else { return }
-    let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) }
+    let wideSequence = inputs.wide ?? args.options["--video"].map { singleFile(mediaURL($0)) }
     guard let wideSequence else { throw LabError("--render needs the wide video (pass --video <file>)") }
 
     let tele: ProgramRenderer.TeleInput
@@ -361,7 +370,7 @@ func run() async throws {
     switch args.command {
     case "analyze":
         guard var input = args.input else { throw LabError("analyze needs a video or recording folder") }
-        if WebVideo.isURL(input) {
+        if WebVideo.isURL(input) && !StreamWindow.isStream(input) {
             input = try WebVideo.download(input, cookiesFrom: args.options["--cookies-from-browser"]).path
         }
         let inputs = try resolveInputs(input)
@@ -405,7 +414,10 @@ func run() async throws {
     case "export":
         guard let input = args.input else { throw LabError("export needs an app recording folder") }
         let inputs = try resolveInputs(input)
-        guard let wideSequence = inputs.wide else { throw LabError("No wide.mov in \(input)") }
+        // --video: the wide video to use instead of the folder's wide.mov (a file or a stream window).
+        guard let wideSequence = args.options["--video"].map({ singleFile(mediaURL($0)) }) ?? inputs.wide else {
+            throw LabError("No wide.mov in \(input) (or pass --video <file or stream>)")
+        }
         let switchesURL = args.options["--switches"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? inputs.base.appendingPathComponent("switches.json")
         let document: SwitchDocument
@@ -491,6 +503,13 @@ func run() async throws {
             : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
         print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
         try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
+
+    case "score":
+        guard let input = args.input, let truth = args.options["--truth"] else {
+            throw LabError("score needs a run folder (or switches.json) and --truth <truth.json>")
+        }
+        func path(_ s: String) -> URL { URL(fileURLWithPath: (s as NSString).expandingTildeInPath) }
+        try Score.run(runFolder: path(input), truthURL: path(truth), jsonOut: args.options["--json"].map(path))
 
     case "make-test-video":
         guard let input = args.input else { throw LabError("make-test-video needs an output path") }

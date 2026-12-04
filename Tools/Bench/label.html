@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground truth labeller</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #1f6feb; --play: #1a7f37; --live: #9a6700; --neutral: #6e7781; --todo: #bf8700; --bad: #cf222e;
+    --pitch: #8250df; --prop: #6e7781;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #33332f;
+      --accent: #58a6ff; --play: #3fb950; --live: #d29922; --neutral: #8b949e; --todo: #e3b341; --bad: #f85149;
+      --pitch: #bc8cff; --prop: #8b949e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; }
+  select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 320px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  video { width: 100%; max-height: calc(100vh - 260px); background: #000; border-radius: 8px; display: block; }
+  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - 260px); background: #000; border-radius: 8px; overflow: hidden; }
+  #ytwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #ytcover { position: absolute; inset: 0; cursor: pointer; }  /* keeps clicks (and so the keyboard) on this page */
+  [hidden] { display: none !important; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
+  .timeline { position: relative; height: 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; cursor: pointer; overflow: hidden; }
+  .timeline .seg { position: absolute; top: 3px; height: 14px; border-radius: 3px; opacity: .85; }
+  .timeline .tick { position: absolute; width: 2px; }
+  .timeline .tick.human { top: 21px; height: 8px; background: var(--pitch); }
+  .timeline .tick.warmup { top: 21px; height: 8px; background: var(--neutral); }
+  .timeline .tick.prop { top: 30px; height: 7px; background: var(--prop); opacity: .7; }
+  .timeline .tick.miss { top: 21px; height: 8px; background: var(--bad); }
+  .timeline .tick.extra { top: 30px; height: 7px; background: var(--bad); opacity: 1; }
+  .timeline .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 8px; margin: 0 3px 0 10px; vertical-align: middle; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 90px); }
+  @media (max-width: 900px) { aside { max-height: none; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; margin: 4px 0 0; color: var(--muted); }
+  .list { overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 60px; }
+  .play { border: 1px solid var(--line); border-left: 4px solid var(--neutral); border-radius: 8px; padding: 6px 8px; cursor: pointer; }
+  .play.sel { outline: 2px solid var(--accent); }
+  .play.todo { background: color-mix(in srgb, var(--todo) 12%, transparent); }
+  .play .top { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+  .play .kind { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .play input { width: 100%; margin-top: 4px; font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); }
+  .k-inPlay { border-left-color: var(--play) !important; } .k-live { border-left-color: var(--live) !important; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .stats { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .stats b { font-weight: 600; }
+  .keys { font-size: 12px; color: var(--muted); display: grid; grid-template-columns: 1fr 1fr; gap: 1px 10px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .status { font-size: 13px; }
+  .ok { color: var(--play); } .warn { color: var(--bad); }
+  details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 6px 12px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ground truth labeller</h1>
+  <select id="clip"><option>Loading clips…</option></select>
+  <label>Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
+  <label><input id="complete" type="checkbox"> Watched the whole clip for plays</label>
+  <label><input id="pitchesComplete" type="checkbox"> Marked every pitch</label>
+  <span id="status" class="status muted"></span>
+</header>
+<main>
+  <section>
+    <video id="video" controls playsinline preload="auto"></video>
+    <div id="ytwrap" hidden></div>
+    <div class="timeline" id="timeline"><div class="head" id="head"></div></div>
+    <div class="legend">
+      <i style="background:var(--play)"></i>play <i style="background:var(--pitch)"></i>pitch you marked
+      <i style="background:var(--prop)"></i>detector's pitch <i style="background:var(--bad)"></i>missed / extra
+    </div>
+    <div class="bar">
+      <span class="time" id="now">0:00.0</span>
+      <button data-seek="-5">−5 s</button><button data-seek="-1">−1 s</button>
+      <button data-seek="1">+1 s</button><button data-seek="5">+5 s</button>
+      <span style="width:8px"></span>
+      <button data-rate="1">1×</button><button data-rate="1.5">1.5×</button><button data-rate="2">2×</button><button data-rate="3">3×</button>
+    </div>
+    <div class="bar">
+      <button id="markPitch"><b>P</b> pitch</button>
+      <button id="markWarmup"><b>W</b> warm-up pitch</button>
+      <button id="delPitch"><b>X</b> delete pitch</button>
+      <button id="acceptProp"><b>A</b> accept detector's</button>
+      <button id="undo"><b>Z</b> undo</button>
+    </div>
+    <div class="bar">
+      <button id="markStart"><b>S</b> new play</button>
+      <button id="markEnd" disabled><b>E</b> play ends here</button>
+      <button data-kind="inPlay" disabled>1 in play</button>
+      <button data-kind="live" disabled>2 live</button>
+      <button data-kind="walk" disabled>3 walk</button>
+      <button data-kind="unsure" disabled>4 unsure</button>
+      <button id="ok" disabled><b>Enter</b> looks right</button>
+      <button id="del" disabled>Delete play</button>
+    </div>
+  </section>
+  <aside>
+    <div id="summary" class="muted">Pick a clip.</div>
+    <h2>Pitches</h2>
+    <div class="stats" id="pitchStats">–</div>
+    <h2>Plays</h2>
+    <div class="list" id="list"></div>
+    <details open>
+      <summary>Keys</summary>
+      <div class="keys">
+        <div><kbd>Space</kbd> play / pause</div><div><kbd>←</kbd><kbd>→</kbd> ±1 s (<kbd>⇧</kbd> ±5 s)</div>
+        <div><kbd>,</kbd><kbd>.</kbd> one frame (paused)</div><div><kbd>Z</kbd> undo</div>
+        <div><kbd>P</kbd> pitch here</div><div><kbd>W</kbd> warm-up pitch here</div>
+        <div><kbd>X</kbd> delete nearest pitch</div><div><kbd>A</kbd> accept detector's pitch</div>
+        <div><kbd>N</kbd><kbd>⇧N</kbd> next / prev. unchecked detector pitch</div><div><kbd>M</kbd> next missed pitch</div>
+        <div><kbd>S</kbd> new play here</div><div><kbd>E</kbd> selected play ends here</div>
+        <div><kbd>1</kbd>–<kbd>4</kbd> play kind</div><div><kbd>Enter</kbd> play checked</div>
+        <div><kbd>J</kbd><kbd>K</kbd> previous / next play</div><div><kbd>⌫</kbd> delete selected play</div>
+      </div>
+    </details>
+    <details>
+      <summary>What to mark</summary>
+      <div class="muted">
+        <p><b>Pitch</b> = the moment the ball reaches the plate: into the mitt, off the bat, or past the catcher.
+        You'll usually hear it. Press <kbd>P</kbd> on the sound; while the video plays, the time is moved back
+        for your reaction (0.2 s × speed). To fix one, pause on the right frame and press <kbd>P</kbd> again:
+        a pitch within 0.6 s is moved, not doubled. <b>Warm-up</b>: pitches with no batter (between innings).
+        Pickoff throws aren't pitches. Tick <i>Marked every pitch</i> when you've been through the whole clip.</p>
+        <p><b>Play start</b> = bat contact (or the runner breaking, the wild pitch getting away). <b>End</b> = the
+        play is over: ball back to the pitcher or players walking back. <b>In play</b>: ball hit into play, outs
+        included. <b>Live</b>: steal, wild pitch, passed ball, pickoff. <b>Walk</b> and <b>unsure</b>: the
+        director may cut or not. Pitches with no action need no play.</p>
+        <p>Everything saves by itself into <code>Tools/Bench/truth/</code>.</p>
+      </div>
+    </details>
+  </aside>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const videoEl = $("video");
+let video = videoEl;   // the <video> element, or a YouTubePlayer with the same members the page uses
+let src = "files";     // where the video plays from: "files" (saved clip) or "stream" (YouTube)
+
+// ---- YouTube: the clip's window in an embedded player, in clip time (0 = clip0 s into the YouTube video) ----
+let ytApi = null;
+function loadYouTubeApi() {
+  if (!ytApi) ytApi = new Promise(resolve => {
+    window.onYouTubeIframeAPIReady = resolve;
+    const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+  });
+  return ytApi;
+}
+class YouTubePlayer {
+  constructor(host, c) {
+    this.c0 = c.clip0; this.duration = c.duration; this.ready = false; this.rate = 1; this.seekAt = 0; this.seekTo = 0;
+    this.ontimeupdate = null; this.onloadedmetadata = null;
+    host.innerHTML = '<div id="yt"></div><div id="ytcover"></div>';
+    $("ytcover").onclick = () => this.paused ? this.play() : this.pause();
+    loadYouTubeApi().then(() => {
+      this.p = new YT.Player("yt", {
+        videoId: c.youtube,
+        playerVars: { start: Math.floor(this.c0), controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3, origin: location.origin },
+        events: {
+          onReady: () => { this.ready = true; this.p.seekTo(this.c0, true); this.p.pauseVideo(); this.p.setPlaybackRate(this.rate); if (this.onloadedmetadata) this.onloadedmetadata(); },
+          onError: e => status(e.data === 101 || e.data === 150 ? "This video can't be embedded: play it from the saved file" : `YouTube player error ${e.data}`, "warn"),
+        },
+      });
+    });
+    this.timer = setInterval(() => {
+      if (!this.ready) return;
+      if (!this.paused && this.currentTime >= this.duration) this.pause();
+      if (this.ontimeupdate) this.ontimeupdate();
+    }, 100);
+  }
+  get currentTime() {
+    if (!this.ready) return 0;
+    if (Date.now() - this.seekAt < 400) return this.seekTo;  // the player reports the old time for a moment after a seek
+    return Math.min(this.duration, Math.max(0, this.p.getCurrentTime() - this.c0));
+  }
+  set currentTime(t) {
+    if (!this.ready) return;
+    t = Math.min(this.duration, Math.max(0, t));
+    this.seekTo = t; this.seekAt = Date.now(); this.p.seekTo(this.c0 + t, true);
+  }
+  get paused() { if (!this.ready) return true; const st = this.p.getPlayerState(); return st !== 1 && st !== 3; }  // 1 playing, 3 buffering
+  play() { if (this.ready) this.p.playVideo(); }
+  pause() { if (this.ready) this.p.pauseVideo(); }
+  get playbackRate() { return this.rate; }
+  set playbackRate(r) { this.rate = Math.min(2, r); if (this.ready) this.p.setPlaybackRate(this.rate); }  // YouTube goes up to 2x
+  destroy() { clearInterval(this.timer); if (this.p) this.p.destroy(); }
+}
+function usesStream(c) { return src === "stream" || !c.video; }
+function setPlayer(c) {
+  if (video !== videoEl) { video.destroy(); video = videoEl; }
+  if (usesStream(c)) {
+    videoEl.pause(); videoEl.removeAttribute("src"); videoEl.load(); videoEl.hidden = true; $("ytwrap").hidden = false;
+    video = new YouTubePlayer($("ytwrap"), c);
+  } else {
+    $("ytwrap").hidden = true; $("ytwrap").innerHTML = ""; videoEl.hidden = false;
+    videoEl.src = "/video/" + encodeURIComponent(c.name);
+  }
+  video.ontimeupdate = onTime;
+  document.querySelectorAll('[data-rate="3"]').forEach(b => b.disabled = video !== videoEl);
+}
+const colors = { inPlay: "var(--play)", live: "var(--live)", walk: "var(--neutral)", unsure: "var(--neutral)" };
+const REACTION = 0.2;   // seconds of reaction time taken off a pitch marked while the video plays
+const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
+const MOVE = 0.6;       // pressing P within this of a pitch moves it instead of adding one
+let clips = [], clip = null;      // clip = the entry from clips.tsv
+let truth = null, proposals = [], sel = -1;
+let hasDetector = false, dirty = false, saving = false, saveTimer = null, undoStack = [];
+
+function tc(t) { if (!isFinite(t)) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; }
+function r1(t) { return Math.round(t * 10) / 10; }
+function r2(t) { return Math.round(t * 100) / 100; }
+function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 1400); }
+function status(msg, cls = "muted") { $("status").className = "status " + cls; $("status").textContent = msg; }
+
+// ---- clips and loading ----
+async function loadClips() {
+  const r = await fetch("/api/clips").then(r => r.json());
+  clips = r.clips;
+  src = localStorage.getItem("label.src") || r.source || "files";
+  $("src").value = src;
+  const sel = $("clip"); sel.innerHTML = "";
+  for (const c of clips) {
+    const o = document.createElement("option");
+    o.value = c.name; o.disabled = false;
+    o.textContent = optionText(c);
+    sel.appendChild(o);
+  }
+  const last = localStorage.getItem("label.clip");
+  const first = clips.find(c => c.name === last) || clips[0];
+  sel.value = first.name;
+  await openClip(first.name);
+}
+function optionText(c) {
+  const t = c.truth;
+  const plays = !t ? "no plays yet" : `${t.plays} plays` + (t.complete ? " ✓" : t.toCheck ? `, ${t.toCheck} to check` : "");
+  const pitches = !t || !t.pitches ? "no pitches yet" : `${t.pitches} pitches` + (t.pitchesComplete ? " ✓" : "");
+  return `${c.name}${c.video ? "" : " · YouTube only"} · ${plays} · ${pitches} — ${c.camera}`;
+}
+async function openClip(name) {
+  await flush();
+  const r = await fetch("/api/clip/" + encodeURIComponent(name)).then(r => r.json());
+  clip = clips.find(c => c.name === name);
+  truth = r.truth; proposals = (r.proposals && r.proposals.pitches || []).map(p => p.t).sort((a, b) => a - b);
+  sel = -1; undoStack = []; dirty = false;
+  localStorage.setItem("label.clip", name);
+  setPlayer(clip);
+  const rate = +(localStorage.getItem("label.rate") || 2);
+  video.onloadedmetadata = () => {
+    video.playbackRate = rate; markRate(video.playbackRate);
+    const pos = +(localStorage.getItem("label.pos." + name) || 0);
+    if (pos > 0 && pos < video.duration) video.currentTime = pos;
+    render();
+  };
+  status(r.isDraft ? "Draft from the director's last bench run: plays to check" : r.saved ? "Loaded" : "New: nothing saved yet",
+         r.isDraft ? "warn" : "muted");
+  if (usesStream(clip) && !clip.exact)
+    status(`Playing from YouTube, but where this saved clip starts on YouTube isn't measured yet (python3 Tools/Bench/align.py ${name}): times may be off by a few seconds. Use the saved file to label.`, "warn");
+  hasDetector = !!r.proposals;
+  render();
+}
+$("clip").onchange = e => { openClip(e.target.value); e.target.blur(); };
+$("src").onchange = e => {
+  src = e.target.value; localStorage.setItem("label.src", src); e.target.blur();
+  if (clip) { localStorage.setItem("label.pos." + clip.name, video.currentTime); openClip(clip.name); }
+};
+
+// ---- saving: automatic, a moment after each change ----
+function touch() { render(); scheduleSave(); }
+function scheduleSave() {
+  dirty = true;
+  clearTimeout(saveTimer); saveTimer = setTimeout(save, 600);
+  status("Saving…");
+}
+function snapshot() { undoStack.push(JSON.stringify(truth)); if (undoStack.length > 100) undoStack.shift(); }
+async function save() {
+  saveTimer = null;
+  if (!truth || !dirty) return;
+  if (saving) { saveTimer = setTimeout(save, 200); return; }
+  saving = true; dirty = false; let failed = false;
+  const body = JSON.stringify(truth);
+  try {
+    const res = await fetch("/api/truth/" + encodeURIComponent(truth.clip), { method: "PUT", body, headers: { "Content-Type": "application/json" } });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.status);
+    status(`Saved ${r.saved} · Tools/Bench/truth/${truth.clip}.json`, "ok");
+    const c = clips.find(c => c.name === truth.clip);
+    if (c) { c.truth = r.summary; const o = [...$("clip").options].find(o => o.value === c.name); if (o) o.textContent = optionText(c); }
+  } catch (err) {
+    dirty = true; failed = true;
+    status(`Not saved (${err.message}). Is the labeller still running in Terminal? Retrying…`, "warn");
+  } finally {
+    saving = false;
+    if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(save, failed ? 3000 : 300); }
+  }
+}
+async function flush() {
+  clearTimeout(saveTimer); saveTimer = null;
+  while (saving) await new Promise(r => setTimeout(r, 50));
+  if (dirty) await save();
+}
+window.addEventListener("pagehide", () => {
+  if (dirty && truth) fetch("/api/truth/" + encodeURIComponent(truth.clip), { method: "PUT", body: JSON.stringify(truth), keepalive: true });
+});
+window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } };
+
+// ---- pitches ----
+function pitches() { return truth ? truth.pitches : []; }
+// Pairs marked pitches (and warm-ups) with the detector's, nearest first within MATCH.
+function match() {
+  const marked = pitches().map((p, i) => ({ t: p.t, i, kind: p.kind || "pitch" }));
+  const pairs = [];
+  for (const m of marked) for (let j = 0; j < proposals.length; j++) {
+    const d = Math.abs(proposals[j] - m.t);
+    if (d <= MATCH) pairs.push({ d, i: m.i, j });
+  }
+  pairs.sort((a, b) => a.d - b.d);
+  const mi = new Map(), pj = new Map();
+  for (const p of pairs) if (!mi.has(p.i) && !pj.has(p.j)) { mi.set(p.i, p.j); pj.set(p.j, p.i); }
+  return { mi, pj };
+}
+function markPitch(kind) {
+  if (!truth) return;
+  const t = r2(Math.max(0, video.currentTime - (video.paused ? 0 : REACTION * video.playbackRate)));
+  snapshot();
+  const near = nearestPitch(t, MOVE);
+  if (near >= 0) { truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}) }; toast(`Pitch moved to ${tc(t)}`); }
+  else { truth.pitches.push({ t, ...(kind === "warmup" ? { kind } : {}) }); toast(kind === "warmup" ? `Warm-up at ${tc(t)}` : `Pitch at ${tc(t)}`); }
+  truth.pitches.sort((a, b) => a.t - b.t);
+  touch();
+}
+function nearestPitch(t, within) {
+  let best = -1, bd = within;
+  pitches().forEach((p, i) => { const d = Math.abs(p.t - t); if (d <= bd) { bd = d; best = i; } });
+  return best;
+}
+function deletePitch() {
+  const i = nearestPitch(video.currentTime, 1.0);
+  if (i < 0) return toast("No pitch within 1 s");
+  snapshot(); const p = truth.pitches.splice(i, 1)[0]; toast(`Deleted pitch at ${tc(p.t)}`); touch();
+}
+function acceptProposal() {
+  let best = -1, bd = 1.0;
+  const { pj } = match();
+  proposals.forEach((t, j) => { const d = Math.abs(t - video.currentTime); if (!pj.has(j) && d <= bd) { bd = d; best = j; } });
+  if (best < 0) return toast("No unchecked detector pitch within 1 s");
+  snapshot(); truth.pitches.push({ t: r2(proposals[best]), from: "detector" });
+  truth.pitches.sort((a, b) => a.t - b.t); toast(`Accepted ${tc(proposals[best])}`); touch();
+}
+function jumpProposal(dir) {
+  const { pj } = match(), now = video.currentTime;
+  const open = proposals.map((t, j) => ({ t, j })).filter(p => !pj.has(p.j));
+  // Jump so the pitch comes 2 s into the view; "here" is the pitch itself, not the jump point.
+  const ahead = dir > 0 ? open.find(p => p.t - 2 > now + 0.3) : [...open].reverse().find(p => p.t - 2 < now - 0.3);
+  if (!ahead) return toast(dir > 0 ? "No more unchecked detector pitches ahead" : "None before this");
+  video.currentTime = Math.max(0, ahead.t - 2); video.play();
+}
+function jumpMissed() {
+  const { mi } = match(), now = video.currentTime;
+  const next = pitches().map((p, i) => ({ t: p.t, i, kind: p.kind })).find(p => p.kind !== "warmup" && !mi.has(p.i) && p.t - 2 > now + 0.3);
+  if (!next) return toast("No more missed pitches ahead");
+  video.currentTime = Math.max(0, next.t - 2); video.play();
+}
+function undo() {
+  if (!undoStack.length) return toast("Nothing to undo");
+  truth = JSON.parse(undoStack.pop()); sel = -1; toast("Undone"); touch();
+}
+
+// ---- plays ----
+function sortPlays() { const cur = truth.plays[sel]; truth.plays.sort((a, b) => a.start - b.start); sel = cur ? truth.plays.indexOf(cur) : -1; }
+function newPlay() {
+  if (!truth) return; snapshot();
+  const t = r1(video.currentTime);
+  truth.plays.push({ start: t, end: r1(Math.min(t + 10, video.duration || t + 10)), kind: "inPlay" });
+  sel = truth.plays.length - 1; touch();
+}
+function endHere() { if (sel < 0) return; snapshot(); const p = truth.plays[sel]; p.end = Math.max(r1(video.currentTime), p.start + 0.5); touch(); }
+function kind(k) { if (sel < 0) return; snapshot(); truth.plays[sel].kind = k; touch(); }
+function ok() { if (sel < 0) return; snapshot(); delete truth.plays[sel].checked; touch(); }
+function del() { if (sel < 0) return; snapshot(); truth.plays.splice(sel, 1); sel = -1; touch(); }
+function step(d) {
+  if (!truth || !truth.plays.length) return;
+  sel = Math.min(truth.plays.length - 1, Math.max(0, sel + d));
+  video.currentTime = Math.max(0, truth.plays[sel].start - 3); render();
+}
+
+// ---- drawing ----
+function render() {
+  if (!truth) return;
+  sortPlays();
+  const list = $("list"); list.innerHTML = "";
+  truth.plays.forEach((p, i) => {
+    const el = document.createElement("div");
+    el.className = `play k-${p.kind}` + (i === sel ? " sel" : "") + (p.checked === false ? " todo" : "");
+    el.innerHTML = `<div class="top"><span>${tc(p.start)} → ${tc(p.end)}</span>
+      <span class="kind">${p.kind}${p.checked === false ? " · to check" : ""}</span></div>`;
+    const note = document.createElement("input");
+    note.placeholder = "note (optional)"; note.value = p.note || "";
+    note.onclick = e => e.stopPropagation();
+    note.oninput = () => { p.note = note.value || undefined; scheduleSave(); };
+    el.appendChild(note);
+    el.onclick = () => { sel = i; video.currentTime = Math.max(0, p.start - 3); render(); };
+    list.appendChild(el);
+  });
+  if (!truth.plays.length) list.innerHTML = `<div class="muted">No plays yet: <kbd>S</kbd> at bat contact.</div>`;
+  const todo = truth.plays.filter(p => p.checked === false).length;
+  $("summary").innerHTML = `<b>${truth.clip}</b> · ${clip ? clip.camera : ""}<br>${truth.plays.length} play${truth.plays.length === 1 ? "" : "s"}`
+    + (todo ? ` · <span class="warn">${todo} to check</span>` : "");
+  $("complete").checked = !!truth.complete;
+  $("pitchesComplete").checked = !!truth.pitchesComplete;
+  const has = sel >= 0;
+  ["markEnd", "ok", "del"].forEach(id => $(id).disabled = !has);
+  document.querySelectorAll("[data-kind]").forEach(b => { b.disabled = !has; b.classList.toggle("on", has && truth.plays[sel].kind === b.dataset.kind); });
+  renderPitchStats();
+  drawTimeline();
+}
+function renderPitchStats() {
+  const ps = pitches(), real = ps.filter(p => (p.kind || "pitch") === "pitch");
+  const warm = ps.length - real.length;
+  let html = `<b>${real.length}</b> marked` + (warm ? `, ${warm} warm-up` : "") + (truth.pitchesComplete ? " · all ✓" : "");
+  if (!hasDetector) {
+    html += `<br><span class="muted">No detector run for this clip yet (Tools/Bench/pitches.py).</span>`;
+  } else {
+    const { mi, pj } = match();
+    const found = real.filter(p => mi.has(ps.indexOf(p))).length;
+    const extra = proposals.filter((t, j) => !pj.has(j)).length;
+    const offs = [...mi].filter(([i]) => (ps[i].kind || "pitch") === "pitch" && ps[i].from !== "detector").map(([i, j]) => proposals[j] - ps[i].t).sort((a, b) => a - b);
+    const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
+    html += `<br>Detector: <b>${proposals.length}</b> proposed`;
+    if (real.length) html += ` · found <b>${found}</b> of ${real.length} (${Math.round(100 * found / real.length)}%)`;
+    html += truth.pitchesComplete ? ` · <span class="${extra ? "warn" : ""}">${extra} extra</span>` : ` · ${extra} not checked yet`;
+    if (med !== null) html += `<br><span class="muted">timing: median ${med >= 0 ? "+" : ""}${med.toFixed(2)} s from yours</span>`;
+  }
+  $("pitchStats").innerHTML = html;
+}
+function drawTimeline() {
+  const tl = $("timeline"), d = video.duration;
+  tl.querySelectorAll(".seg, .tick").forEach(e => e.remove());
+  if (!isFinite(d) || !truth) return;
+  const add = (cls, t, extraStyle) => { const s = document.createElement("div"); s.className = cls; s.style.left = (100 * t / d) + "%"; if (extraStyle) Object.assign(s.style, extraStyle); tl.appendChild(s); };
+  for (const p of truth.plays) add("seg", p.start, { width: Math.max(0.4, 100 * (p.end - p.start) / d) + "%", background: p.checked === false ? "var(--todo)" : colors[p.kind] });
+  const { mi, pj } = match();
+  pitches().forEach((p, i) => add("tick " + (p.kind === "warmup" ? "warmup" : hasDetector && !mi.has(i) ? "miss" : "human"), p.t));
+  proposals.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t));
+}
+
+// ---- controls ----
+function markRate(rate) { document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", +x.dataset.rate === rate)); }
+function setRate(rate) {
+  if (video !== videoEl && rate > 2) { toast("YouTube plays at most 2×"); rate = 2; }
+  video.playbackRate = rate; localStorage.setItem("label.rate", rate); markRate(rate);
+}
+$("markPitch").onclick = () => markPitch("pitch"); $("markWarmup").onclick = () => markPitch("warmup");
+$("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = undo;
+$("markStart").onclick = newPlay; $("markEnd").onclick = endHere; $("ok").onclick = ok; $("del").onclick = del;
+$("complete").onchange = e => { snapshot(); truth.complete = e.target.checked; e.target.blur(); touch(); };
+$("pitchesComplete").onchange = e => { snapshot(); truth.pitchesComplete = e.target.checked; e.target.blur(); touch(); };
+document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => kind(b.dataset.kind));
+document.querySelectorAll("[data-seek]").forEach(b => b.onclick = () => video.currentTime += +b.dataset.seek);
+document.querySelectorAll("[data-rate]").forEach(b => b.onclick = () => setRate(+b.dataset.rate));
+document.querySelectorAll("button").forEach(b => b.addEventListener("mouseup", () => b.blur()));
+$("timeline").onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  if (isFinite(video.duration)) video.currentTime = video.duration * (e.clientX - r.left) / r.width;
+};
+let lastPosSave = 0;
+function onTime() {
+  $("now").textContent = tc(video.currentTime);
+  if (isFinite(video.duration)) $("head").style.left = (100 * video.currentTime / video.duration) + "%";
+  if (clip && Date.now() - lastPosSave > 2000) { localStorage.setItem("label.pos." + clip.name, video.currentTime); lastPosSave = Date.now(); }
+}
+videoEl.ontimeupdate = onTime;
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "text" || e.target.tagName === "SELECT") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); } return; }
+  const k = e.key, frame = 1 / ((clip && clip.fps) || 30);
+  const keys = {
+    " ": () => video.paused ? video.play() : video.pause(),
+    ArrowLeft: () => video.currentTime -= e.shiftKey ? 5 : 1,
+    ArrowRight: () => video.currentTime += e.shiftKey ? 5 : 1,
+    ",": () => { video.pause(); video.currentTime -= frame; },
+    ".": () => { video.pause(); video.currentTime += frame; },
+    p: () => markPitch("pitch"), w: () => markPitch("warmup"), x: deletePitch, a: acceptProposal,
+    n: () => jumpProposal(e.shiftKey ? -1 : 1), m: jumpMissed, z: undo,
+    s: newPlay, e: endHere, Enter: ok, j: () => step(-1), k: () => step(1), Backspace: del, Delete: del,
+    1: () => kind("inPlay"), 2: () => kind("live"), 3: () => kind("walk"), 4: () => kind("unsure"),
+  };
+  const f = keys[k.length === 1 ? k.toLowerCase() : k];
+  if (f) { e.preventDefault(); e.stopPropagation(); f(); }
+}, true);  // capture: before the video's own keyboard shortcuts
+loadClips().catch(err => { $("summary").innerHTML = `<span class="warn">Can't reach the labeller (${err.message}). Start it with Tools/Bench/Label.command.</span>`; });
+</script>
+</body>
+</html>

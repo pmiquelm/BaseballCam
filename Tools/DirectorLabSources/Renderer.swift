@@ -228,6 +228,7 @@ final class AudioPassthrough {
             let nextStart = i + 1 < sorted.count ? sorted[i + 1].start : Double.infinity
             if nextStart <= start { continue }
             if let end, segment.start >= end { break }
+            if StreamWindow.parse(segment.url) != nil { continue }  // streamed video: rendered without sound
             let asset = AVURLAsset(url: segment.url)
             guard let track = try await asset.loadTracks(withMediaType: .audio).first else { continue }
             if hint == nil { hint = try await track.load(.formatDescriptions).first }

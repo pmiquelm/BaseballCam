@@ -1,0 +1,35 @@
+# The test set: 10-minute clips of public YouTube games. Clip time 0 = <start> in the YouTube video (to the
+# keyframe for the first ten clips, which can begin up to a few seconds earlier: see clip0.tsv).
+# Clips stream from YouTube (BENCH_SOURCE=stream) or are saved outside the repo in ~/DirectorLab/videos/clips/<name>.mp4
+# (Tools/Bench/fetch.sh). See README.md, 'Files or streams'.
+# name	youtube	start	duration	format	camera
+SDBM	SDBMQAUSGys	497	600	1080p	Night under lights, low behind the backstop. No sound: the YouTube upload is silent
+keR0	keR0cS2m9LA	900	600	1080p60	Day, high and far back, pre-game crew and cutaways
+Tke	TkeUMDakwx8	600	600	720p50	Wide angle clamped right behind the umpire
+edR	edRaHp1Kv2U	1400	600	720p	Fixed fisheye security camera, high
+QmSA	QmSAwPEseaE	900	600	2160p	4K fixed wide camera behind the backstop, day, slightly raised
+tgW7	tgW7YjmGhSc	1500	600	1080p	Adult league, fixed camera raised behind the backstop, through a window edge, day
+yfhH	yf-hHTYHRks	2100	600	2160p	Adult MSBL 30+, Detroit: raised fixed camera behind the backstop, day
+NwEP	NwEPB0ulI-I	2100	600	2160p	Adult MSBL, Detroit: fixed camera filming through the backstop fence (wire in front of the lens)
+h3fV	h3fVm-UKoE8	2100	600	1080p60	Adult over-35 league: low camera right behind the plate
+I63g	I63g9oGAelo	3300	600	1080p	Adult MSBL Caribbean: behind the netting, night under lights
+TE6G	TE6GoqVGAh4	1800	600	1080p	High school, Scripps Ranch @ Maranatha: fixed centre-field camera looking in at the pitcher and plate, day, crowd behind the backstop, field sound (mitt pops audible)
+O-DZ	O-DZxQQsoAc	2000	600	1080p	Youth 11U, Virginia Elite Spartans: fixed zoomed centre-field camera looking in at pitcher, batter and catcher, day, quiet field, mitt pops and voices audible
+Asx1	Asx1nH_NZqo	2100	600	1080p60	Youth 10U, Cal Ripken tournament (Wrigley replica field): fixed zoomed centre-field camera looking in, base umpire often in frame, day, quiet field, faint mitt pops over steady background hiss
+zRQc	zRQcZ6mCxDc	2400	600	1080p	Youth 11U travel ball (Reds Nike RBI vs Indiana Bulls): wide-angle camera low behind the plate, turf infield, big sky in frame, umpire often blocks the catcher, day, quiet field, mitt pops clear
+SRtA	SRtAIQ4QCJc	1100	600	1080p	High school varsity, Wharton @ Palacios (Texas): fixed wide camera low in foul territory beside the dugout, side-on view across the infield, players small, night under lights in thick fog, crowd and field sound
+7pFP	7pFPrsteaFM	2400	600	720p	High school, Johnstown vs McCort at Point Stadium: fixed camera high in the grandstand behind the plate, through the safety net, turf, overcast with rain, quiet sound with mitt pops
+ayNC	ayNCdRWc_uo	2000	600	1080p	Youth 10U, Carolina Sun Devils: wide action cam at ground level behind the plate, tilted horizon, all-dirt infield, umpire and catcher close, big sky, day, quiet field, mitt pops and voices audible
+bbb0	bbb0NVMYxCw	1800	600	1080p	High school JV, Ascension Christian vs St Michaels: fixed low camera beside the first-base line, side-on to the pitcher, plate out of frame, first-base coach in the foreground, day, quiet field, mitt pops and voices audible
+odUk	odUkZfXcCd4	3300	600	1080p	High school city championship, South Lake vs Lakeview: fixed fisheye camera on the third-base dugout rail, side-on across the infield, padded rail in the foreground, overcast day in a city stadium, wind noise with faint mitt pops
+dpec	dpecNOay1Ec	3900	600	1080p	Youth 11U travel ball (Reds Nike RBI vs Cincy Zips): fixed camera behind the first-base fence, side-on to the mound, turf, vignetted corners, dusk, quiet field, mitt pops and voices clear
+xgf2	xgf2WC4JhGQ	3400	600	1080p	Adult MSBL, South Jersey (Cheltenham vs Elk Rays): fixed wide camera raised behind the backstop, tilted about 15 degrees, day, quiet field, mitt pops audible
+tyPi	tyPicR7qjts	6900	600	1080p	Adult sandlot game, Valley Kings vs Venice Mariners (Glendale): fixed low camera in a dugout filming through the chain-link fence (out-of-focus wire across the frame), side-on to the pitcher, day, field sound with mitt pops but the audio drops to digital silence for about a third of the window
+a3H4	a3H4fIdAotU	3170	600	1080p	American Legion senior (19U), Hamburg vs Greece, NY: fixed camera high behind the backstop, red turf foul ground, static score overlay at the top, overcast day, mitt pops clear but the audio drops to digital silence for about 90 s (around clip 420-510 s)
+vlEM	vlEMNjm-M-w	2400	600	720p	Youth 12U, Viera Hawks at Cooperstown Dreams Park: fixed camera raised behind the first-base dugout, looking across the infield, dugout roof edge in the corner, evening, quiet field, mitt pops and chatter audible
+EHYt	EHYtKeGE2-c	2400	600	1080p60	High school freshman, Brecksville-Broadview Heights vs Nordonia: wide low camera right behind the umpire through the backstop fence (blurred post at the left edge), day, steady wind noise with occasional mitt pops
+pitv	pitvR8N_8JA	2000	600	1080p	Youth 12U travel league, Fort Myers Force vs Cape Select (Babcock Ranch): fixed camera low behind the backstop, night under lights, turf; a translucent score card covers the frame during the inning break (about clip 200-270 s); quiet field, mitt pops audible
+S3Cg	S3Cg6SLgQnM	2000	600	1080p60	Youth 12U Cal Ripken, East Lake (Florida): fixed wide camera low behind the backstop, slightly toward first base, night under lights, static logo overlays in the lower corners, steady background noise with some mitt pops
+2nCP	2nCPttu7ApY	2400	600	1080p60	Youth 10U, Beast Black vs HCYP Raiders (Sports at the Beach, Delaware): fixed zoomed centre-field camera looking in, evening low sun, spectators behind the backstop, quiet field, mitt pops audible
+zpsm	zpsmNMpMq6A	2400	600	1080p	Youth travel ball (1 Nov 2026 tournament): fixed wide camera raised behind the backstop, turf field with long side fences, low autumn sun, quiet field, mitt pops audible
+eXqu	eXqudIVEtkc	2400	600	1080p	High school varsity (WTHS live stream): fixed camera raised on the first-base side behind the netting, a net pole splits the frame, side-on to the mound, plate out of frame, day; noise-gated audio (drops to silence between sounds) with mitt pops and voices, brief bump at clip ~29 s
