@@ -93,6 +93,19 @@ def clips():
     return out
 
 
+def split():
+    """name -> "tune" or "test", from split.tsv (clips not listed: "tune")."""
+    out = {}
+    path = os.path.join(BENCH, "split.tsv")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            if line.strip() and not line.startswith("#"):
+                f = line.rstrip("\n").split("\t")
+                if len(f) >= 2:
+                    out[f[0]] = f[1]
+    return {c["name"]: out.get(c["name"], "tune") for c in clips()}
+
+
 def clip(name):
     for c in clips():
         if c["name"] == name:

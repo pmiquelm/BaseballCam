@@ -1,0 +1,33 @@
+# Which clips tune the detectors and which are held out to test them. Look at test clips only to report
+# results, never while tuning. Each camera type in the set has one test clip, and no channel is in both halves.
+# name	set	camera kind
+SDBM	test	night, low behind the backstop, no sound
+edR	test	high fisheye security camera
+I63g	test	night, behind the netting
+O-DZ	test	centre field (youth)
+bbb0	test	side-on from the first-base line
+odUk	test	fisheye on the third-base dugout
+S3Cg	test	night, low behind the backstop (youth)
+xgf2	test	raised behind the backstop, tilted
+7pFP	test	high in the grandstand through the net
+EHYt	test	low behind the umpire, through the fence
+keR0	tune
+Tke	tune
+QmSA	tune
+tgW7	tune
+yfhH	tune
+NwEP	tune
+h3fV	tune
+TE6G	tune
+Asx1	tune
+2nCP	tune
+zRQc	tune
+dpec	tune
+SRtA	tune
+ayNC	tune
+vlEM	tune
+tyPi	tune
+a3H4	tune
+pitv	tune
+zpsm	tune
+eXqu	tune

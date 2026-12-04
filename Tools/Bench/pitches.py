@@ -371,11 +371,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clips", nargs="*")
     ap.add_argument("--signal", default="both", choices=("audio", "setup", "mound", "both"))
-    ap.add_argument("--holdout", nargs="*", default=[])
+    ap.add_argument("--holdout", nargs="*", default=None,
+                    help="clips reported apart as held out (default: the test clips in split.tsv)")
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
     ap.add_argument("--source", choices=bench.SOURCES, default=None)
     a = ap.parse_args()
     src = bench.source(a.source)
+    if a.holdout is None:
+        a.holdout = [n for n, kind in bench.split().items() if kind == "test"]
     names = a.clips or clips()
     os.makedirs(OUT_DIR, exist_ok=True)
     print("%-6s %-5s %-5s %6s %5s %6s %5s %6s %6s %9s" % ("clip", "sound", "setup", "marked", "found", "missed",
