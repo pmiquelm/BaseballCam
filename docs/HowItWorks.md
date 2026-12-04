@@ -186,7 +186,7 @@ BaseballCam/
   Shared/     CameraRole, SwitchLog (file formats), Radar, SmartCoach, SpeedBadge, ScoreBug (the graphic)
   UI/         SwiftUI screens
 Tools/
-  DirectorLabSources/  Mac tool that runs the same analyzer + director over video files
+  DirectorLabSources/  Mac tool that runs the same analyzer + director over video files or YouTube streams
 ```
 
 ---
@@ -1426,7 +1426,7 @@ runs on the phone.
 
 [AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
 videos, and what each change did to the results. The test bench ([Tools/Bench](../Tools/Bench/README.md)) scores
-every version of the code against ground truth on ten clips; [TestResults.md](TestResults.md) has the scores, and CI
+every version of the code against ground truth on 30 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
 fails a pull request that changes `BaseballCam/Director/` without a recorded run.
 
 - **`score`** compares a run's cuts with a clip's ground truth (`Tools/Bench/truth/<clip>.json`): plays caught and
@@ -1476,6 +1476,89 @@ fails a pull request that changes `BaseballCam/Director/` without a recorded run
   situations, at 1080p and 720p, as PNGs, after checking it decodes the JSON PitchTracker sends. CI runs it on every
   build and keeps the PNGs as the `scorebug-samples-<run>` artifact, so a change to the graphic can be looked at
   without a phone.
+
+### 13.1 Where the video comes from: four ways in
+
+`analyze`, `detect` and `export` read their picture through one interface (`FrameSource`: "give me the next frame
+and its time"), so the detection and the director never know where the frames came from. There are four ways in:
+
+| Input | Example | How it's read | Saved to disk |
+| --- | --- | --- | --- |
+| **A video file** | `analyze game.mp4` | AVFoundation decodes it (`AVAssetReader`) | the file is already there |
+| **A recording from the app** | `analyze <recording folder>` | `wide.mov` and the real `tele.mov`; `session.json` gives the lens ratio and the settings the game was recorded with | the folder is already there |
+| **A YouTube link** | `analyze "https://youtu.be/…" --start 900 --duration 600` | yt-dlp downloads the video once (up to 1080p) into `~/Movies/DirectorLab/`, then it's read as a file | yes, the whole video |
+| **A YouTube stream window** | `analyze "https://…googlevideo.com/…#t=895,1495"` | ffmpeg reads just that window from YouTube and pipes raw frames in (`StreamSource.swift`) | nothing |
+
+The first two are how real games get analysed. The last two are for testing on other people's games, which is
+how the test bench (13.2) gets its clips.
+
+**How streaming works.** A stream window is a direct video link from YouTube with `#t=from,to` on the end (the
+web's own way to name part of a video). You don't build these by hand: `Tools/Bench/bench.py media <clip> video
+--source stream` asks yt-dlp for the link (`yt-dlp -g`) and adds the window. `StreamPipe` then runs:
+
+```
+ffmpeg -reconnect 1 -readrate 1 -ss <from> -t <length> -i <link>
+       -vf "showinfo,scale=…,format=nv12" -f rawvideo -
+```
+
+and turns each block of bytes into a `CVPixelBuffer` in the same NV12 format the phone's camera gives (1.2). The
+details that matter:
+
+- **Read at playback speed** (`-readrate 1`). To YouTube it looks like someone watching the video, not a download.
+  A 10-minute clip takes 10 minutes at least (the analysis is slower than that on this Mac anyway).
+  `STREAM_READRATE` changes it; the bench reads sound-only streams at 4×.
+- **Each frame keeps its own time.** ffmpeg's `showinfo` filter prints every frame's timestamp, and `StreamPipe`
+  uses it instead of counting frames, so a dropped or repeated frame doesn't shift everything after it. Tested
+  against the same 30 s as a file: the same 300 frames at the same times (the first one aside).
+- **Not bit-identical to a file.** ffmpeg and AVFoundation decode slightly differently, so people counts agree on
+  about 75% of frames between the two. A ledger row run from streams says `[streamed]` (13.2).
+- **The sound isn't copied into rendered videos** from a stream window (`export` renders the picture only).
+- **YouTube can refuse.** Asking for a link sometimes needs a signed-in session ("confirm you're not a bot").
+  Cookies come from `~/DirectorLab/yt-cookies.txt`; the most durable ones come from a Chrome profile used for
+  nothing else, so the browser never replaces them. Links last about six hours and are cached until then.
+
+### 13.2 The test bench: saved clips or streams, one switch
+
+The bench (`Tools/Bench`) runs the director over 30 ten-minute clips of real games found on YouTube (20 to tune,
+10 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
+reads its clips through `bench.py`, so where they come from is one setting:
+
+```
+BENCH_SOURCE=files    (default) the clips saved in ~/DirectorLab/videos/clips by fetch.sh
+BENCH_SOURCE=stream   each clip's window streamed from YouTube; nothing saved
+```
+
+(`run.sh`, `pitches.py` and `align.py` also take `--source files|stream`, and the labeller has a *Play from*
+menu.)
+
+What makes the switch safe is a shared **time base**. Ground truth, analyses and pitch times are all in clip time,
+and clip time 0 is a fixed point in the YouTube video (`clip0`). Clips saved by today's `fetch.sh` are cut exactly
+there. The first ten were saved by an older version that cut at the nearest earlier keyframe, up to 10 s early.
+`align.py` measured where each one really starts, by matching where the picture changes in the saved file against
+the stream frame by frame (`clip0.tsv`). A label made on the saved file therefore lands on the same moment when the
+clip is streamed.
+
+Each tool, from files or a stream:
+
+| Tool | What it does |
+| --- | --- |
+| `run.sh` | runs `directorlab analyze` on every clip, scores it, records the row in [TestResults.md](TestResults.md) |
+| `pitches.py` | finds pitches (below) and writes proposals for the labeller |
+| `Label.command` | the labelling page: a saved clip plays in a normal video player, a streamed one in an embedded YouTube player behind the same keys |
+| `check_clip.sh` | vets a candidate clip by streaming it: camera cuts, field sound, stills |
+| `fetch.sh` | saves a clip exactly at `clip0`, for when working offline or at 3× speed in the labeller is worth the disk space |
+
+**Finding pitches** (`pitches.py`, a prototype on the Mac, not in the app yet). It looks for the moment the ball
+reaches the plate, from up to three signals:
+
+- **Sound**: a sharp onset in the 1–6 kHz band (the mitt pop or the bat).
+- **Set-up**: the batter and catcher break their set-up stance, from `analysis.jsonl`.
+- **Mound**: the area around the pitcher goes still and then moves sharply. The motion peaks within about 0.1 s of
+  the ball reaching the plate.
+
+By default it combines them: a delivery seen at the mound with a sound within 0.35 s is a confident pitch, timed
+by the sound. It's scored like the labeller (paired within 0.5 s; late and early counted separately, since early
+is worse) and not tuned yet: that needs pitch labels.
 
 ---
 

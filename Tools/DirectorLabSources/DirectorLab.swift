@@ -24,6 +24,8 @@ USAGE
       Use a single-camera video: not a stream the app already switched between cameras.
       If YouTube says "confirm you're not a bot", add --cookies-from-browser safari
       (or chrome, firefox) to use the sign-in from that browser.
+      A stream window (a direct link ending in #t=<from>,<to>, from Tools/Bench/bench.py media)
+      is read straight from YouTube at playback speed through ffmpeg; nothing is saved.
 
   directorlab score <run-folder | switches.json> --truth <Tools/Bench/truth/clip.json> [--json <out.json>]
       Compares the director's cuts with a clip's ground truth: plays caught and missed, false
