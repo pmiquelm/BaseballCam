@@ -78,8 +78,8 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    screen. You get one file (`wide.mov` or `tele.mov`), roughly half the storage and less heat, and the best format one
    camera can sustain. There's no switching, and the director's analysis is off. The stream and the pitch-speed graphic
    work the same. *Both* brings back two cameras with auto switching. It can't be changed while recording or streaming.
-5. **Go live**: first sign in with Google in **Settings › YouTube live** (the stream key then comes from your
-   channel, and each game gets its own video: see [Game titles on YouTube](#game-titles-on-youtube)), or paste a
+5. **Go live**: first sign in with Google in **Settings › YouTube live** (the phone then gets its own stream key on your
+   channel by itself, and each game gets its own video: see [Game titles on YouTube](#game-titles-on-youtube)), or paste a
    *Stream URL* and *Stream key* from YouTube Studio › Go Live › Stream there instead.
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
@@ -208,13 +208,18 @@ YouTube Studio (so you can share the links days before), or let the app make one
   game's. A new video is created on YouTube when you arm; changing the schedule replaces it, cancelling deletes it.
 - **Picking a game** ties that video to the phone's stream key, turns its auto-start on and auto-stop off, and
   unties any other upcoming game from the key, so YouTube can't start game 2 of a double-header instead of game 1.
+  If another phone is already streaming to that game, it says so and doesn't start.
   The app never deletes a video you made in YouTube Studio.
 - **End stream** ends the YouTube video. YouTube's own auto-stop is left off on purpose: it would end the video
   if the connection dropped for a moment, and the rest of the game would go nowhere. If the app is killed
   mid-game, end it in YouTube Studio.
 - Privacy (public, unlisted or private) and a description for every game are in **Settings › YouTube live**.
-- **The stream key is automatic.** Signed in, the stream goes to the channel's *Default stream key*; the
-  **Stream key** picker in Settings can choose another of that channel's keys. After signing in with another
+- **The stream key is automatic, one per phone.** Signed in, each phone makes its own key on the channel
+  (*BaseballCam · iPhone · 3F2A9C* in YouTube Studio) and streams there. So several phones, say one per team on
+  different fields, can be live on the same channel at once: each just picks its own game under **Go live**, and
+  nobody copies keys. Deleting and reinstalling the app makes a new key; the old one can be deleted in YouTube Studio.
+  The **Stream key** picker in Settings can choose one of the channel's other keys by hand instead (*Automatic*
+  goes back). After signing in with another
   account, the old channel's key is replaced by the new channel's default, and signing out clears it, so the app
   can never stream to a channel you're no longer signed in to. Before every game the key is checked against the
   signed-in channel again.

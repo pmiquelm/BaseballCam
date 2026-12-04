@@ -1,6 +1,7 @@
 import CoreBluetooth
 import CoreMedia
 import Foundation
+import UIKit
 
 struct RadarInitWrite: Codable, Equatable, Identifiable {
     var id = UUID()
@@ -171,6 +172,11 @@ final class RadarManager: NSObject, ObservableObject {
     private var smartCoachAds: [UUID: SmartCoach.Advertisement] = [:]
     /// Scanning in the background for this radar, to reconnect when it's seen.
     private var searchingFor: UUID?
+    /// Connect to the saved Smart Coach even while it says "in use by another phone". That flag is usually
+    /// this phone's own old connection (the app was closed without logging out), and the radar keeps it set
+    /// until someone connects. Cleared after a failed attempt, so a radar that really is in use elsewhere
+    /// isn't hammered; set again after a good login.
+    private var ignoreInUse = true
     private var heartbeat: Timer?
     private var loginTimeout: DispatchWorkItem?
     private let iso = ISO8601DateFormatter()
@@ -185,6 +191,25 @@ final class RadarManager: NSObject, ObservableObject {
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         // Creating the manager shows the Bluetooth permission prompt the first time.
         central = CBCentralManager(delegate: self, queue: .main)
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    /// Let go of the radar when the app leaves the screen. iOS pauses the app (so the heartbeat stops) but can
+    /// keep the Bluetooth link open, and if the app is then swiped away the radar still thinks a phone has it.
+    /// Closing the link cleanly frees it at once. The Smart Coach has no log-out message; this is its log-out.
+    @objc private func didEnterBackground() {
+        guard peripheral != nil || searchingFor != nil else { return }
+        log(kind: "note", note: "app in background: disconnecting from the radar")
+        disconnect()
+        central.stopScan()
+        peripheral = nil
+        status = .idle
+    }
+
+    @objc private func willEnterForeground() {
+        connectSaved()
     }
 
     private var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
@@ -241,6 +266,7 @@ final class RadarManager: NSObject, ObservableObject {
     func connectSaved() {
         guard central.state == .poweredOn, settings.enabled, peripheral == nil,
               let uuid = UUID(uuidString: settings.deviceIdentifier) else { return }
+        ignoreInUse = true
         let name = settings.deviceName.isEmpty ? "radar" : settings.deviceName
         if settings.kind == .smartCoach {
             search(for: uuid, name: name)
@@ -353,6 +379,7 @@ final class RadarManager: NSObject, ObservableObject {
                 writeCommand(bytes)
             case .authenticated(let keyCheckPassed):
                 loginTimeout?.cancel()
+                ignoreInUse = true
                 log(kind: "note", note: keyCheckPassed ? "logged in" : "logged in, but the key check failed: speeds may be garbled")
                 status = .connected(peripheral?.name ?? "radar")
                 detail = "Logged in"
@@ -491,7 +518,17 @@ extension RadarManager: CBCentralManagerDelegate {
         if let target = searchingFor {
             // Background search for the saved radar: connect once it can take a connection.
             guard peripheral.identifier == target else { return }
-            if settings.kind == .smartCoach, smartCoach?.available != true { return }
+            if settings.kind == .smartCoach {
+                guard let smartCoach else { return }
+                if !smartCoach.available {
+                    guard ignoreInUse else {
+                        detail = "The radar says another phone is connected. Close the Pocket Radar app there, or switch the radar off and on."
+                        return
+                    }
+                    ignoreInUse = false // one try; wait for it to be free after that
+                    log(kind: "note", note: "radar says it's in use: trying anyway (probably this phone's old connection)")
+                }
+            }
             central.stopScan()
             searchingFor = nil
             connect(peripheral)
@@ -547,6 +584,8 @@ extension RadarManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         log(kind: "disconnect", device: peripheral.identifier.uuidString, note: error?.localizedDescription)
+        // Late news of the background disconnect: a new search may already be running.
+        if !wantsConnection, searchingFor != nil { return }
         status = .idle
         let wasSmartCoach = session != nil
         endSession()
