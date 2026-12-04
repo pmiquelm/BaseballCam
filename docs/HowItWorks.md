@@ -1666,13 +1666,24 @@ YouTube models a live video with two kinds of object, and the app uses both.
 
 **A `liveStream` is a stream key.** It's the input side: an ingest address (`rtmp://a.rtmp.youtube.com/live2`) and a
 key (`streamName`). It's reusable: the same key can feed one game after another. Your channel has at least one,
-"Default stream key" (`snippet.isDefaultStream`), and you can create more in YouTube Studio. Signed in, the app
-takes care of the key itself (`ensureStream`):
+"Default stream key" (`snippet.isDefaultStream`), and you can create more in YouTube Studio or through the API.
+Signed in, the app takes care of the key itself (`ensureStream`):
 
-- After signing in, if the key in Settings isn't one of this channel's (none yet, or one from another account),
-  it's replaced by this channel's default.
-- The **Stream key** picker in Settings lists the channel's keys (`liveStreams.list`); picking one copies its
-  address and key into the stream settings.
+- **Each phone has its own key.** After signing in, the app looks for a key titled `BaseballCam · iPhone · 3F2A9C`
+  (the last part comes from the app's identifier for this phone, `identifierForVendor`) and creates it on the channel
+  if there isn't one (`liveStreams.insert`, `createOwnStream`). That's the key in Settings from then on.
+- Why: a key is like a mail slot, and a game is bound to one (below). If two phones pushed into the same slot,
+  YouTube would get two feeds for one input, and picking a game on one phone would untie the game waiting on the
+  other's (15.7). With a key per phone, several phones can stream different games of the same channel at once,
+  and picking a game only ever moves games on that phone's own key. Nobody has to copy keys between phones.
+- The identifier changes when the app is deleted and installed again, or on a phone restored from another phone's
+  backup. Either way a new key is made, so two phones never end up sharing one. Old keys stay in YouTube Studio
+  (harmless; delete them there if you like).
+- If the key can't be made (live streaming not enabled on the channel, say), the channel's default is used, as
+  before.
+- The **Stream key** picker in Settings offers *Automatic (this phone's own)* and the channel's other keys (other
+  phones' keys are left out); picking one copies its address and key into the stream settings and keeps it
+  (`streamKeyByHand`) until you pick Automatic again or sign in to another channel.
 - Signing out clears the key, so nothing can be streamed to a channel you're no longer signed in to.
 - Before every game (15.7) the check runs again on a fresh list.
 
@@ -1822,6 +1833,8 @@ from the project's free daily allowance of 10,000:
 |---|---|---|
 | `GET channels?mine=true` | after sign-in: the channel name | 1 |
 | `GET liveStreams?mine=true` | after sign-in and before each game: the stream keys | 1 |
+| `POST liveStreams` | once per phone: makes its own stream key (15.2) | 50 |
+| `GET liveStreams?id=…` (status) | picking a game tied to another key: is another phone streaming to it? | 1 |
 | `GET liveBroadcasts?broadcastStatus=active` and `=upcoming` | Go live, Scheduled start, Settings: the game list | 1 each |
 | `POST liveBroadcasts` | **New video**: creates it, with auto-start on and auto-stop off | 50 |
 | `POST liveBroadcasts/bind` | ties a game to the stream key, or unties another one | 50 |
@@ -1840,18 +1853,20 @@ itself (`boundStreamId`, `boundStreamLastUpdateTimeMs`), and sends all of it bac
 
 Whether you pick a game made in YouTube Studio or the app creates one, it ends up in `prepare(id, on: stream)`:
 
-1. **Find the stream key.** The key in Settings is looked up among the channel's `liveStream`s. If it isn't one
-   of them, the channel's default key takes its place in Settings (`ensureStream`, 15.2), so the stream and the
-   game are on the same channel. Only a channel with no stream key at all stops here, with a message.
+1. **Find the stream key.** This phone's own key (or the one picked by hand) is looked up among the channel's
+   `liveStream`s, and made if it's missing (`ensureStream`, 15.2), so the stream and the game are on the same
+   channel. Only when no key exists and none can be made does it stop here, with a message.
 2. **Read the broadcast.** If it has already ended, stop. If it's already live (the app was restarted mid-game),
-   leave it as it is.
+   leave it as it is. If it's bound to another key and video is arriving on that key right now
+   (`streamStatus` `active`), another phone is streaming this game: stop with a message rather than cut it off.
 3. **Bind** it to the stream key, if it isn't already. A game made in Studio may have been bound to a different
    key: that doesn't matter, the app moves it to its own.
 4. **Auto-start on, auto-stop off** (15.2), with the whole-part update from 15.6, if they aren't already.
 5. **Untie the other games.** Every other *upcoming* broadcast bound to the same stream key is unbound (`bind`
    with no stream). This is for double-headers. If game 1 and game 2 were both bound to the same key with
    auto-start on, YouTube wouldn't know which one the incoming data is for, and could start game 2. After
-   `prepare`, only the chosen game is waiting on the key. Game 2 is bound again when you pick it later.
+   `prepare`, only the chosen game is waiting on the key. Game 2 is bound again when you pick it later. Since
+   every phone has its own key, this never touches a game another phone has picked.
 
 **New video…** (`createBroadcast`) first creates the broadcast with the title you typed, the privacy and
 description from Settings, the scheduled time, and auto-start on / auto-stop off. Then it runs the same
@@ -1908,7 +1923,8 @@ the app uses the schedule's game rather than making another.
 | Google: "redirect_uri_mismatch" or "request is invalid" | the Cloud client isn't type iOS, or its bundle ID differs (15.4) |
 | "YouTube: YouTube Data API v3 has not been used in project…" | the API isn't enabled in *the same project* as the client |
 | "This Google account has no YouTube channel" | signed in with an account (or picked a channel) that isn't the team's |
-| "This channel has no stream key yet" | the channel has never been live: open Create › Go live once in YouTube Studio |
+| "Couldn't set up a stream key on this channel" | live streaming isn't enabled on the channel yet: open Create › Go live once in YouTube Studio |
+| "Another phone is streaming to that game right now" | the same game was picked on two phones: pick the right game, or end the other phone's stream |
 | "The Google sign-in has expired" | refresh token revoked or expired (15.5): sign in again |
 | "No title set (…). Live on the stream key's own settings." | New video couldn't be created; the stream started anyway (15.8) |
 | "Not live: …" | a picked game couldn't be prepared; nothing started (15.8) |
