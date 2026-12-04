@@ -5,9 +5,9 @@
     python3 Tools/Bench/align.py keR0 Tke     named clips (measured again if already known)
 
 Clips saved before fetch.sh cut exactly begin at the keyframe before `start`, up to a few seconds early. This
-matches the saved video against a 70 s stream window around `start`: motion over time (how much each frame
-changes), confirmed by brightness-normalised picture similarity. Accurate to one frame at 30 fps. It refuses to
-write anything when the match isn't clearly better than every other offset. Writes Tools/Bench/clip0.tsv.
+matches the saved video against a 70 s stream window around `start`: where each frame changes from the one before
+(brightness-normalised thumbnails, at two sizes), over every offset the cut allows. Accurate to about a frame at
+30 fps. It writes nothing unless one size clearly beats every other offset or both sizes agree. Writes Tools/Bench/clip0.tsv.
 """
 import math
 import os
@@ -35,39 +35,51 @@ def thumbs(args):
     return out
 
 
-def zc(xs):
-    m = sum(xs) / len(xs)
-    sd = math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs)) or 1.0
-    return [(x - m) / sd for x in xs]
+def deriv(fr):
+    """Frame-to-frame change, pixel by pixel: where things move, not just how much."""
+    return [None] + [[a - b for a, b in zip(fr[i], fr[i - 1])] for i in range(1, len(fr))]
 
 
-def motion(fr):
-    return [0.0] + [sum(abs(a - b) for a, b in zip(fr[i], fr[i - 1])) for i in range(1, len(fr))]
+def match(old, new, before, step=3):
+    """Correlation of the saved clip's pixel changes with the stream's, at each offset the cut allows (the clip
+    starts up to `before` s before `start`, never more than 2 s after). Returns [(score, frames)], best first."""
+    do, dn = deriv(old), deriv(new)
+    idx = list(range(30, len(old) - 1, step))
+    no = math.sqrt(sum(sum(x * x for x in do[i]) for i in idx)) or 1.0
+    res = []
+    for k in range(0, min(len(new) - idx[-1] - 1, (before + 2) * FPS)):
+        dot = sum(sum(a * b for a, b in zip(do[i], dn[i + k])) for i in idx)
+        nn = math.sqrt(sum(sum(x * x for x in dn[i + k]) for i in idx)) or 1.0
+        res.append((dot / (no * nn), k))
+    return sorted(res, reverse=True)
 
 
 def align(c):
+    global W, H, F
     path = bench.video_path(c["name"])
     if not path:
         raise bench.BenchError("%s isn't saved: nothing to align (streamed clips start exactly at start)" % c["name"])
     before = 15
     url = bench.stream_url(c["youtube"], "video", 360)
-    old = thumbs(["-t", "40", "-i", path])
-    new = thumbs(["-reconnect", "1", "-reconnect_streamed", "1", "-ss", "%.3f" % (c["start"] - before),
-                  "-t", "70", "-i", url])
-    if len(old) < 300 or len(new) < 900:
-        raise bench.BenchError("couldn't read enough video (saved %d, stream %d frames)" % (len(old), len(new)))
-    mo, mn = motion(old), motion(new)
-    n = len(old) - 30
-    a = zc(mo[30:30 + n])
-    res = sorted(((sum(x * y for x, y in zip(a, zc(mn[30 + k:30 + k + n]))) / n, k)
-                  for k in range(0, len(new) - n - 30)), reverse=True)
-    best, k = res[0]
-    second = next(s for s, j in res if abs(j - k) > 5)
-    idx = range(30, 30 + n, 10)
-    pix = sum(sum(x * y for x, y in zip(old[i], new[i + k])) / F for i in idx) / len(idx)
+    found = []
+    for W, H in ((32, 18), (64, 36)):
+        F = W * H
+        old = thumbs(["-t", "40", "-i", path])
+        new = thumbs(["-reconnect", "1", "-reconnect_streamed", "1", "-ss", "%.3f" % (c["start"] - before),
+                      "-t", "70", "-i", url])
+        if len(old) < 300 or len(new) < 900:
+            raise bench.BenchError("couldn't read enough video (saved %d, stream %d frames)" % (len(old), len(new)))
+        res = match(old, new, before)
+        best, k = res[0]
+        second = next(s for s, j in res if abs(j - k) > 2)
+        found.append((best, second, k, W))
+    ks = [k for _, _, k, _ in found]
+    # Confident when one resolution clearly beats every other offset, or both resolutions agree to a frame.
+    clear = [f for f in found if f[0] >= 0.15 and f[0] >= 2 * f[1]]
+    ok = bool(clear) or abs(ks[0] - ks[1]) <= 1
+    k = (clear[-1] if clear else found[-1])[2]
     clip0 = c["start"] - before + k / float(FPS)
-    ok = best >= 0.6 and best - second >= 0.2 and pix >= 0.6
-    how = "align (motion match %.2f, next best %.2f, picture %.2f)" % (best, second, pix)
+    how = "align (motion pattern %s)" % ", ".join("%dpx %.2f vs %.2f" % (w, b, s) for b, s, _, w in found)
     return clip0, ok, how
 
 
@@ -98,7 +110,7 @@ def main():
             print("%s: %s" % (name, e))
             continue
         print("%s: clip 0 = %.3f s into %s (start %.0f) - %s%s" % (
-            name, clip0, c["youtube"], c["start"], how, "" if ok else "  NOT CONFIDENT, not written"))
+            name, clip0, c["youtube"], c["start"], how, "" if ok else "  NOT CONFIDENT, not written"), flush=True)
         if ok:
             done[name] = (clip0, how)
     if done:
