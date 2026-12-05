@@ -52,6 +52,10 @@ final class YouTubeStreamer {
     }
 
     var onStateChange: ((State) -> Void)?
+    /// The first video frame of each connection, with its presentation time (host clock: when it
+    /// was filmed). The stream delay holds frames back but keeps their times. Called on the capture
+    /// data queue.
+    var onFirstFrame: ((CMTime) -> Void)?
 
     private let lock = NSLock()
     private var _state: State = .idle
@@ -109,10 +113,12 @@ final class YouTubeStreamer {
         // When switching cameras the first frame from the new camera can be a few ms
         // older than the last frame we sent; the encoder requires increasing timestamps.
         guard acceptingMedia, pts > lastVideoPTS else { lock.unlock(); return }
+        let first = lastVideoPTS.isNegativeInfinity
         lastVideoPTS = pts
         let continuation = self.continuation
         lock.unlock()
         continuation?.yield(.video(sampleBuffer))
+        if first { onFirstFrame?(pts) }
     }
 
     func appendAudio(_ sampleBuffer: CMSampleBuffer) {

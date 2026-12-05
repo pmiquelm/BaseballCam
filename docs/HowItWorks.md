@@ -1631,6 +1631,26 @@ the above.
 
 ---
 
+### 14.7 The game's video on the team dashboard
+
+PitchTracker's team dashboard shows each game with its YouTube video, and ▶ on every at-bat jumps there. For a
+streamed game, BaseballCam supplies both halves of that link without anyone pasting it:
+
+1. **When the video starts.** `YouTubeStreamer` calls `onFirstFrame` with the first frame of each connection. Its
+   presentation time is on the host clock and is when it was *filmed* (the stream delay holds frames back but keeps
+   their times), so `AppModel` turns it into a date: that's second 0 of the YouTube video. After a reconnect to the
+   same video the earlier start is kept. Only a stream with a known YouTube video (`currentBroadcastID`, i.e. signed
+   in with Google) is reported.
+2. **Which game.** The live score's `gameId`. Every `liveState` request then carries
+   `video: {id, startedAt (ms), gameId}`, but only while a live game is on (not turned off).
+3. **Who writes it.** This phone has only the read-only dashboard key, so the script just keeps the report in its
+   cache. The scorer's next live update (which has the upload token) writes it into the sheet's **Videos** tab. The
+   script then answers `videoLinked: true`, and **Settings › Live score › Now › Game video** says *Linked on the team
+   dashboard*.
+
+The dashboard works out each at-bat's second in the video from when its first pitch was recorded, minus 10 s. A game
+that already had another video keeps it. The sheet side is in PitchTracker's guide, sections 7.8 and 9.8.
+
 ## Part 15: YouTube games: the Data API and Google sign-in
 
 Parts 6 and 7 get the pictures to YouTube. This part is about the paperwork around them: which YouTube video the

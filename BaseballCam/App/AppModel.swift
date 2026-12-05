@@ -56,6 +56,10 @@ final class AppModel: NSObject, ObservableObject {
     private(set) var currentBroadcastID: String?
     /// The app created `currentBroadcastID` (a video made in YouTube Studio is never deleted).
     private var currentBroadcastOwned = false
+    /// The YouTube video this phone streams to and when its second 0 was filmed (the first frame
+    /// sent; the earliest, if the stream reconnected). The live score client reports it to
+    /// PitchTracker's sheet script, which links the video to the game on the team dashboard.
+    private var streamVideo: LiveScoreClient.StreamVideo?
     /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
     private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
@@ -147,6 +151,11 @@ final class AppModel: NSObject, ObservableObject {
             self.settings.stream.streamKey = stream?.key ?? ""
         }
         youtube.configure(settings.youtube)
+        streamer.onFirstFrame = { [weak self] pts in
+            let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+            let filmed = Date().addingTimeInterval(pts.seconds - hostNow)
+            DispatchQueue.main.async { self?.streamStarted(filmedAt: filmed) }
+        }
         streamer.onStateChange = { [weak self] s in
             self?.streamState = s
             if case .failed = s { self?.delayBuffer.set(nil); self?.streamFailedAt = Date() }
@@ -381,11 +390,22 @@ final class AppModel: NSObject, ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
     }
 
+    /// The stream (re)connected: its first frame was filmed at `filmedAt`. A reconnect to the same
+    /// video keeps the earlier start; a video the app couldn't name (no broadcast) isn't reported.
+    private func streamStarted(filmedAt: Date) {
+        guard isStreaming, let id = currentBroadcastID else { return }
+        if let known = streamVideo, known.id == id, known.startedAt <= filmedAt { return }
+        streamVideo = LiveScoreClient.StreamVideo(id: id, startedAt: filmedAt)
+        liveScore.streamVideo = streamVideo
+    }
+
     /// A broadcast left over from a stream that failed long ago belongs to an earlier game: end it.
     private func endStaleBroadcast() {
         guard !isStreaming, let id = currentBroadcastID, let failed = streamFailedAt,
               Date().timeIntervalSince(failed) > 20 * 60 else { return }
         currentBroadcastID = nil
+        streamVideo = nil
+        liveScore.streamVideo = nil
         let youtube = self.youtube, owned = currentBroadcastOwned
         Task { await youtube.end(id, deleteIfUnused: owned) }
     }
@@ -393,6 +413,8 @@ final class AppModel: NSObject, ObservableObject {
     /// Ends the stream, and the game's YouTube broadcast with it.
     func stopStreaming() {
         streamer.stop()
+        streamVideo = nil
+        liveScore.streamVideo = nil
         delayBuffer.set(nil)
         onAirCamera = nil
         updateIdleTimer()

@@ -116,6 +116,10 @@ graphic keeps the last situation; it comes down when the scorer turns live off, 
 - Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the
   seconds from the scorer's tap to this phone.
 - The pitch radar settings still decide whether the speed is on the stream and in the files.
+- **The game's video goes on the team dashboard by itself.** Streaming to a YouTube video (signed in with Google)
+  while a game is live, this phone tells PitchTracker's sheet script which video it is and when it started; the
+  scorer's next update links it to the game, and the dashboard works out every at-bat's time in it. **Now › Game
+  video** says when it's linked. Live BP works the same. See [HowItWorks 14.7](docs/HowItWorks.md#147-the-games-video-on-the-team-dashboard).
 - The link is remembered (only deleting the app forgets it). If someone replaces the dashboard link in PitchTracker,
   paste the new one.
 - How it all works, step by step: [HowItWorks.md, Part 14](docs/HowItWorks.md#part-14-live-score-from-pitchtracker).

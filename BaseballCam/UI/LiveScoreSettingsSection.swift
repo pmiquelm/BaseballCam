@@ -52,6 +52,10 @@ struct LiveScoreSettingsSection: View {
                             .frame(maxHeight: 110)
                     }
                 }
+                if client.streamVideo != nil {
+                    LabeledContent("Game video", value: client.videoLinked
+                        ? "Linked on the team dashboard" : "Waiting for the scorer's next update")
+                }
                 if let delay = client.lastDelay {
                     LabeledContent("Tap to this phone", value: String(format: "%.1f s", delay))
                 }
