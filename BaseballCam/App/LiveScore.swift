@@ -283,7 +283,7 @@ final class LiveScoreClient: ObservableObject {
             return
         }
         guard let live = reply.live else {
-            status = .waiting("No live game yet. In PitchTracker, tick Live score on New game")
+            status = .waiting("No live game yet. In PitchTracker, tick Live score on New game (or Live on the stream for Live BP)")
             show(nil)
             return
         }

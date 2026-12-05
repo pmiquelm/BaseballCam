@@ -102,6 +102,11 @@ score, the speed alone is shown in the same style, also top left.
 3. Here, **Settings › Live score**: turn it on, **Paste** the link, and check the **sheet code** matches the one in
    PitchTracker's Settings. *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
 
+**Live BP** works the same way: tick **Live on the stream** on PitchTracker's Live BP setup (or **☰ › Turn on live
+graphic** during the session). The graphic is then smaller: *LIVE BP*, the team and the count on top (the speed
+beside it after each pitch), and the pitcher and the batter with what they've done in this session underneath. No
+score, inning, outs or runners. Between at-bats the last batter stays up with their new line until the next is picked.
+
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
 in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
 key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
