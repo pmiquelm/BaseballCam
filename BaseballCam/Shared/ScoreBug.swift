@@ -238,12 +238,15 @@ enum ScoreBug {
         let label = Line("LIVE BP", size: 20 * s, bold: true, color: yellow)
         let teamName = st.team.map(shortName) ?? ""
         let team = teamName.isEmpty ? nil : Line(teamName, size: 27 * s, bold: true, color: white, maxWidth: 150 * s)
-        let titleWidth = stripe + padL + label.width + (team.map { gap + $0.width } ?? 0) + 18 * s
+        let teamWidth: CGFloat = team.map { gap + $0.width } ?? 0
+        let titleWidth: CGFloat = stripe + padL + label.width + teamWidth + 18 * s
         let count = Line("\(st.balls ?? 0)-\(st.strikes ?? 0)", size: 30 * s, bold: true, color: white)
         let countWidth = max(70 * s, count.width + 28 * s)
         let speedLabel = speed.map { _ in Line("PITCH", size: 15 * s, bold: true, color: ink) }
         let speedValue = speed.map { Line($0, size: 29 * s, bold: true, color: ink) }
-        let speedWidth = speedValue.map { 16 * s + (speedLabel?.width ?? 0) + 10 * s + $0.width + 16 * s } ?? 0
+        let speedLabelWidth: CGFloat = speedLabel?.width ?? 0
+        let speedValueWidth: CGFloat = speedValue?.width ?? 0
+        let speedWidth: CGFloat = speedValue == nil ? 0 : 42 * s + speedLabelWidth + speedValueWidth
         let mainWidth = titleWidth + countWidth + speedWidth
 
         let stripRows = Self.stripRows(st, mainWidth: mainWidth, s: s)
@@ -305,8 +308,10 @@ enum ScoreBug {
     }
 
     private static func stripWidth(_ rows: [StripRow], s: CGFloat) -> CGFloat {
-        rows.map { r in
-            stripPad * s + stripLabelWidth * s + r.main.width + (r.extra.map { stripGap * s + $0.width } ?? 0) + stripPad * s
+        let fixed: CGFloat = (2 * stripPad + stripLabelWidth) * s
+        return rows.map { (r: StripRow) -> CGFloat in
+            let extra: CGFloat = r.extra.map { stripGap * s + $0.width } ?? 0
+            return fixed + r.main.width + extra
         }.max() ?? 0
     }
 
