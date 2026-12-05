@@ -34,7 +34,24 @@ enum ScoreBugSample {
         long.pitcher = .init(name: "Maximilian Alexander von Hohenberg-Schwarzenau", pitches: 104)
         long.batter = .init(name: "Christopher Montgomery-Smith", number: "99", line: "2-5, K, 1B, GO, BB, HR, FO")
 
+        // As PitchTracker sends a Live BP session (buildBpLiveState in js/game.js).
+        let bpJSON = """
+        {"v":1,"mode":"bp","gameKey":"b","gameId":"2026-12-05-BP","changedAt":1764900000000,
+         "team":{"name":"Berlin Skylarks","short":"SKY"},"balls":1,"strikes":2,"inPlay":false,
+         "pitcher":{"name":"Müller","pitches":34},"batter":{"name":"Schmidt","number":"12","line":"1-2, K, 1B"}}
+        """
+        let bp = try JSONDecoder().decode(ScoreBugState.self, from: Data(bpJSON.utf8))
+        guard bp.isBp, bp.team?.short == "SKY", bp.away == nil, bp.batter?.line == "1-2, K, 1B", bp.pitcher?.pitches == 34 else {
+            throw LabError("ScoreBugState didn't decode PitchTracker's Live BP JSON: \(bp)")
+        }
+        var bpLong = bp
+        bpLong.pitcher = long.pitcher
+        bpLong.batter = long.batter
+
         let samples: [(String, ScoreBugState?, String?)] = [
+            ("bp", bp, nil),
+            ("bp-speed", bp, "72 mph"),
+            ("bp-long-names", bpLong, "102 km/h"),
             ("full", full, nil),
             ("full-speed", full, "72 mph"),
             ("first-pitch", first, nil),

@@ -7,6 +7,9 @@ import Foundation
 /// The live game situation sent by PitchTracker (its `buildLiveState` in js/game.js), through the
 /// sheet script's `liveState` action. Everything is ready to draw: no baseball rules here.
 /// Every field is optional, so a newer or older PitchTracker never breaks decoding.
+///
+/// A Live BP session (`mode` "bp") sends only `team`, the count, `inPlay`, the pitcher and the batter
+/// (their line is for this session): no score, inning, outs or runners.
 struct ScoreBugState: Codable, Equatable {
     struct Team: Codable, Equatable {
         var name: String?
@@ -26,6 +29,8 @@ struct ScoreBugState: Codable, Equatable {
     }
 
     var v: Int?
+    /// "bp" for a Live BP session; nil for a game.
+    var mode: String?
     var gameKey: String?
     var gameId: String?
     /// When the scorer tapped the change (their clock, ms since 1970).
@@ -37,6 +42,8 @@ struct ScoreBugState: Codable, Equatable {
     var off: Bool?
     var away: Team?
     var home: Team?
+    /// Live BP: the one team (no runs).
+    var team: Team?
     var inning: Int?
     /// "top" or "bottom".
     var half: String?
@@ -57,8 +64,17 @@ struct ScoreBugState: Codable, Equatable {
         return c
     }
 
-    /// One line for logs and the HUD, e.g. "TIG 0 – BC 1 · ▲3 · 1-2, 1 out".
+    /// A Live BP session rather than a game.
+    var isBp: Bool { mode == "bp" }
+
+    /// One line for logs and the HUD, e.g. "TIG 0 – BC 1 · ▲3 · 1-2, 1 out", or "BP SKY · 1-2 · Kim".
     var summary: String {
+        if isBp {
+            var parts = ["BP \(team?.short ?? team?.name ?? "")".trimmingCharacters(in: .whitespaces)]
+            parts.append("\(balls ?? 0)-\(strikes ?? 0)")
+            if let name = batter?.name, !name.isEmpty { parts.append(name) }
+            return parts.joined(separator: " · ")
+        }
         var parts: [String] = []
         let a = "\(away?.short ?? "AWAY") \(away?.runs ?? 0)"
         if let home { parts.append("\(a) – \(home.short ?? "HOME") \(home.runs ?? 0)") } else { parts.append(a) }
@@ -70,7 +86,8 @@ struct ScoreBugState: Codable, Equatable {
 
 /// The on-screen graphic: score, inning, count, outs and runners, with the pitcher and batter
 /// underneath, and the pitch speed as its own yellow cell for a few seconds after each pitch.
-/// Without a live score it's just the speed, in the same style. Drawn top-left.
+/// Without a live score it's just the speed, in the same style. A Live BP session gets a smaller
+/// version: "LIVE BP", the team and the count on top, the pitcher and batter underneath. Drawn top-left.
 ///
 /// Opaque, square-cornered and on even pixel positions, so it can be written straight into a
 /// YUV 4:2:0 frame (the stream's own copy, or a recording's copy) without blending.
@@ -108,7 +125,7 @@ enum ScoreBug {
 
     static func cgImage(state: ScoreBugState?, speed: String?, frameHeight: Int) -> CGImage? {
         let s = max(0.3, CGFloat(frameHeight) / 1080)
-        if let state { return scoreboard(state, speed: speed, s: s) }
+        if let state { return state.isBp ? bpBoard(state, speed: speed, s: s) : scoreboard(state, speed: speed, s: s) }
         if let speed { return speedOnly(speed, s: s) }
         return nil
     }
@@ -155,36 +172,10 @@ enum ScoreBug {
 
         let mainWidth = teamsWidth + diamondWidth + infoWidth + speedWidth
 
-        // Pitcher and batter underneath, at most `stripMax` wide (a quarter of a 16:9 frame): long names are cut
-        // first, then the batter's line gets what's left.
-        struct StripRow { let label: Line; let main: Line; let extra: Line? }
-        var stripRows: [StripRow] = []
-        let stripLabelSize = 18 * s, stripSize = 23 * s
-        let stripLabelWidth = 44 * s, stripPad = 12 * s, stripGap = 14 * s
-        let stripMax = max(mainWidth, 480 * s), nameMax = 240 * s
-        let roomAfter = { (main: Line) in max(120 * s, stripMax - stripPad - stripLabelWidth - main.width - stripGap - stripPad) }
-        let pitcherName = st.pitcher?.name ?? ""
-        let pitches = st.pitcher?.pitches ?? 0
-        if !pitcherName.isEmpty || pitches > 0 {
-            stripRows.append(StripRow(
-                label: Line("P", size: stripLabelSize, bold: true, color: muted),
-                main: Line(pitcherName.isEmpty ? "Pitcher" : pitcherName, size: stripSize, bold: true, color: white, maxWidth: nameMax),
-                extra: Line("\(pitches) P", size: stripSize, bold: false, color: muted)))
-        }
-        let batterName = st.batter?.name ?? ""
-        if !batterName.isEmpty {
-            let number = st.batter?.number ?? ""
-            let line = st.batter?.line ?? ""
-            let main = Line(number.isEmpty ? batterName : "#\(number) \(batterName)", size: stripSize, bold: true, color: white, maxWidth: nameMax)
-            stripRows.append(StripRow(
-                label: Line("AB", size: stripLabelSize, bold: true, color: muted),
-                main: main,
-                extra: line.isEmpty ? nil : Line(line, size: stripSize, bold: false, color: yellow, maxWidth: roomAfter(main))))
-        }
-        let stripRowHeight = 38 * s
-        let stripWidth = stripRows.map { r in
-            stripPad + stripLabelWidth + r.main.width + (r.extra.map { stripGap + $0.width } ?? 0) + stripPad
-        }.max() ?? 0
+        // Pitcher and batter underneath.
+        let stripRows = Self.stripRows(st, mainWidth: mainWidth, s: s)
+        let stripRowHeight = Self.stripRowHeight * s
+        let stripWidth = Self.stripWidth(stripRows, s: s)
 
         let width = even(max(mainWidth, stripWidth))
         let height = even(mainHeight + CGFloat(stripRows.count) * stripRowHeight)
@@ -235,14 +226,98 @@ enum ScoreBug {
                 speedValue.draw(ctx, x: x + 16 * s, centeredIn: 34 * s, height: 50 * s)
             }
 
-            // Pitcher and batter.
-            fill(ctx, CGRect(x: 0, y: mainHeight, width: width, height: height - mainHeight), strip)
-            for (i, r) in stripRows.enumerated() {
-                let y = mainHeight + CGFloat(i) * stripRowHeight
-                r.label.draw(ctx, x: stripPad, centeredIn: y, height: stripRowHeight)
-                r.main.draw(ctx, x: stripPad + stripLabelWidth, centeredIn: y, height: stripRowHeight)
-                r.extra?.draw(ctx, x: stripPad + stripLabelWidth + r.main.width + stripGap, centeredIn: y, height: stripRowHeight)
+            drawStrip(ctx, stripRows, top: mainHeight, width: width, height: height - mainHeight, s: s)
+        }
+    }
+
+    /// Live BP: "LIVE BP" and the team on a yellow-edged row with the count beside it (and the pitch speed
+    /// while it's up), then the pitcher and batter rows as in a game.
+    private static func bpBoard(_ st: ScoreBugState, speed: String?, s: CGFloat) -> CGImage? {
+        let mainHeight = 56 * s
+        let stripe = 6 * s, padL = 12 * s, gap = 12 * s
+        let label = Line("LIVE BP", size: 20 * s, bold: true, color: yellow)
+        let teamName = st.team.map(shortName) ?? ""
+        let team = teamName.isEmpty ? nil : Line(teamName, size: 27 * s, bold: true, color: white, maxWidth: 150 * s)
+        let titleWidth = stripe + padL + label.width + (team.map { gap + $0.width } ?? 0) + 18 * s
+        let count = Line("\(st.balls ?? 0)-\(st.strikes ?? 0)", size: 30 * s, bold: true, color: white)
+        let countWidth = max(70 * s, count.width + 28 * s)
+        let speedLabel = speed.map { _ in Line("PITCH", size: 15 * s, bold: true, color: ink) }
+        let speedValue = speed.map { Line($0, size: 29 * s, bold: true, color: ink) }
+        let speedWidth = speedValue.map { 16 * s + (speedLabel?.width ?? 0) + 10 * s + $0.width + 16 * s } ?? 0
+        let mainWidth = titleWidth + countWidth + speedWidth
+
+        let stripRows = Self.stripRows(st, mainWidth: mainWidth, s: s)
+        let width = even(max(mainWidth, Self.stripWidth(stripRows, s: s)))
+        let height = even(mainHeight + CGFloat(stripRows.count) * Self.stripRowHeight * s)
+
+        return render(width: width, height: height) { ctx in
+            fill(ctx, CGRect(x: 0, y: 0, width: width, height: mainHeight), panel)
+            fill(ctx, CGRect(x: 0, y: 0, width: stripe, height: mainHeight), yellow)
+            label.draw(ctx, x: stripe + padL, centeredIn: 0, height: mainHeight)
+            team?.draw(ctx, x: stripe + padL + label.width + gap, centeredIn: 0, height: mainHeight)
+            // The count (and speed) sit at the right edge, also when the rows below are wider.
+            let countX = width - speedWidth - countWidth
+            fill(ctx, CGRect(x: countX, y: 0, width: countWidth, height: mainHeight), runsCell)
+            count.draw(ctx, x: countX + (countWidth - count.width) / 2, centeredIn: 0, height: mainHeight)
+            if let speedValue, let speedLabel {
+                let x = width - speedWidth
+                fill(ctx, CGRect(x: x, y: 0, width: speedWidth, height: mainHeight), yellow)
+                speedLabel.draw(ctx, x: x + 16 * s, centeredIn: 0, height: mainHeight)
+                speedValue.draw(ctx, x: x + 16 * s + speedLabel.width + 10 * s, centeredIn: 0, height: mainHeight)
             }
+            drawStrip(ctx, stripRows, top: mainHeight, width: width, height: height - mainHeight, s: s)
+        }
+    }
+
+    // MARK: - Pitcher and batter rows
+
+    private struct StripRow { let label: Line; let main: Line; let extra: Line? }
+    private static let stripRowHeight: CGFloat = 38
+    private static let stripPad: CGFloat = 12, stripLabelWidth: CGFloat = 44, stripGap: CGFloat = 14
+
+    /// The pitcher and batter, at most `stripMax` wide (a quarter of a 16:9 frame): long names are cut
+    /// first, then the batter's line gets what's left.
+    private static func stripRows(_ st: ScoreBugState, mainWidth: CGFloat, s: CGFloat) -> [StripRow] {
+        var rows: [StripRow] = []
+        let stripLabelSize = 18 * s, stripSize = 23 * s
+        let pad = stripPad * s, labelWidth = stripLabelWidth * s, gap = stripGap * s
+        let stripMax = max(mainWidth, 480 * s), nameMax = 240 * s
+        let roomAfter = { (main: Line) in max(120 * s, stripMax - pad - labelWidth - main.width - gap - pad) }
+        let pitcherName = st.pitcher?.name ?? ""
+        let pitches = st.pitcher?.pitches ?? 0
+        if !pitcherName.isEmpty || pitches > 0 {
+            rows.append(StripRow(
+                label: Line("P", size: stripLabelSize, bold: true, color: muted),
+                main: Line(pitcherName.isEmpty ? "Pitcher" : pitcherName, size: stripSize, bold: true, color: white, maxWidth: nameMax),
+                extra: Line("\(pitches) P", size: stripSize, bold: false, color: muted)))
+        }
+        let batterName = st.batter?.name ?? ""
+        if !batterName.isEmpty {
+            let number = st.batter?.number ?? ""
+            let line = st.batter?.line ?? ""
+            let main = Line(number.isEmpty ? batterName : "#\(number) \(batterName)", size: stripSize, bold: true, color: white, maxWidth: nameMax)
+            rows.append(StripRow(
+                label: Line("AB", size: stripLabelSize, bold: true, color: muted),
+                main: main,
+                extra: line.isEmpty ? nil : Line(line, size: stripSize, bold: false, color: yellow, maxWidth: roomAfter(main))))
+        }
+        return rows
+    }
+
+    private static func stripWidth(_ rows: [StripRow], s: CGFloat) -> CGFloat {
+        rows.map { r in
+            stripPad * s + stripLabelWidth * s + r.main.width + (r.extra.map { stripGap * s + $0.width } ?? 0) + stripPad * s
+        }.max() ?? 0
+    }
+
+    private static func drawStrip(_ ctx: CGContext, _ rows: [StripRow], top: CGFloat, width: CGFloat, height: CGFloat, s: CGFloat) {
+        fill(ctx, CGRect(x: 0, y: top, width: width, height: height), strip)
+        let rowHeight = stripRowHeight * s
+        for (i, r) in rows.enumerated() {
+            let y = top + CGFloat(i) * rowHeight
+            r.label.draw(ctx, x: stripPad * s, centeredIn: y, height: rowHeight)
+            r.main.draw(ctx, x: stripPad * s + stripLabelWidth * s, centeredIn: y, height: rowHeight)
+            r.extra?.draw(ctx, x: stripPad * s + stripLabelWidth * s + r.main.width + stripGap * s, centeredIn: y, height: rowHeight)
         }
     }
 
