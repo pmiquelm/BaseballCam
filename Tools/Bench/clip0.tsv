@@ -4,13 +4,13 @@
 # measured yet (streaming uses `start`, and the tools warn that times may be off by a few seconds).
 # Clips not listed here start exactly at `start`.
 # name	clip0 (s into the YouTube video)	how
-SDBM	?
-keR0	895.000	align (motion match 0.72, next best 0.22)
-Tke	?
-edR	?
-QmSA	?
-tgW7	?
-yfhH	?
-NwEP	?
-h3fV	?
-I63g	?
+SDBM	495.633	align (motion pattern 32px 0.82 vs 0.01, 64px 0.83 vs 0.01)
+keR0	895.000	align (motion pattern 32px 0.27 vs 0.08, 64px 0.40 vs 0.12)
+Tke	594.033	align (motion pattern 32px 0.50 vs 0.24, 64px 0.67 vs 0.21)
+edR	1397.333	align (motion pattern 32px 0.88 vs 0.17, 64px 0.96 vs 0.05)
+QmSA	890.033	align (motion pattern 32px 0.15 vs 0.10, 64px 0.23 vs 0.16)
+tgW7	1490.033	align (motion pattern 32px 0.06 vs 0.03, 64px 0.25 vs 0.13)
+yfhH	2090.000	align (motion pattern 32px 0.62 vs 0.22, 64px 0.58 vs 0.12)
+NwEP	2090.033	align (motion pattern 32px 0.09 vs 0.05, 64px 0.18 vs 0.07)
+h3fV	2100.000	align (motion pattern 32px 0.91 vs 0.16, 64px 0.95 vs 0.01)
+I63g	3290.033	align (motion pattern 32px 0.24 vs 0.14, 64px 0.30 vs 0.08)

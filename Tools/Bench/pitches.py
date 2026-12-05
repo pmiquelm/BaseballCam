@@ -68,6 +68,14 @@ def clips():
 
 # ---------------------------------------------------------------- audio
 
+def fresh(cache, src, name):
+    """A cache is good while the saved clip it came from hasn't changed since (streams don't change)."""
+    if not os.path.exists(cache):
+        return False
+    v = bench.video_path(name) if src == "files" else None
+    return not v or os.path.getmtime(cache) >= os.path.getmtime(v)
+
+
 def envelope(name, src):
     """Band-passed RMS per 10 ms frame, in dB, or None if the clip has no sound. Cached per source (a stream's
     window is checked once, then never read again)."""
@@ -75,7 +83,7 @@ def envelope(name, src):
     c = bench.clip(name)
     tag = "" if src == "files" else "-stream%.3f" % c["clip0"]
     cache = os.path.join(CACHE_DIR, "%s%s-%d-%d.env" % (name, tag, BAND[0], BAND[1]))
-    if os.path.exists(cache):
+    if fresh(cache, src, name):
         env = array.array("f")
         with open(cache, "rb") as f:
             env.frombytes(f.read())
@@ -219,7 +227,7 @@ def mound_motion(name, src):
     tag = "" if src == "files" else "-stream%.3f" % c["clip0"]
     cache = os.path.join(CACHE_DIR, "%s%s-mound-%.3f-%.3f.mot" % (name, tag, box[0], box[1]))
     mot = array.array("f")
-    if os.path.exists(cache):
+    if fresh(cache, src, name):
         with open(cache, "rb") as f:
             mot.frombytes(f.read())
         return mot if len(mot) else None

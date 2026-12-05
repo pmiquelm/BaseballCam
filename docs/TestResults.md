@@ -22,11 +22,11 @@ How to read a row:
 
 | Date | Detection code | Commit | Caught | Missed | False cuts | Cut to wide | Back to zoom | Clips | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-04 | `f4da92e41f` | aad0b97 | 10/14 | SDBM 8:23, SDBM 9:54, keR0 8:52, Tke 2:44 | 7 | +0.0 s | +0.0 s | 10 run, 4 scored (3 with complete truth) | Adds the four adult-league clips (yfhH, NwEP, h3fV, I63g) |
+| 2026-12-04 | `f4da92e41f` | 33c4637 | 10/14 | SDBM 8:23, SDBM 9:54, keR0 8:52, Tke 2:44 | 7 | +0.0 s | +0.0 s | 30 run, 4 scored (3 with complete truth) | The 20 new clips, streamed from YouTube [streamed] |
 
 ## Runs, clip by clip
 
-### 2026-12-04 · `f4da92e41f` · aad0b97 · Adds the four adult-league clips (yfhH, NwEP, h3fV, I63g)
+### 2026-12-04 · `f4da92e41f` · 33c4637 · The 20 new clips, streamed from YouTube [streamed]
 
 | Clip | Caught | Missed (clip time) | False cuts | Cut to wide | Back to zoom |
 | --- | --- | --- | --- | --- | --- |
@@ -40,23 +40,23 @@ How to read a row:
 | NwEP | no ground truth | | 2 cuts to wide | | |
 | h3fV | no ground truth | | 9 cuts to wide | | |
 | I63g | no ground truth | | 0 cuts to wide | | |
-| TE6G | not run | | | | |
-| O-DZ | not run | | | | |
-| Asx1 | not run | | | | |
-| zRQc | not run | | | | |
-| SRtA | not run | | | | |
-| 7pFP | not run | | | | |
-| ayNC | not run | | | | |
-| bbb0 | not run | | | | |
-| odUk | not run | | | | |
-| dpec | not run | | | | |
-| xgf2 | not run | | | | |
-| tyPi | not run | | | | |
-| a3H4 | not run | | | | |
-| vlEM | not run | | | | |
-| EHYt | not run | | | | |
-| pitv | not run | | | | |
-| S3Cg | not run | | | | |
-| 2nCP | not run | | | | |
-| zpsm | not run | | | | |
-| eXqu | not run | | | | |
+| TE6G | no ground truth | | 13 cuts to wide | | |
+| O-DZ | no ground truth | | 4 cuts to wide | | |
+| Asx1 | no ground truth | | 6 cuts to wide | | |
+| zRQc | no ground truth | | 3 cuts to wide | | |
+| SRtA | no ground truth | | 3 cuts to wide | | |
+| 7pFP | no ground truth | | 3 cuts to wide | | |
+| ayNC | no ground truth | | 10 cuts to wide | | |
+| bbb0 | no ground truth | | 5 cuts to wide | | |
+| odUk | no ground truth | | 6 cuts to wide | | |
+| dpec | no ground truth | | 9 cuts to wide | | |
+| xgf2 | no ground truth | | 6 cuts to wide | | |
+| tyPi | no ground truth | | 4 cuts to wide | | |
+| a3H4 | no ground truth | | 0 cuts to wide | | |
+| vlEM | no ground truth | | 3 cuts to wide | | |
+| EHYt | no ground truth | | 3 cuts to wide | | |
+| pitv | no ground truth | | 6 cuts to wide | | |
+| S3Cg | no ground truth | | 1 cuts to wide | | |
+| 2nCP | no ground truth | | 10 cuts to wide | | |
+| zpsm | no ground truth | | 4 cuts to wide | | |
+| eXqu | no ground truth | | 6 cuts to wide | | |
