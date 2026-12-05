@@ -158,6 +158,8 @@ final class LiveScoreClient: ObservableObject {
     private var link: ViewerLink?
     private var loop: Task<Void, Never>?
     private var lastContent: ScoreBugState?
+    /// The pitch speed drawn on `preview`, as on the stream.
+    private var previewSpeed: String?
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         // Longer than the script holds a request (`waitSeconds`).
@@ -273,7 +275,10 @@ final class LiveScoreClient: ObservableObject {
             reply = r
         }
         lastContact = Date()
-        if let linked = reply.videoLinked, streamVideo != nil { videoLinked = linked }
+        if let linked = reply.videoLinked, let video = streamVideo, linked != videoLinked {
+            videoLinked = linked
+            if linked { StreamLog.shared.write("dashboard", "video \(video.id) linked to the live game on the team dashboard", ["video": video.id]) }
+        }
         guard reply.ok else {
             // A script from before the live score checks the upload token first.
             let message = reply.error == "Wrong token"
@@ -301,6 +306,14 @@ final class LiveScoreClient: ObservableObject {
         show(live)
     }
 
+    /// Shows the radar's speed on the small copy of the graphic, as the stream does (nil: none).
+    /// `AppModel` calls it from its HUD timer. Main queue.
+    func setPreviewSpeed(_ speed: String?) {
+        guard speed != previewSpeed else { return }
+        previewSpeed = speed
+        preview = state.flatMap { ScoreBug.cgImage(state: $0, speed: speed, frameHeight: 360) }
+    }
+
     private func show(_ newState: ScoreBugState?) {
         let content = newState?.content
         guard content != lastContent || (newState == nil) != (state == nil) else { return }
@@ -315,7 +328,7 @@ final class LiveScoreClient: ObservableObject {
             tapHost = hostNow - max(age, 0)
         }
         state = newState
-        preview = newState.flatMap { ScoreBug.cgImage(state: $0, speed: nil, frameHeight: 360) }
+        preview = newState.flatMap { ScoreBug.cgImage(state: $0, speed: previewSpeed, frameHeight: 360) }
         if let delay, delay >= 0, delay < 120 { lastDelay = delay }
         onChange?(newState, tapHost, hostNow, delay)
     }

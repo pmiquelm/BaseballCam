@@ -84,6 +84,14 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
+**When a stream doesn't work:** every step is logged in **Files › On My iPhone › BaseballCam › Stream Logs**
+(`stream-YYYY-MM-DD.jsonl`, one JSON line per event, kept whether or not the phone records): going live, YouTube's
+answers and errors, the connection, and what YouTube says about the video and the stream key 20 s and 60 s after going
+live and every 2 minutes after. If the video still hasn't started after a minute, the camera screen says why: YouTube
+isn't receiving this phone's stream, or it is but hasn't started the video. A video the app made that never went live
+is deleted on End stream (the log says so). Stream keys are logged by their last 4 characters only. While recording,
+the same events go into the recording's `events.jsonl` (kind `stream`).
+
 ## Live score from PitchTracker
 
 The stream can show the game situation from [PitchTracker](https://github.com/pmiquelm/PitchTracker), top left:
@@ -116,6 +124,8 @@ after the pitch. That needs the tap to reach this phone within about *stream del
 slow scorer or script, raise the stream delay. If a request fails, the
 graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
 
+- **The small copy on the camera screen** shows the pitch speed when the stream does (Pitch radar › *Show on
+  stream*), at the moment it appears before the stream delay.
 - **On the stream only, by default.** *Also in recordings* burns it into every frame of the files while a game is
   live (more GPU work and heat). The pitch speed goes into the files as before (Pitch radar › *Show speed in saved video*).
 - Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the

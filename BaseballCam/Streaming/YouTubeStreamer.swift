@@ -147,7 +147,7 @@ final class YouTubeStreamer {
                 try await connectAndPump(settings: settings, fps: fps)
                 // Pump ended: either stop() was called or the connection closed.
             } catch {
-                print("stream error: \(error)")
+                StreamLog.shared.write("connection-error", Self.describe(error), ["attempt": attempt])
                 if !settings.autoReconnect || !isWanted {
                     setState(.failed(Self.describe(error)))
                     lock.lock(); wantsLive = false; lock.unlock()
@@ -185,8 +185,10 @@ final class YouTubeStreamer {
 
         let base = settings.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = settings.streamKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        StreamLog.shared.write("connecting", "to \(URL(string: base)?.host ?? base)", ["key": StreamLog.keyHint(key)])
         _ = try await connection.connect(base)
         _ = try await stream.publish(key)
+        StreamLog.shared.write("published", "the server took the stream key")
 
         let (items, continuation) = AsyncStream<Item>.makeStream(bufferingPolicy: .bufferingNewest(90))
         lock.lock(); self.continuation = continuation; lock.unlock()
@@ -197,6 +199,7 @@ final class YouTubeStreamer {
                 if status.code == RTMPConnection.Code.connectClosed.rawValue ||
                     status.code == RTMPConnection.Code.connectFailed.rawValue {
                     self?.lock.lock(); self?.acceptingMedia = false; self?.lock.unlock()
+                    StreamLog.shared.write("connection-closed", status.code)
                     continuation.finish()
                     break
                 }

@@ -42,6 +42,12 @@ final class OverlayTimeline {
         prune(before: t - 60)
     }
 
+    /// The pitch speed showing at host time `t` (as the stream shows it, before the delay), or nil.
+    func speed(at t: Double) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return speeds.last(where: { t >= $0.from && t < $0.until })?.text
+    }
+
     /// The graphic for a frame at host time `t` that is `height` pixels tall, or nil for none.
     func image(at t: Double, height: Int, layers: Layers) -> CIImage? {
         lock.lock(); defer { lock.unlock() }

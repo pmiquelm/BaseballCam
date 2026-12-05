@@ -420,6 +420,11 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             throw APIError(message: "That YouTube video has already ended.")
         }
         let live = lifecycle == "live" || lifecycle == "liveStarting" || lifecycle == "testing"
+        StreamLog.shared.write("prepare", "video \(id) is \(lifecycle), tying it to \(stream.title)", [
+            "video": id, "lifecycle": lifecycle, "boundStream": details["boundStreamId"] as? String ?? "",
+            "stream": stream.id, "key": StreamLog.keyHint(stream.key),
+            "monitorStream": (details["monitorStream"] as? [String: Any])?["enableMonitorStream"] as? Bool ?? false,
+        ])
 
         // Picked on two phones by mistake: moving the game to this phone's key would cut the other one off.
         if let bound = details["boundStreamId"] as? String, bound != stream.id, await isReceiving(bound) {
@@ -465,6 +470,10 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             let json = try await call("GET", "liveBroadcasts", query: ["part": "status", "id": id])
             let item = (json["items"] as? [[String: Any]])?.first
             let lifecycle = (item?["status"] as? [String: Any])?["lifeCycleStatus"] as? String
+            let neverLive = lifecycle == "created" || lifecycle == "ready"
+            StreamLog.shared.write("end", "video \(id) was \(lifecycle ?? "not found")"
+                + (neverLive ? (deleteIfUnused ? ": it never went live, deleting it" : ": it never went live, leaving it") : ""),
+                ["video": id, "lifecycle": lifecycle ?? ""])
             switch lifecycle {
             case "live", "testing":
                 _ = try await call("POST", "liveBroadcasts/transition",
@@ -474,8 +483,44 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
             default:
                 break
             }
-        } catch {}
+        } catch {
+            StreamLog.shared.write("end", "couldn't check video \(id): \(error.localizedDescription)", ["video": id])
+        }
         await loadUpcoming()
+    }
+
+    /// What YouTube says about a video and the stream key it's tied to, for the stream log and to
+    /// warn when the video doesn't start: its lifecycle (created, ready, testing, liveStarting, live,
+    /// complete), the key's status (inactive, active, …) and health (good, ok, bad, noData), and
+    /// the first configuration issue YouTube reports, if any.
+    struct VideoState {
+        var lifecycle: String
+        var streamStatus: String
+        var health: String
+        var issue: String
+        var key: String
+    }
+
+    func videoState(_ id: String) async throws -> VideoState {
+        let json = try await call("GET", "liveBroadcasts", query: ["part": "status,contentDetails", "id": id])
+        guard let item = (json["items"] as? [[String: Any]])?.first else {
+            return VideoState(lifecycle: "deleted", streamStatus: "", health: "", issue: "", key: "")
+        }
+        let lifecycle = (item["status"] as? [String: Any])?["lifeCycleStatus"] as? String ?? ""
+        var state = VideoState(lifecycle: lifecycle, streamStatus: "not tied to a key", health: "", issue: "", key: "")
+        guard let bound = (item["contentDetails"] as? [String: Any])?["boundStreamId"] as? String else { return state }
+        let streams = try await call("GET", "liveStreams", query: ["part": "status,cdn", "id": bound])
+        guard let s = (streams["items"] as? [[String: Any]])?.first else { state.streamStatus = "key not found"; return state }
+        let status = s["status"] as? [String: Any] ?? [:]
+        let health = status["healthStatus"] as? [String: Any] ?? [:]
+        state.streamStatus = status["streamStatus"] as? String ?? ""
+        state.health = health["status"] as? String ?? ""
+        if let issue = (health["configurationIssues"] as? [[String: Any]])?.first {
+            state.issue = [issue["type"] as? String, issue["description"] as? String].compactMap { $0 }.joined(separator: ": ")
+        }
+        let key = ((s["cdn"] as? [String: Any])?["ingestionInfo"] as? [String: Any])?["streamName"] as? String ?? ""
+        state.key = StreamLog.keyHint(key)
+        return state
     }
 
     /// The channel's games that are live now or still to come, live first, then by start time.
@@ -549,6 +594,8 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         guard (200..<300).contains(code) else {
             let error = json["error"] as? [String: Any]
             let message = error?["message"] as? String ?? "HTTP \(code)"
+            let reason = (error?["errors"] as? [[String: Any]])?.first?["reason"] as? String ?? ""
+            StreamLog.shared.write("youtube-error", "\(method) \(path): \(message)", ["http": code, "reason": reason])
             throw APIError(message: "YouTube: \(message)")
         }
         return json
