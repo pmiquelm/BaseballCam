@@ -133,6 +133,21 @@ final class LiveScoreClient: ObservableObject {
     /// When the last answer from the script came in.
     @Published private(set) var lastContact: Date?
 
+    /// The YouTube video this phone streams to, and when its second 0 was filmed.
+    struct StreamVideo: Equatable {
+        var id: String
+        var startedAt: Date
+    }
+
+    /// Set by `AppModel` while streaming to a YouTube video. Every request then reports it with the
+    /// live game's id, and PitchTracker's sheet script links the video to that game on the team
+    /// dashboard (written by the scorer's next update: this link can only read). Main queue.
+    @Published var streamVideo: StreamVideo? {
+        didSet { if streamVideo != oldValue { videoLinked = false } }
+    }
+    /// The script has linked `streamVideo` to the live game.
+    @Published private(set) var videoLinked = false
+
     /// (state or nil to hide, host time of the scorer's tap if known, host time it arrived, seconds
     /// since the tap). Main queue.
     var onChange: ((ScoreBugState?, Double?, Double, Double?) -> Void)?
@@ -143,6 +158,8 @@ final class LiveScoreClient: ObservableObject {
     private var link: ViewerLink?
     private var loop: Task<Void, Never>?
     private var lastContent: ScoreBugState?
+    /// The pitch speed drawn on `preview`, as on the stream.
+    private var previewSpeed: String?
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         // Longer than the script holds a request (`waitSeconds`).
@@ -193,6 +210,19 @@ final class LiveScoreClient: ObservableObject {
         var now: Double?
         var live: ScoreBugState?
         var error: String?
+        var videoLinked: Bool?
+    }
+
+    /// What `streamVideo` adds to a request: only with a live game to link it to.
+    private struct VideoReport: Sendable {
+        var id: String
+        var startedAt: Double
+        var gameId: String
+    }
+
+    private func videoReport() -> VideoReport? {
+        guard let video = streamVideo, let state, state.off != true, let game = state.gameId, !game.isEmpty else { return nil }
+        return VideoReport(id: video.id, startedAt: (video.startedAt.timeIntervalSince1970 * 1000).rounded(), gameId: game)
     }
 
     private struct PollResult {
@@ -208,9 +238,11 @@ final class LiveScoreClient: ObservableObject {
         request.httpMethod = "POST"
         // Like the web app: plain text, so Apps Script takes it as is.
         request.setValue("text/plain;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "action": "liveState", "key": link.key, "since": since, "wait": wait,
-        ])
+        var body: [String: Any] = ["action": "liveState", "key": link.key, "since": since, "wait": wait]
+        if let video = await MainActor.run(body: { self.videoReport() }) {
+            body["video"] = ["id": video.id, "startedAt": video.startedAt, "gameId": video.gameId]
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let outcome: Result<Reply, Error>
         do {
             let (data, response) = try await session.data(for: request)
@@ -243,6 +275,10 @@ final class LiveScoreClient: ObservableObject {
             reply = r
         }
         lastContact = Date()
+        if let linked = reply.videoLinked, let video = streamVideo, linked != videoLinked {
+            videoLinked = linked
+            if linked { StreamLog.shared.write("dashboard", "video \(video.id) linked to the live game on the team dashboard", ["video": video.id]) }
+        }
         guard reply.ok else {
             // A script from before the live score checks the upload token first.
             let message = reply.error == "Wrong token"
@@ -252,7 +288,7 @@ final class LiveScoreClient: ObservableObject {
             return
         }
         guard let live = reply.live else {
-            status = .waiting("No live game yet. In PitchTracker, tick Live score on New game")
+            status = .waiting("No live game yet. In PitchTracker, tick Live score on New game (or Live on the stream for Live BP)")
             show(nil)
             return
         }
@@ -270,6 +306,14 @@ final class LiveScoreClient: ObservableObject {
         show(live)
     }
 
+    /// Shows the radar's speed on the small copy of the graphic, as the stream does (nil: none).
+    /// `AppModel` calls it from its HUD timer. Main queue.
+    func setPreviewSpeed(_ speed: String?) {
+        guard speed != previewSpeed else { return }
+        previewSpeed = speed
+        preview = state.flatMap { ScoreBug.cgImage(state: $0, speed: speed, frameHeight: 360) }
+    }
+
     private func show(_ newState: ScoreBugState?) {
         let content = newState?.content
         guard content != lastContent || (newState == nil) != (state == nil) else { return }
@@ -284,7 +328,7 @@ final class LiveScoreClient: ObservableObject {
             tapHost = hostNow - max(age, 0)
         }
         state = newState
-        preview = newState.flatMap { ScoreBug.cgImage(state: $0, speed: nil, frameHeight: 360) }
+        preview = newState.flatMap { ScoreBug.cgImage(state: $0, speed: previewSpeed, frameHeight: 360) }
         if let delay, delay >= 0, delay < 120 { lastDelay = delay }
         onChange?(newState, tapHost, hostNow, delay)
     }

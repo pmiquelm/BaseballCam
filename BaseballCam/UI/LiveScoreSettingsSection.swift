@@ -35,7 +35,7 @@ struct LiveScoreSettingsSection: View {
         } header: {
             Text("Live score")
         } footer: {
-            Text("Shows the score, inning, count, outs, runners, pitcher and batter from PitchTracker on the stream, top left, with the pitch speed beside it. In PitchTracker, tick Live score on New game. Paste the team dashboard link here (PitchTracker › Settings › Team dashboard › Share link): it can only read. Check the sheet code matches the one in PitchTracker's Settings. Also in recordings burns it into every frame of the files while a game is live, which costs some heat; leave it off to keep the files clean for editing. Every change is logged in events.jsonl either way.")
+            Text("Shows the score, inning, count, outs, runners, pitcher and batter from PitchTracker on the stream, top left, with the pitch speed beside it. In PitchTracker, tick Live score on New game. A Live BP session can go on the stream too (Live on the stream on its setup): then the graphic shows LIVE BP, the team, the count, the pitcher and the batter with their line today. Paste the team dashboard link here (PitchTracker › Settings › Team dashboard › Share link): it can only read. Check the sheet code matches the one in PitchTracker's Settings. Also in recordings burns it into every frame of the files while a game is live, which costs some heat; leave it off to keep the files clean for editing. Every change is logged in events.jsonl either way.")
         }
 
         if model.settings.liveScore.enabled {
@@ -51,6 +51,10 @@ struct LiveScoreSettingsSection: View {
                             .scaledToFit()
                             .frame(maxHeight: 110)
                     }
+                }
+                if client.streamVideo != nil {
+                    LabeledContent("Game video", value: client.videoLinked
+                        ? "Linked on the team dashboard" : "Waiting for the scorer's next update")
                 }
                 if let delay = client.lastDelay {
                     LabeledContent("Tap to this phone", value: String(format: "%.1f s", delay))

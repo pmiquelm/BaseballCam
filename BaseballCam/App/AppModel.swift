@@ -56,6 +56,10 @@ final class AppModel: NSObject, ObservableObject {
     private(set) var currentBroadcastID: String?
     /// The app created `currentBroadcastID` (a video made in YouTube Studio is never deleted).
     private var currentBroadcastOwned = false
+    /// The YouTube video this phone streams to and when its second 0 was filmed (the first frame
+    /// sent; the earliest, if the stream reconnected). The live score client reports it to
+    /// PitchTracker's sheet script, which links the video to the game on the team dashboard.
+    private var streamVideo: LiveScoreClient.StreamVideo?
     /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
     private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
@@ -147,7 +151,17 @@ final class AppModel: NSObject, ObservableObject {
             self.settings.stream.streamKey = stream?.key ?? ""
         }
         youtube.configure(settings.youtube)
+        streamer.onFirstFrame = { [weak self] pts in
+            let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+            let filmed = Date().addingTimeInterval(pts.seconds - hostNow)
+            DispatchQueue.main.async { self?.streamStarted(filmedAt: filmed) }
+        }
+        StreamLog.shared.onEvent = { [weak self] kind, message in
+            guard let self else { return }
+            self.recording.get()?.recordEvent(kind: "stream", message: "\(kind): \(message)", tiers: self.camera.currentTiers)
+        }
         streamer.onStateChange = { [weak self] s in
+            StreamLog.shared.write("state", s.label)
             self?.streamState = s
             if case .failed = s { self?.delayBuffer.set(nil); self?.streamFailedAt = Date() }
         }
@@ -267,9 +281,13 @@ final class AppModel: NSObject, ObservableObject {
             && !(settings.schedule.armed && settings.schedule.broadcastID != nil)
     }
 
-    /// A title for the game: the teams from the live score, else the last one used.
+    /// A title for the game: the teams from the live score (or the team for Live BP), else the last one used.
     func suggestedTitle(for date: Date) -> String {
         let day = date.formatted(.dateTime.day().month(.abbreviated).year())
+        if let state = liveScore.state, state.isBp {
+            let team = state.team?.name ?? state.team?.short ?? ""
+            return team.isEmpty ? "Live BP · \(day)" : "\(team) Live BP · \(day)"
+        }
         if let state = liveScore.state, let away = state.away?.name ?? state.away?.short,
            let home = state.home?.name ?? state.home?.short, !away.isEmpty, !home.isEmpty {
             return "\(away) vs \(home) · \(day)"
@@ -301,13 +319,19 @@ final class AppModel: NSObject, ObservableObject {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { settings.youtube.lastTitle = trimmed }
         isPreparingStream = true
+        StreamLog.shared.write("go-live", "new video \"\(trimmed)\"", [
+            "signedIn": youtube.isSignedIn, "privacy": settings.youtube.privacy,
+            "liveGame": liveScore.state?.gameId ?? "",
+        ])
         Task {
             var id: String?
             var problem: String?
             do {
                 id = try await youtube.createBroadcast(title: trimmed, start: Date())
+                StreamLog.shared.write("video-created", id ?? "", ["video": id ?? ""])
             } catch {
                 problem = error.localizedDescription
+                StreamLog.shared.write("video-not-created", problem ?? "", [:])
             }
             await MainActor.run {
                 self.isPreparingStream = false
@@ -332,12 +356,14 @@ final class AppModel: NSObject, ObservableObject {
             Task { await youtube.end(old, deleteIfUnused: owned) }
         }
         isPreparingStream = true
+        StreamLog.shared.write("go-live", "existing video \(id)", ["video": id, "signedIn": youtube.isSignedIn])
         Task {
             var problem: String?
             do {
                 try await youtube.prepare(id)
             } catch {
                 problem = error.localizedDescription
+                StreamLog.shared.write("not-live", problem ?? "", ["video": id])
             }
             await MainActor.run {
                 self.isPreparingStream = false
@@ -354,6 +380,7 @@ final class AppModel: NSObject, ObservableObject {
         guard !isStreaming else { return }
         guard !settings.stream.streamKey.isEmpty else {
             lastMessage = "Add your YouTube stream key in Settings first."
+            StreamLog.shared.write("not-live", "no stream key", ["video": broadcastID ?? ""])
             if let broadcastID, owned { Task { await youtube.delete(broadcastID) } }
             return
         }
@@ -377,8 +404,55 @@ final class AppModel: NSObject, ObservableObject {
         buffer.onVideo = { streamer.appendVideo($0) }
         buffer.onAudio = { streamer.appendAudio($0, when: $1) }
         delayBuffer.set(buffer)
+        StreamLog.shared.write("start", currentBroadcastID.map { "to video \($0)" } ?? "with no video (the stream key's own settings)", [
+            "video": currentBroadcastID ?? "", "server": stream.serverURL, "key": StreamLog.keyHint(stream.streamKey),
+            "delay": stream.delaySeconds, "fps": fps, "size": "\(stream.width)x\(stream.height)", "kbps": stream.videoBitrateKbps,
+        ])
         streamer.start(settings: stream, fps: fps)
         UIApplication.shared.isIdleTimerDisabled = true
+        if let id = currentBroadcastID { watchVideo(id) }
+    }
+
+    /// The stream (re)connected: its first frame was filmed at `filmedAt`. A reconnect to the same
+    /// video keeps the earlier start; a video the app couldn't name (no broadcast) isn't reported.
+    private func streamStarted(filmedAt: Date) {
+        guard isStreaming, let id = currentBroadcastID else { return }
+        StreamLog.shared.write("first-frame", "filmed at \(ISO8601DateFormatter().string(from: filmedAt))", ["video": id])
+        if let known = streamVideo, known.id == id, known.startedAt <= filmedAt { return }
+        streamVideo = LiveScoreClient.StreamVideo(id: id, startedAt: filmedAt)
+        liveScore.streamVideo = streamVideo
+    }
+
+    /// Asks YouTube how the video and its stream key are doing, 20 s and 60 s after going live and then
+    /// every 2 minutes while streaming to it, and logs it. If the video still hasn't started after a
+    /// minute, says why on screen: YouTube isn't receiving this phone's stream, or it is but hasn't
+    /// started the video.
+    private func watchVideo(_ id: String) {
+        let youtube = self.youtube
+        Task { [weak self] in
+            var warned = false
+            for (n, wait) in ([20.0, 40.0] + Array(repeating: 120.0, count: 300)).enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard let self, await MainActor.run(body: { self.isStreaming && self.currentBroadcastID == id }) else { return }
+                do {
+                    let s = try await youtube.videoState(id)
+                    StreamLog.shared.write("youtube", "video \(s.lifecycle), key \(s.streamStatus)" + (s.health.isEmpty ? "" : " (\(s.health))"), [
+                        "video": id, "lifecycle": s.lifecycle, "streamStatus": s.streamStatus, "health": s.health,
+                        "issue": s.issue, "key": s.key,
+                    ])
+                    let started = ["live", "liveStarting", "testing", "testStarting"].contains(s.lifecycle)
+                    if n >= 1, !started, !warned {
+                        warned = true
+                        let why = s.streamStatus == "active"
+                            ? "YouTube is receiving the stream but hasn't started the video (it's \(s.lifecycle))."
+                            : "YouTube isn't receiving this phone's stream (key \(s.key): \(s.streamStatus))."
+                        await MainActor.run { self.lastMessage = why + (s.issue.isEmpty ? "" : " \(s.issue)") }
+                    }
+                } catch {
+                    StreamLog.shared.write("youtube", "couldn't ask: \(error.localizedDescription)", ["video": id])
+                }
+            }
+        }
     }
 
     /// A broadcast left over from a stream that failed long ago belongs to an earlier game: end it.
@@ -386,13 +460,18 @@ final class AppModel: NSObject, ObservableObject {
         guard !isStreaming, let id = currentBroadcastID, let failed = streamFailedAt,
               Date().timeIntervalSince(failed) > 20 * 60 else { return }
         currentBroadcastID = nil
+        streamVideo = nil
+        liveScore.streamVideo = nil
         let youtube = self.youtube, owned = currentBroadcastOwned
         Task { await youtube.end(id, deleteIfUnused: owned) }
     }
 
     /// Ends the stream, and the game's YouTube broadcast with it.
     func stopStreaming() {
+        StreamLog.shared.write("stop", "End stream", ["video": currentBroadcastID ?? ""])
         streamer.stop()
+        streamVideo = nil
+        liveScore.streamVideo = nil
         delayBuffer.set(nil)
         onAirCamera = nil
         updateIdleTimer()
@@ -519,6 +598,9 @@ final class AppModel: NSObject, ObservableObject {
         droppedFrames = DropCounter.shared.snapshot()
         thermal = ProcessInfo.processInfo.thermalState
         cameraTiers = camera.currentTiers
+        // The small copy of the graphic on this screen shows the pitch speed when the stream does.
+        let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        liveScore.setPreviewSpeed(settings.radar.showOnStream ? overlay.speed(at: hostNow) : nil)
         // Free space where the recording goes (the drive, if chosen and plugged in).
         let session = recording.get()
         if let session, session.isWritingToDrive, !StorageLocation.isReachable(session.folder) {

@@ -84,6 +84,14 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
    Streaming and recording are independent, and a dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
+**When a stream doesn't work:** every step is logged in **Files › On My iPhone › BaseballCam › Stream Logs**
+(`stream-YYYY-MM-DD.jsonl`, one JSON line per event, kept whether or not the phone records): going live, YouTube's
+answers and errors, the connection, and what YouTube says about the video and the stream key 20 s and 60 s after going
+live and every 2 minutes after. If the video still hasn't started after a minute, the camera screen says why: YouTube
+isn't receiving this phone's stream, or it is but hasn't started the video. A video the app made that never went live
+is deleted on End stream (the log says so). Stream keys are logged by their last 4 characters only. While recording,
+the same events go into the recording's `events.jsonl` (kind `stream`).
+
 ## Live score from PitchTracker
 
 The stream can show the game situation from [PitchTracker](https://github.com/pmiquelm/PitchTracker), top left:
@@ -102,6 +110,11 @@ score, the speed alone is shown in the same style, also top left.
 3. Here, **Settings › Live score**: turn it on, **Paste** the link, and check the **sheet code** matches the one in
    PitchTracker's Settings. *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
 
+**Live BP** works the same way: tick **Live on the stream** on PitchTracker's Live BP setup (or **☰ › Turn on live
+graphic** during the session). The graphic is then smaller: *LIVE BP*, the team and the count on top (the speed
+beside it after each pitch), and the pitcher and the batter with what they've done in this session underneath. No
+score, inning, outs or runners. Between at-bats the last batter stays up with their new line until the next is picked.
+
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
 in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
 key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
@@ -111,11 +124,17 @@ after the pitch. That needs the tap to reach this phone within about *stream del
 slow scorer or script, raise the stream delay. If a request fails, the
 graphic keeps the last situation; it comes down when the scorer turns live off, or after 45 minutes without news.
 
+- **The small copy on the camera screen** shows the pitch speed when the stream does (Pitch radar › *Show on
+  stream*), at the moment it appears before the stream delay.
 - **On the stream only, by default.** *Also in recordings* burns it into every frame of the files while a game is
   live (more GPU work and heat). The pitch speed goes into the files as before (Pitch radar › *Show speed in saved video*).
 - Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the
   seconds from the scorer's tap to this phone.
 - The pitch radar settings still decide whether the speed is on the stream and in the files.
+- **The game's video goes on the team dashboard by itself.** Streaming to a YouTube video (signed in with Google)
+  while a game is live, this phone tells PitchTracker's sheet script which video it is and when it started; the
+  scorer's next update links it to the game, and the dashboard works out every at-bat's time in it. **Now › Game
+  video** says when it's linked. Live BP works the same. See [HowItWorks 14.7](docs/HowItWorks.md#147-the-games-video-on-the-team-dashboard).
 - The link is remembered (only deleting the app forgets it). If someone replaces the dashboard link in PitchTracker,
   paste the new one.
 - How it all works, step by step: [HowItWorks.md, Part 14](docs/HowItWorks.md#part-14-live-score-from-pitchtracker).
