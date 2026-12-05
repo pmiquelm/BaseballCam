@@ -267,9 +267,13 @@ final class AppModel: NSObject, ObservableObject {
             && !(settings.schedule.armed && settings.schedule.broadcastID != nil)
     }
 
-    /// A title for the game: the teams from the live score, else the last one used.
+    /// A title for the game: the teams from the live score (or the team for Live BP), else the last one used.
     func suggestedTitle(for date: Date) -> String {
         let day = date.formatted(.dateTime.day().month(.abbreviated).year())
+        if let state = liveScore.state, state.isBp {
+            let team = state.team?.name ?? state.team?.short ?? ""
+            return team.isEmpty ? "Live BP · \(day)" : "\(team) Live BP · \(day)"
+        }
         if let state = liveScore.state, let away = state.away?.name ?? state.away?.short,
            let home = state.home?.name ?? state.home?.short, !away.isEmpty, !home.isEmpty {
             return "\(away) vs \(home) · \(day)"
