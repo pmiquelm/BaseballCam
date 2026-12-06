@@ -83,7 +83,7 @@ struct SettingsPageView: View {
                 YouTubeAccountSection(account: model.youtube)
                 streamSection
             case .radar: RadarSettingsSection()
-            case .liveScore: LiveScoreSettingsSection(client: model.liveScore)
+            case .liveScore: LiveScoreSettingsSection(client: model.liveScore, outbox: model.sheetOutbox)
             case .director: directorSection
             case .device: infoSection
             }

@@ -106,9 +106,9 @@ score, the speed alone is shown in the same style, also top left.
 
 1. In PitchTracker, tick **Live score on the stream** on **New game**. The scorer keeps the runs and the runners up to
    date there (walks, home runs and the third out move them by themselves).
-2. In PitchTracker, **Settings › Team dashboard › Share link**, and get that link to the camera phone.
-3. Here, **Settings › Live score**: turn it on, **Paste** the link, and check the **sheet code** matches the one in
-   PitchTracker's Settings. *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
+2. In PitchTracker, **Settings › Camera (BaseballCam) › Share camera code**, and get that code to the camera phone.
+3. Here, **Settings › Live score**: turn it on, **Paste** the code, and check the **sheet code** matches the one in
+   PitchTracker's Settings. (A team dashboard link works too, but only reads: no speeds or video go to the sheet.) *Now* shows what's coming in, and a small copy of the graphic appears on the camera screen.
 
 **Live BP** works the same way: tick **Live on the stream** on PitchTracker's Live BP setup (or **☰ › Turn on live
 graphic** during the session). The graphic is then smaller: *LIVE BP*, the team and the count on top (the speed
@@ -116,8 +116,7 @@ beside it after each pitch), and the pitcher and the batter with what they've do
 score, inning, outs or runners. Between at-bats the last batter stays up with their new line until the next is picked.
 
 How it gets here: after every tap, PitchTracker sends the whole situation to its Google sheet script, which keeps it
-in memory (not in the sheet). This phone keeps a request open to the script (with the dashboard link's read-only
-key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
+in memory (not in the sheet). This phone keeps a request open to the script (with the camera code's key), and the script answers it as soon as a newer situation arrives, so a tap gets here a moment after the script
 has it (usually 1–3 s after the tap). A change is dated back (to 2.5 s after the pitch's radar reading, or
 else to the scorer's tap), as far as the stream delay allows, so on the delayed stream the count changes right
 after the pitch. That needs the tap to reach this phone within about *stream delay − 3 s* of the pitch: with a
@@ -131,11 +130,15 @@ graphic keeps the last situation; it comes down when the scorer turns live off, 
 - Every change is logged in `events.jsonl` (`"kind": "live"`) with the whole situation and `tapToCamera`, the
   seconds from the scorer's tap to this phone.
 - The pitch radar settings still decide whether the speed is on the stream and in the files.
+- **Pitch speeds go to the sheet by themselves.** With the radar connected, each reading matched to a pitch of the
+  live score is written to the sheet's **PitchSpeeds** tab with that pitch (the live score carries its id), and the
+  team dashboard shows them (*Pitch speed* on the Pitchers tab). They wait on this phone until the sheet confirms
+  them: **To the sheet** in Settings › Live score shows how many are waiting and sent.
 - **The game's video goes on the team dashboard by itself.** Streaming to a YouTube video (signed in with Google)
-  while a game is live, this phone tells PitchTracker's sheet script which video it is and when it started; the
-  scorer's next update links it to the game, and the dashboard works out every at-bat's time in it. **Now › Game
-  video** says when it's linked. Live BP works the same. See [HowItWorks 14.7](docs/HowItWorks.md#147-the-games-video-on-the-team-dashboard).
-- The link is remembered (only deleting the app forgets it). If someone replaces the dashboard link in PitchTracker,
+  while a game is live, this phone writes which video it is and when it started into the sheet's **Videos** tab, and
+  the dashboard works out every at-bat's time in it. **To the sheet › Game video** says when it's linked. Live BP
+  works the same. See [HowItWorks 14.7](docs/HowItWorks.md#147-pitch-speeds-and-the-games-video-to-the-sheet).
+- The code is remembered (only deleting the app forgets it). If someone replaces the camera code in PitchTracker,
   paste the new one.
 - How it all works, step by step: [HowItWorks.md, Part 14](docs/HowItWorks.md#part-14-live-score-from-pitchtracker).
 

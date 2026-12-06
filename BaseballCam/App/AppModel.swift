@@ -48,6 +48,9 @@ final class AppModel: NSObject, ObservableObject {
     let radar = RadarManager()
     /// The live score from PitchTracker (polls its sheet script).
     let liveScore = LiveScoreClient()
+    /// Sends each pitch's radar speed and the stream's video to the sheet, with the camera code
+    /// pasted in Settings › Live score (a team dashboard link can only read).
+    let sheetOutbox = SheetOutbox()
     /// Google sign-in: creates a titled YouTube broadcast for each game.
     let youtube = YouTubeAccount()
     /// Creating the game's YouTube broadcast before going live.
@@ -57,9 +60,13 @@ final class AppModel: NSObject, ObservableObject {
     /// The app created `currentBroadcastID` (a video made in YouTube Studio is never deleted).
     private var currentBroadcastOwned = false
     /// The YouTube video this phone streams to and when its second 0 was filmed (the first frame
-    /// sent; the earliest, if the stream reconnected). The live score client reports it to
-    /// PitchTracker's sheet script, which links the video to the game on the team dashboard.
-    private var streamVideo: LiveScoreClient.StreamVideo?
+    /// sent; the earliest, if the stream reconnected). `sheetOutbox` writes it to the sheet with the
+    /// live game's id, which links the video to the game on the team dashboard.
+    private struct StreamVideo: Equatable {
+        var id: String
+        var startedAt: Date
+    }
+    private var streamVideo: StreamVideo?
     /// When the stream last failed (gave up reconnecting). Going live within 20 min of that continues the same game.
     private var streamFailedAt: Date?
     /// What's drawn over the stream and the recordings: live score and pitch speeds.
@@ -142,8 +149,10 @@ final class AppModel: NSObject, ObservableObject {
             let at = max(timing.at, now - maxBackdate)
             self.overlay.setLive(state, at: at)
             self.recording.get()?.recordLive(state, at: at, delay: delay, timing: timing)
+            self.sendToSheet(state, timing: timing, now: now)
         }
         liveScore.configure(settings.liveScore)
+        sheetOutbox.configure(ViewerLink.parse(settings.liveScore.link))
         youtube.currentStreamKey = { [weak self] in self?.settings.stream.streamKey ?? "" }
         youtube.useStream = { [weak self] stream in
             guard let self else { return }
@@ -419,8 +428,27 @@ final class AppModel: NSObject, ObservableObject {
         guard isStreaming, let id = currentBroadcastID else { return }
         StreamLog.shared.write("first-frame", "filmed at \(ISO8601DateFormatter().string(from: filmedAt))", ["video": id])
         if let known = streamVideo, known.id == id, known.startedAt <= filmedAt { return }
-        streamVideo = LiveScoreClient.StreamVideo(id: id, startedAt: filmedAt)
-        liveScore.streamVideo = streamVideo
+        streamVideo = StreamVideo(id: id, startedAt: filmedAt)
+        reportStreamVideo()
+    }
+
+    /// The pitch's radar speed (when `PitchTiming` matched a reading to the pitch this change added),
+    /// and the stream's video, once there's a live game to link it to. `now` is the host time the
+    /// change arrived.
+    private func sendToSheet(_ state: ScoreBugState?, timing: PitchTiming.LiveTiming, now: Double) {
+        guard let state, state.off != true, let game = state.gameId, !game.isEmpty else { return }
+        if let reading = timing.reading, let pitch = state.pitchId, !pitch.isEmpty {
+            let measured = Date().addingTimeInterval(reading.t - now)
+            sheetOutbox.addSpeed(.init(pitchId: pitch, gameId: game, mph: (reading.mph * 10).rounded() / 10,
+                                       measuredAt: (measured.timeIntervalSince1970 * 1000).rounded()))
+        }
+        reportStreamVideo()
+    }
+
+    private func reportStreamVideo() {
+        guard let video = streamVideo, let state = liveScore.state, state.off != true,
+              let game = state.gameId, !game.isEmpty else { return }
+        sheetOutbox.setVideo(.init(id: video.id, startedAt: (video.startedAt.timeIntervalSince1970 * 1000).rounded(), gameId: game))
     }
 
     /// Asks YouTube how the video and its stream key are doing, 20 s and 60 s after going live and then
@@ -461,7 +489,6 @@ final class AppModel: NSObject, ObservableObject {
               Date().timeIntervalSince(failed) > 20 * 60 else { return }
         currentBroadcastID = nil
         streamVideo = nil
-        liveScore.streamVideo = nil
         let youtube = self.youtube, owned = currentBroadcastOwned
         Task { await youtube.end(id, deleteIfUnused: owned) }
     }
@@ -471,7 +498,6 @@ final class AppModel: NSObject, ObservableObject {
         StreamLog.shared.write("stop", "End stream", ["video": currentBroadcastID ?? ""])
         streamer.stop()
         streamVideo = nil
-        liveScore.streamVideo = nil
         delayBuffer.set(nil)
         onAirCamera = nil
         updateIdleTimer()
@@ -564,7 +590,10 @@ final class AppModel: NSObject, ObservableObject {
     private func settingsChanged(from old: AppSettings) {
         settings.save()
         if settings.radar != old.radar { radar.settings = settings.radar; pitchTiming.config = settings.radar.timingConfig }
-        if settings.liveScore != old.liveScore { liveScore.configure(settings.liveScore) }
+        if settings.liveScore != old.liveScore {
+            liveScore.configure(settings.liveScore)
+            sheetOutbox.configure(ViewerLink.parse(settings.liveScore.link))
+        }
         if settings.youtube != old.youtube { youtube.configure(settings.youtube) }
         if settings.radar != old.radar || settings.liveScore != old.liveScore { updateOverlayLayers() }
         if settings.director != old.director {

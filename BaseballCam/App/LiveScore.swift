@@ -7,8 +7,10 @@ import Foundation
 struct LiveScoreSettings: Codable, Equatable {
     /// Read the live score and draw it on the stream.
     var enabled = false
-    /// The PitchTracker team dashboard link. It carries the sheet script's address and the
-    /// read-only viewer key: it can't change anything in the sheet.
+    /// The camera code from PitchTracker (Settings › Camera), or a team dashboard link. Both carry the
+    /// sheet script's address and a key. The camera code's key also writes this phone's pitch speeds
+    /// and its stream's video link to the sheet (`SheetOutbox`), and nothing else; a dashboard link
+    /// can only read.
     var link = ""
     /// Burn the score into the recorded files too (every frame while a game is live: more heat).
     var showInRecording = false
@@ -28,13 +30,19 @@ struct LiveScoreSettings: Codable, Equatable {
     }
 }
 
-/// A PitchTracker team dashboard link, read the same way as `decodeViewerLink` in its js/connect.js:
+/// A PitchTracker camera code, read the same way as `decodeCameraCode` in its js/connect.js:
+///   cam=<deployment id>.<camera key>
+///   camera=<base64url JSON {v: 1, u: <script address>, k: <camera key>}>
+/// (also inside other text, as when it's shared in a message), or a team dashboard link, read the
+/// same way as `decodeViewerLink`:
 ///   https://<app>/dashboard/#v=<deployment id>.<viewer key>
 ///   https://<app>/dashboard/#view=<base64url JSON {v: 1, u: <script address>, k: <viewer key>}>
 /// or just the part after `v=`. Only exact Apps Script web app addresses are accepted.
 struct ViewerLink: Equatable {
     let url: URL
     let key: String
+    /// A camera code: its key can also write this phone's pitch speeds and stream video to the sheet.
+    var isCamera = false
 
     private static let id = "[A-Za-z0-9_-]{10,200}"
     private static let token = "[A-Za-z0-9_-]{8,200}"
@@ -42,6 +50,20 @@ struct ViewerLink: Equatable {
     static func parse(_ input: String) -> ViewerLink? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
+        if let long = firstGroup("(?:^|[\\s#&?])camera=([^&\\s#]+)", in: s) {
+            guard let data = base64URLDecode(long),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (json["v"] as? Int) == 1,
+                  let u = json["u"] as? String, isValidScriptURL(u),
+                  let k = json["k"] as? String, matches("^\(token)$", k),
+                  let url = URL(string: u)
+            else { return nil }
+            return ViewerLink(url: url, key: k, isCamera: true)
+        }
+        if let short = firstGroup("(?:^|[\\s#&?])cam=([^&\\s#]+)", in: s) {
+            guard let code = shortCode(short) else { return nil }
+            return ViewerLink(url: code.url, key: code.key, isCamera: true)
+        }
         if let long = firstGroup("(?:^|[#&?])view=([^&\\s#]+)", in: s) {
             guard let data = base64URLDecode(long),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -60,12 +82,18 @@ struct ViewerLink: Equatable {
         } else {
             code = s
         }
+        guard let parsed = shortCode(code) else { return nil }
+        return ViewerLink(url: parsed.url, key: parsed.key)
+    }
+
+    /// "<deployment id>.<key>" → the script's address and the key.
+    private static func shortCode(_ code: String) -> (url: URL, key: String)? {
         guard let regex = try? NSRegularExpression(pattern: "^(\(id))\\.(\(token))$"),
               let m = regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)),
               let idRange = Range(m.range(at: 1), in: code), let keyRange = Range(m.range(at: 2), in: code),
               let url = URL(string: "https://script.google.com/macros/s/\(code[idRange])/exec")
         else { return nil }
-        return ViewerLink(url: url, key: String(code[keyRange]))
+        return (url: url, key: String(code[keyRange]))
     }
 
     /// The sheet code PitchTracker shows in its Settings ("K7Q-X2M"): the first 30 bits of a SHA-256
@@ -133,21 +161,6 @@ final class LiveScoreClient: ObservableObject {
     /// When the last answer from the script came in.
     @Published private(set) var lastContact: Date?
 
-    /// The YouTube video this phone streams to, and when its second 0 was filmed.
-    struct StreamVideo: Equatable {
-        var id: String
-        var startedAt: Date
-    }
-
-    /// Set by `AppModel` while streaming to a YouTube video. Every request then reports it with the
-    /// live game's id, and PitchTracker's sheet script links the video to that game on the team
-    /// dashboard (written by the scorer's next update: this link can only read). Main queue.
-    @Published var streamVideo: StreamVideo? {
-        didSet { if streamVideo != oldValue { videoLinked = false } }
-    }
-    /// The script has linked `streamVideo` to the live game.
-    @Published private(set) var videoLinked = false
-
     /// (state or nil to hide, host time of the scorer's tap if known, host time it arrived, seconds
     /// since the tap). Main queue.
     var onChange: ((ScoreBugState?, Double?, Double, Double?) -> Void)?
@@ -171,7 +184,7 @@ final class LiveScoreClient: ObservableObject {
     /// Starts, stops or re-points the polling. Main queue.
     func configure(_ settings: LiveScoreSettings) {
         let newLink = settings.enabled ? ViewerLink.parse(settings.link) : nil
-        if newLink == nil { status = settings.enabled ? .failed("Paste the team dashboard link from PitchTracker") : .off }
+        if newLink == nil { status = settings.enabled ? .failed("Paste the camera code from PitchTracker (Settings › Camera)") : .off }
         guard newLink != link || (newLink != nil && loop == nil) else { return }
         loop?.cancel()
         loop = nil
@@ -210,19 +223,6 @@ final class LiveScoreClient: ObservableObject {
         var now: Double?
         var live: ScoreBugState?
         var error: String?
-        var videoLinked: Bool?
-    }
-
-    /// What `streamVideo` adds to a request: only with a live game to link it to.
-    private struct VideoReport: Sendable {
-        var id: String
-        var startedAt: Double
-        var gameId: String
-    }
-
-    private func videoReport() -> VideoReport? {
-        guard let video = streamVideo, let state, state.off != true, let game = state.gameId, !game.isEmpty else { return nil }
-        return VideoReport(id: video.id, startedAt: (video.startedAt.timeIntervalSince1970 * 1000).rounded(), gameId: game)
     }
 
     private struct PollResult {
@@ -238,10 +238,7 @@ final class LiveScoreClient: ObservableObject {
         request.httpMethod = "POST"
         // Like the web app: plain text, so Apps Script takes it as is.
         request.setValue("text/plain;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["action": "liveState", "key": link.key, "since": since, "wait": wait]
-        if let video = await MainActor.run(body: { self.videoReport() }) {
-            body["video"] = ["id": video.id, "startedAt": video.startedAt, "gameId": video.gameId]
-        }
+        let body: [String: Any] = ["action": "liveState", "key": link.key, "since": since, "wait": wait]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let outcome: Result<Reply, Error>
         do {
@@ -275,10 +272,6 @@ final class LiveScoreClient: ObservableObject {
             reply = r
         }
         lastContact = Date()
-        if let linked = reply.videoLinked, let video = streamVideo, linked != videoLinked {
-            videoLinked = linked
-            if linked { StreamLog.shared.write("dashboard", "video \(video.id) linked to the live game on the team dashboard", ["video": video.id]) }
-        }
         guard reply.ok else {
             // A script from before the live score checks the upload token first.
             let message = reply.error == "Wrong token"
@@ -341,7 +334,7 @@ struct LiveScoreError: Error {
 
 /// Apps Script answers a web app request with a redirect to the actual reply. Follow it with a
 /// plain GET (as browsers do), never re-sending the body.
-private final class RedirectAsGet: NSObject, URLSessionTaskDelegate {
+final class RedirectAsGet: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         guard let url = request.url else { completionHandler(nil); return }

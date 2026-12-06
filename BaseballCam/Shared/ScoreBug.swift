@@ -35,6 +35,9 @@ struct ScoreBugState: Codable, Equatable {
     var gameId: String?
     /// When the scorer tapped the change (their clock, ms since 1970).
     var changedAt: Double?
+    /// The pitch that tap recorded (its row id in PitchTracker's Pitches tab); empty when the tap
+    /// wasn't a pitch. The radar's speed of that pitch is sent to the sheet with it.
+    var pitchId: String?
     /// When their phone sent it, and when the script got it (ms since 1970).
     var sentAt: Double?
     var receivedAt: Double?

@@ -61,12 +61,23 @@ final class PitchTiming {
         case arrival
     }
 
+    /// The radar reading a pitch from the live score was matched to.
+    struct MatchedReading: Equatable {
+        /// Host time of the reading.
+        var t: Double
+        var mph: Double
+    }
+
     struct LiveTiming: Equatable {
         /// Host time to show the change from (before the stream-delay limit is applied).
         var at: Double
         var anchor: Anchor
-        /// Host time of the matched radar reading.
+        /// Host time of the matched radar reading, when the change is timed from it.
         var pitchAt: Double?
+        /// The reading of the pitch this change added, whenever there is one: also for a ball in play,
+        /// a strikeout or a walk, which keep the scorer's timing. Its speed goes to the sheet with the
+        /// pitch's id (`SheetOutbox`).
+        var reading: MatchedReading? = nil
     }
 
     var config = Config()
@@ -135,13 +146,14 @@ final class PitchTiming {
         if let i = match {
             for j in 0...i { pitches[j].used = true }
         }
-        guard Self.isPlainPitch(from: previous, to: state) else { return LiveTiming(at: tap, anchor: .tap) }
+        let reading = match.map { MatchedReading(t: pitches[$0].t, mph: pitches[$0].mph) }
+        guard Self.isPlainPitch(from: previous, to: state) else { return LiveTiming(at: tap, anchor: .tap, reading: reading) }
         let shownAfterPitch = config.speedDelay + config.countDelay
         if let i = match {
             let pitchAt = pitches[i].t
             tapLags.append(tap - pitchAt)
             if tapLags.count > 15 { tapLags.removeFirst() }
-            return LiveTiming(at: pitchAt + shownAfterPitch, anchor: .radar, pitchAt: pitchAt)
+            return LiveTiming(at: pitchAt + shownAfterPitch, anchor: .radar, pitchAt: pitchAt, reading: reading)
         }
         if tapLags.count >= 3 {
             let lag = min(max(tapLags.sorted()[tapLags.count / 2], 0), 8)
