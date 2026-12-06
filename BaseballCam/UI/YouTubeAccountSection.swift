@@ -32,6 +32,7 @@ struct YouTubeAccountSection: View {
                 }
                 TextField("Description (every game)", text: $model.settings.youtube.description, axis: .vertical)
                     .lineLimit(2...6)
+                Toggle("Thumbnail from the camera", isOn: $model.settings.youtube.autoThumbnail)
                 streamKeyPicker
                 DisclosureGroup("Upcoming on YouTube (\(account.upcoming.count))") {
                     ForEach(account.upcoming) { Text($0.label).font(.footnote) }

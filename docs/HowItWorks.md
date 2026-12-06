@@ -1949,6 +1949,8 @@ from the project's free daily allowance of 10,000:
 | `PUT liveBroadcasts` (contentDetails) | turns auto-start on / auto-stop off on a game made in Studio | 50 |
 | `POST liveBroadcasts/transition?broadcastStatus=complete` | **End stream** | 50 |
 | `DELETE liveBroadcasts` | cancelling a scheduled start whose video the app made | 50 |
+| `GET liveBroadcasts?id=…` (snippet) | the title for the thumbnail of a video the app made | 1 |
+| `POST thumbnails/set` (to `…/upload/youtube/v3/`) | the thumbnail of a video the app made (15.8) | 50 |
 
 A game costs about 200 units at most, so the allowance covers dozens of games a day.
 
@@ -1986,6 +1988,15 @@ description from Settings, the scheduled time, and auto-start on / auto-stop off
 seconds later. YouTube sees data arriving on the stream key, finds the one broadcast bound to it with auto-start,
 and switches it to *live*. That usually takes 10–30 seconds. The app doesn't wait or check: from here on it's only
 pushing video.
+
+**The thumbnail.** YouTube has no setting that makes a frame of the stream the thumbnail: without one, a live
+video shows the channel's picture. So for a video the app made (New video, or a scheduled start's new video), 10 s
+after the first frame goes out, `makeThumbnail` asks the delay buffer for the next frame it sends (graphic
+included, as viewers see it), draws the video's title and date across the bottom (`Thumbnail.jpeg`, 1280×720) and
+uploads it with `thumbnails/set`. Once per video: a reconnect doesn't redo it. A video made in YouTube Studio keeps
+its own thumbnail. YouTube only accepts custom thumbnails from a channel with a verified phone number (YouTube
+Studio › Settings › Channel › Feature eligibility); otherwise the message says it wasn't set. Off with **Settings ›
+YouTube live › Thumbnail from the camera**.
 
 **If YouTube can't be reached** when you tap Go live:
 

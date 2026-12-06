@@ -222,7 +222,9 @@ YouTube Studio (so you can share the links days before), or let the app make one
 
 - **Go live** lists your live and upcoming YouTube videos, plus **New video…**. Pick the game. A new video asks
   for the title, filled in from the live score's team names when PitchTracker has a game live, otherwise with
-  the last title used.
+  the last title used. A few seconds after it goes live, the app sets its thumbnail: a frame from the stream with
+  the title and date on it (**Settings › YouTube live › Thumbnail from the camera**; the channel needs custom
+  thumbnails allowed, i.e. a verified phone number). Videos made in YouTube Studio keep their own thumbnail.
 - **Scheduled start** has the same choice. Picking a game made in YouTube Studio sets the start time to the
   game's. A new video is created on YouTube when you arm; changing the schedule replaces it, cancelling deletes it.
 - **Picking a game** ties that video to the phone's stream key, turns its auto-start on and auto-stop off, and
