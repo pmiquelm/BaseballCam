@@ -48,6 +48,15 @@ final class StreamDelayBuffer {
     var overlayImage: ((_ t: Double, _ height: Int) -> CIImage?)?
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
 
+    /// One-shot: the next frame sent to the stream (graphic included), as viewers see it.
+    private let grabLock = NSLock()
+    private var pendingGrab: ((CGImage) -> Void)?
+
+    /// Hands the next frame that goes out on the stream to `handler` (on the capture data queue).
+    func grabFrame(_ handler: @escaping (CGImage) -> Void) {
+        grabLock.lock(); pendingGrab = handler; grabLock.unlock()
+    }
+
     /// The camera viewers are currently seeing (lags the director by `delay`).
     var onAirCamera: CameraRole {
         timelineLock.lock(); defer { timelineLock.unlock() }
@@ -149,6 +158,15 @@ final class StreamDelayBuffer {
         for (frame, pick) in zip(released, picks) where frame.role == pick {
             if let pixelBuffer = frame.sb.imageBuffer, let overlay = overlayImage?(frame.pts, height) {
                 drawOverlay(overlay, into: pixelBuffer)
+            }
+            grabLock.lock()
+            let grab = pendingGrab
+            pendingGrab = nil
+            grabLock.unlock()
+            if let grab, let pixelBuffer = frame.sb.imageBuffer {
+                // Rendered now: the pixel buffer goes back to the pool once the encoder is done with it.
+                let image = CIImage(cvPixelBuffer: pixelBuffer)
+                if let cg = ciContext.createCGImage(image, from: image.extent) { grab(cg) }
             }
             onVideo?(frame.sb)
         }

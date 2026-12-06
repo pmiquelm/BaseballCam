@@ -56,6 +56,8 @@ final class AppModel: NSObject, ObservableObject {
     private(set) var currentBroadcastID: String?
     /// The app created `currentBroadcastID` (a video made in YouTube Studio is never deleted).
     private var currentBroadcastOwned = false
+    /// A video the app made that still needs its thumbnail (see `makeThumbnail`).
+    private var thumbnailWanted: String?
     /// The YouTube video this phone streams to and when its second 0 was filmed (the first frame
     /// sent; the earliest, if the stream reconnected). The live score client reports it to
     /// PitchTracker's sheet script, which links the video to the game on the team dashboard.
@@ -389,6 +391,8 @@ final class AppModel: NSObject, ObservableObject {
         if let broadcastID {
             currentBroadcastID = broadcastID
             currentBroadcastOwned = owned
+            // Only videos the app made: one made in YouTube Studio keeps the thumbnail set there.
+            thumbnailWanted = owned && settings.youtube.autoThumbnail ? broadcastID : nil
         }
         streamFailedAt = nil
         let fps = configuration?.format.fps ?? 30
@@ -418,9 +422,52 @@ final class AppModel: NSObject, ObservableObject {
     private func streamStarted(filmedAt: Date) {
         guard isStreaming, let id = currentBroadcastID else { return }
         StreamLog.shared.write("first-frame", "filmed at \(ISO8601DateFormatter().string(from: filmedAt))", ["video": id])
+        if thumbnailWanted == id {
+            thumbnailWanted = nil
+            makeThumbnail(id, date: filmedAt)
+        }
         if let known = streamVideo, known.id == id, known.startedAt <= filmedAt { return }
         streamVideo = LiveScoreClient.StreamVideo(id: id, startedAt: filmedAt)
         liveScore.streamVideo = streamVideo
+    }
+
+    /// A few seconds into the stream, takes the frame viewers are seeing (graphic included), writes
+    /// the video's title and date on it, and sets it as the video's thumbnail. Without one, YouTube
+    /// shows the channel's picture until the video ends.
+    private func makeThumbnail(_ id: String, date: Date) {
+        let youtube = self.youtube, buffer = self.delayBuffer
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard let self, await MainActor.run(body: { self.isStreaming && self.currentBroadcastID == id }),
+                  let stream = buffer.get() else { return }
+            let frame: CGImage? = await withCheckedContinuation { done in
+                let once = Locked(false)
+                stream.grabFrame { image in
+                    if once.mutate({ let first = !$0; $0 = true; return first }) { done.resume(returning: image) }
+                }
+                // No frame within 5 s (the stream stopped): give up.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                    if once.mutate({ let first = !$0; $0 = true; return first }) { done.resume(returning: nil) }
+                }
+            }
+            guard let frame else {
+                StreamLog.shared.write("thumbnail", "no frame from the stream", ["video": id])
+                return
+            }
+            do {
+                var title = try await youtube.title(of: id)
+                if title.isEmpty { title = "Baseball" }
+                guard let jpeg = Thumbnail.jpeg(frame: frame, title: title, date: date) else {
+                    StreamLog.shared.write("thumbnail", "couldn't make the picture", ["video": id])
+                    return
+                }
+                try await youtube.setThumbnail(id, jpeg: jpeg)
+                StreamLog.shared.write("thumbnail", "set (\(jpeg.count / 1000) kB)", ["video": id])
+            } catch {
+                StreamLog.shared.write("thumbnail", "not set: \(error.localizedDescription)", ["video": id])
+                await MainActor.run { self.lastMessage = "No thumbnail (\(error.localizedDescription))." }
+            }
+        }
     }
 
     /// Asks YouTube how the video and its stream key are doing, 20 s and 60 s after going live and then
