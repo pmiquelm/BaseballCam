@@ -1403,7 +1403,8 @@ pitch.
 
 `AppSettings` is one `Codable` struct saved as JSON in `UserDefaults`, and saved again after every change, so
 everything in Settings survives app restarts and TestFlight updates (only deleting the app wipes it). That
-includes the PitchTracker dashboard link for the live score: it carries a read-only key, so it stays in the JSON.
+includes the PitchTracker camera code for the live score. Its key can only read the live score and write pitch speeds
+and the stream's video link, and PitchTracker can replace it at any time, so it stays in the JSON.
 Two details:
 
 - **The stream key goes into the Keychain**, not `UserDefaults`, and is blanked out of the JSON copy. So does the
@@ -1623,9 +1624,11 @@ times). Every field is optional, so an older or newer PitchTracker never breaks 
 3. **Only real changes count.** PitchTracker resends the same state every minute (so the camera knows it's still
    there). `ScoreBugState.content` leaves out the delivery times, and a state whose content hasn't changed is ignored.
 
-**The key.** BaseballCam reads with the **viewer key** from PitchTracker's team dashboard link, never the upload
-token: it can read, not write. `ViewerLink.parse` accepts the same link forms as PitchTracker's `js/connect.js`
-(`#v=<deployment id>.<key>`, or `#view=<base64 JSON>` for other addresses) and only exact Apps Script addresses.
+**The key.** BaseballCam reads with the **camera key** from PitchTracker's camera code (Settings › Camera there),
+never the upload token: it reads the live score and writes only pitch speeds and the stream's video link (14.7),
+never pitches. A team dashboard link's **viewer key** works too, read-only. `ViewerLink.parse` accepts the same forms
+as PitchTracker's `js/connect.js`: `cam=<deployment id>.<key>` or `camera=<base64 JSON>` (`isCamera`), and
+`#v=<deployment id>.<key>` or `#view=<base64 JSON>` for a dashboard link, and only exact Apps Script addresses.
 `sheetCode` shows the same 6-letter code as PitchTracker's Settings (the first 30 bits of a SHA-256 of the script
 address), so you can check the link points at your sheet.
 
@@ -1714,25 +1717,39 @@ the above.
 
 ---
 
-### 14.7 The game's video on the team dashboard
+### 14.7 Pitch speeds and the game's video, to the sheet
 
-PitchTracker's team dashboard shows each game with its YouTube video, and ▶ on every at-bat jumps there. For a
-streamed game, BaseballCam supplies both halves of that link without anyone pasting it:
+With a camera code, this phone writes two things to PitchTracker's sheet: each pitch's radar speed, and the YouTube
+video it streams the game to. Both go through `SheetOutbox` (`App/SheetOutbox.swift`), one request
+`{action: "camera", key, speeds, video}` with the camera key; the script checks every item and writes only the
+**PitchSpeeds** and **Videos** tabs.
 
-1. **When the video starts.** `YouTubeStreamer` calls `onFirstFrame` with the first frame of each connection. Its
+1. **Which pitch.** PitchTracker's live state carries `pitchId`: the id of the pitch the last tap recorded, the same
+   id as its row in the sheet's Pitches tab. `PitchTiming.liveChange` already matches each new pitch to its radar
+   reading to time the graphic (14.3); it returns that reading as `reading` (host time and mph) for every pitch it
+   matched, also a ball in play, a strikeout or a walk, which keep the scorer's timing. `AppModel.sendToSheet` hands
+   it to the outbox as `{pitchId, gameId, mph, measuredAt}`. A pitch the radar missed, or whose tap came more than
+   12 s after it, has no speed; a reading is never used for two pitches.
+2. **When the video starts.** `YouTubeStreamer` calls `onFirstFrame` with the first frame of each connection. Its
    presentation time is on the host clock and is when it was *filmed* (the stream delay holds frames back but keeps
    their times), so `AppModel` turns it into a date: that's second 0 of the YouTube video. After a reconnect to the
    same video the earlier start is kept. Only a stream with a known YouTube video (`currentBroadcastID`, i.e. signed
-   in with Google) is reported.
-2. **Which game.** The live score's `gameId`. Every `liveState` request then carries
-   `video: {id, startedAt (ms), gameId}`, but only while a live game is on (not turned off).
-3. **Who writes it.** This phone has only the read-only dashboard key, so the script just keeps the report in its
-   cache. The scorer's next live update (which has the upload token) writes it into the sheet's **Videos** tab. The
-   script then answers `videoLinked: true`, and **Settings › Live score › Now › Game video** says *Linked on the team
-   dashboard*.
+   in with Google) is reported, and only with a live game (not turned off) to link it to:
+   `{id, startedAt (ms), gameId}`.
+3. **Nothing is lost.** The outbox keeps everything on disk (`Application Support/sheet-outbox.json`), per sheet,
+   until the script confirms it, and sends again after a failure (5 s, 10 s, 20 s… up to 2 minutes), a restart or a
+   new code. A speed sent twice just rewrites its own row in the sheet. A video is sent once, and again only if it
+   changes. Up to 200 speeds go in one request. Anything for a sheet not used in 30 days is dropped.
+4. **What it says.** **Settings › Live score › To the sheet** shows the status, the speeds waiting and sent, and
+   whether the game's video was linked (or the game already had another video, which the sheet keeps). A replaced
+   camera code stops the sending until the new one is pasted; a sheet script from before the camera key says it's
+   out of date.
 
-The dashboard works out each at-bat's second in the video from when its first pitch was recorded, minus 10 s. A game
-that already had another video keeps it. The sheet side is in PitchTracker's guide, sections 7.8 and 9.8.
+The dashboard works out each at-bat's second in the video from when its first pitch was recorded, minus 10 s, and
+shows the speeds on its Pitchers and Hitters tabs. The sheet side is in PitchTracker's guide, sections 7.8, 9.5 and 9.8.
+
+**Before the camera key**, this phone had only the dashboard link's read-only key: it added the video to its live
+score reads, the script kept it in its cache, and the scorer's next live update wrote it. That relay is gone.
 
 ## Part 15: YouTube games: the Data API and Google sign-in
 
@@ -2156,3 +2173,4 @@ Rules of thumb for tuning:
 | **Score bug** | the score graphic in a corner of a sports broadcast; here `ScoreBug` |
 | **Long polling** | a request the server holds open until there's news, instead of being asked over and over |
 | **Viewer key** | PitchTracker's read-only key, in its team dashboard link |
+| **Camera key** | PitchTracker's key for this phone, in its camera code: reads the live score, writes pitch speeds and the stream's video link |

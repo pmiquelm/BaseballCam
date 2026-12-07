@@ -24,8 +24,11 @@ of its own, no accounts, no ads and no analytics.
   the account. The data it reads from Google is used only on the phone, for these features, and is not
   shared with anyone.
 - **PitchTracker (optional):** if you turn on the live score, the app reads the game situation from your own
-  PitchTracker Google Sheet with its read-only viewer link.
-- **Pitch radar (optional):** the app talks to your radar gun over Bluetooth. Nothing is sent anywhere else.
+  PitchTracker Google Sheet, with the camera code (or read-only dashboard link) you paste. With a camera code it
+  also writes to that same sheet each pitch's radar speed and the YouTube video it streams the game to. Nothing
+  else, and nowhere else.
+- **Pitch radar (optional):** the app talks to your radar gun over Bluetooth. Its readings go only into your
+  recordings and, with a PitchTracker camera code, to your own sheet as above.
 
 ## Removing access
 

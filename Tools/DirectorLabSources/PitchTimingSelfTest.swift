@@ -35,6 +35,8 @@ enum PitchTimingSelfTest {
         // The strike, tapped 2 s after the pitch: shown 2.5 s after the reading.
         var strike = timing.liveChange(state(pitches: 11, balls: 0, strikes: 1), tapTime: 102, now: 105)
         check(strike.anchor == .radar && near(strike.at, 102.5) && near(strike.pitchAt, 100), "strike: \(strike)")
+        // The pitch's reading comes with it, for the sheet: the pitch, not the ball off the bat.
+        check(near(strike.reading?.t, 100) && near(strike.reading?.mph, 70), "strike's reading: \(strike)")
 
         // Two more pitches with readings (scorer 2 s behind), then one the radar missed.
         for (i, t) in [130.0, 160.0].enumerated() {
@@ -43,7 +45,7 @@ enum PitchTimingSelfTest {
             check(strike.anchor == .radar && near(strike.at, t + 2.5), "ball at \(t): \(strike)")
         }
         let missed = timing.liveChange(state(pitches: 14, balls: 2, strikes: 2), tapTime: 192, now: 194)
-        check(missed.anchor == .estimated && near(missed.at, 192.5), "no reading, usual tap delay: \(missed)")
+        check(missed.anchor == .estimated && near(missed.at, 192.5) && missed.reading == nil, "no reading, usual tap delay: \(missed)")
 
         // Much faster than this pitcher (68-70 mph): not shown. The same speed again: believed.
         let odd = timing.radarReading(speed: 88, unit: .mph, at: 220)
@@ -57,9 +59,11 @@ enum PitchTimingSelfTest {
         check(timing.radarReading(speed: 70, unit: .mph, at: 270).role == .pitch, "pitch before in play")
         let inPlay = timing.liveChange(state(pitches: 16, balls: 2, strikes: 2, inPlay: true), tapTime: 273, now: 275)
         check(inPlay.anchor == .tap && near(inPlay.at, 273), "in play: \(inPlay)")
+        // ...but still reports the reading: its speed is the pitch's, whatever the timing.
+        check(near(inPlay.reading?.t, 270) && near(inPlay.reading?.mph, 70), "in play's reading: \(inPlay)")
         let result = timing.liveChange(state(pitches: 16, balls: 0, strikes: 0, batter: "Bea", outs: 1),
                                        tapTime: 280, now: 282)
-        check(result.anchor == .tap && near(result.at, 280), "result of the play: \(result)")
+        check(result.anchor == .tap && near(result.at, 280) && result.reading == nil, "result of the play: \(result)")
         // Next pitch missed by the radar: the in-play reading isn't reused.
         let next = timing.liveChange(state(pitches: 17, balls: 1, strikes: 0, batter: "Bea", outs: 1),
                                      tapTime: 283, now: 285)
@@ -76,6 +80,9 @@ enum PitchTimingSelfTest {
         check(timing.liveChange(state(pitches: 19, balls: 0, strikes: 0, batter: "Cy", outs: 2, pitcher: "Rio"),
                                 tapTime: nil, now: 340).anchor == .arrival, "no tap time")
         check(timing.radarReading(speed: 113, unit: .kmh, at: 360).role == .pitch, "113 km/h is a pitch")
+        // A km/h reading reaches the sheet in mph.
+        let kmh = timing.liveChange(state(pitches: 20, balls: 1, strikes: 0, batter: "Cy", outs: 2, pitcher: "Rio"), tapTime: 362, now: 364)
+        check(near(kmh.reading?.mph, 113 / 1.609344), "km/h reading in mph: \(kmh)")
 
         if failures.isEmpty {
             print("Pitch timing OK")
