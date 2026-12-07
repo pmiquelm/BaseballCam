@@ -97,6 +97,7 @@ final class GameScheduler: ObservableObject {
 
         var s = schedule
         s.armed = true
+        if s.stream { s.record = true } // a stream is always recorded too
         model.settings.schedule = s
         wokenEarly = false
         scheduleNotifications(s)
@@ -134,7 +135,7 @@ final class GameScheduler: ObservableObject {
         if !charging && battery >= 0 && battery < 0.8 {
             out.append(String(format: "Battery at %.0f%% and not charging: plug in power for a full game.", battery * 100))
         }
-        if schedule.record {
+        if schedule.record || schedule.stream {
             let hours = schedule.stopAfterHours > 0 ? schedule.stopAfterHours : 3
             let needed = model.estimatedGBPerHour * hours
             if needed > model.freeSpaceGB {
@@ -153,8 +154,8 @@ final class GameScheduler: ObservableObject {
 
         if let stop = autoStopAt, now >= stop {
             autoStopAt = nil
+            if model.isStreaming { model.stopStreaming() }
             if model.isRecording { model.stopRecording() }
-            if model.isStreaming { model.toggleStreaming() }
             model.lastMessage = "Scheduled stop: done."
             phase = .idle
         }
@@ -201,7 +202,7 @@ final class GameScheduler: ObservableObject {
         guard model.configuration != nil else { return }
 
         var problems: [String] = []
-        if s.record && !model.isRecording {
+        if (s.record || s.stream) && !model.isRecording { // a stream is always recorded too
             model.startRecording()
             if !model.isRecording { problems.append("recording") }
         }
@@ -215,7 +216,7 @@ final class GameScheduler: ObservableObject {
         cancelNotifications()
         if s.stopAfterHours > 0 { autoStopAt = Date().addingTimeInterval(s.stopAfterHours * 3600) }
         phase = autoStopAt == nil ? .idle : .running
-        model.lastMessage = problems.isEmpty ? "Scheduled start: \(s.record ? "recording" : "")\(s.record && s.stream ? " + " : "")\(s.stream ? "streaming" : "")"
+        model.lastMessage = problems.isEmpty ? "Scheduled start: recording\(s.stream ? " + streaming" : "")"
                                              : "Scheduled start: couldn't start \(problems.joined(separator: ", "))"
     }
 

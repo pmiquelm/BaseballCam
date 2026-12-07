@@ -81,7 +81,8 @@ login against test vectors, and tests `ble_decode.py`. A green check means it co
 5. **Go live**: first sign in with Google in **Settings › YouTube live** (the phone then gets its own stream key on your
    channel by itself, and each game gets its own video: see [Game titles on YouTube](#game-titles-on-youtube)), or paste a
    *Stream URL* and *Stream key* from YouTube Studio › Go Live › Stream there instead.
-   Streaming and recording are independent, and a dropped stream reconnects automatically.
+   Going live also starts recording (if it isn't already), so every stream is saved: the recording can't be stopped
+   while live, and keeps going after *End stream* until you stop it. A dropped stream reconnects automatically.
 6. Recordings are saved to **Files › On My iPhone › BaseballCam › Recordings** (AirDrop the folder to your Mac), or use the folder button in the app.
 
 **When a stream doesn't work:** every step is logged in **Files › On My iPhone › BaseballCam › Stream Logs**
@@ -199,7 +200,7 @@ USB 3 speeds need a Pro iPhone and a cable that supports them. The cable must be
 ## Scheduled start
 
 Set the phone up early, frame the shot, then tap the **clock** button and pick a start time. Choose record,
-stream or both, and optionally an auto-stop after 1.5–4 h. Then tap **Arm**.
+or record and stream (a stream is always recorded too), and optionally an auto-stop after 1.5–4 h. Then tap **Arm**.
 
 - **Standby while waiting.** Until warm-up the cameras are off and the screen is black and dim, with a countdown.
   Waiting 30 minutes costs almost no battery and builds up no heat. *Wake now* turns the cameras on early, to check

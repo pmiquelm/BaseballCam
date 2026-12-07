@@ -25,7 +25,8 @@ struct ScheduleView: View {
 
                 Section {
                     DatePicker("Start at", selection: $draft.startAt, in: Date()...)
-                    Toggle("Record", isOn: $draft.record)
+                    Toggle("Record", isOn: Binding(get: { draft.record || draft.stream }, set: { draft.record = $0 }))
+                        .disabled(draft.stream)
                     Toggle("Stream to YouTube", isOn: $draft.stream)
                     Picker("Stop automatically", selection: $draft.stopAfterHours) {
                         Text("Never").tag(0.0)
@@ -36,7 +37,7 @@ struct ScheduleView: View {
                         Text("after 4 h").tag(4.0)
                     }
                 } footer: {
-                    Text("Tip: set this a few minutes before first pitch. Warm-up and the stream delay come on top.")
+                    Text("Tip: set this a few minutes before first pitch. Warm-up and the stream delay come on top. A stream is always recorded too.")
                 }
 
                 Section {
