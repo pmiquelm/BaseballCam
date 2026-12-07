@@ -221,7 +221,8 @@ struct ContentView: View {
                     }
                 }
             }
-            .disabled(model.configuration == nil || model.isFinishing)
+            // While live, recording can't be stopped on its own: every stream is also saved.
+            .disabled(model.configuration == nil || model.isFinishing || (model.isRecording && model.isStreaming))
 
             Spacer()
 

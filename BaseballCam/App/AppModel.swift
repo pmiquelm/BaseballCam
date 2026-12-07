@@ -268,7 +268,12 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
+    /// While live, the recording can't be stopped on its own: every stream is also saved.
     func stopRecording() {
+        guard !isStreaming else {
+            lastMessage = "End the stream first: a stream is always recorded too."
+            return
+        }
         guard let session = recording.get() else { return }
         recording.set(nil)
         isRecording = false
@@ -392,6 +397,14 @@ final class AppModel: NSObject, ObservableObject {
         guard !settings.stream.streamKey.isEmpty else {
             lastMessage = "Add your YouTube stream key in Settings first."
             StreamLog.shared.write("not-live", "no stream key", ["video": broadcastID ?? ""])
+            if let broadcastID, owned { Task { await youtube.delete(broadcastID) } }
+            return
+        }
+        // Every stream is also saved: recording starts with it (or carries on if already running).
+        if !isRecording { startRecording() }
+        guard isRecording else {
+            lastMessage = "Not live: recording couldn't start, and a stream is always recorded too."
+            StreamLog.shared.write("not-live", "recording didn't start", ["video": broadcastID ?? ""])
             if let broadcastID, owned { Task { await youtube.delete(broadcastID) } }
             return
         }
@@ -544,6 +557,7 @@ final class AppModel: NSObject, ObservableObject {
     func stopStreaming() {
         StreamLog.shared.write("stop", "End stream", ["video": currentBroadcastID ?? ""])
         streamer.stop()
+        streamState = .idle // the streamer reports it a moment later; recording can be stopped right away
         streamVideo = nil
         delayBuffer.set(nil)
         onAirCamera = nil
