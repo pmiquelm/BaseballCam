@@ -20,6 +20,8 @@ struct YouTubeSettings: Codable, Equatable {
     /// A stream key picked by hand in Settings. false: the phone streams to its own key, which the
     /// app creates on the channel (see `YouTubeAccount.ensureStream`).
     var streamKeyByHand = false
+    /// A video the app makes gets a thumbnail from the stream itself (a frame with its title and date).
+    var autoThumbnail = true
 
     init() {}
 
@@ -34,6 +36,7 @@ struct YouTubeSettings: Codable, Equatable {
         description = value(.description, d.description)
         lastTitle = value(.lastTitle, d.lastTitle)
         streamKeyByHand = value(.streamKeyByHand, d.streamKeyByHand)
+        autoThumbnail = value(.autoThumbnail, d.autoThumbnail)
     }
 
     var usesOwnClient: Bool {
@@ -129,6 +132,7 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
     private static let keychainAccount = "youtube-refresh-token"
     private static let scope = "https://www.googleapis.com/auth/youtube"
     private static let api = "https://www.googleapis.com/youtube/v3/"
+    private static let uploadAPI = "https://www.googleapis.com/upload/youtube/v3/"
     static let ownStreamPrefix = "BaseballCam · "
     /// A creation of this phone's own key in flight, so two callers don't make two. Main queue.
     private var creatingOwnStream: Task<LiveStream?, Never>?
@@ -574,19 +578,40 @@ final class YouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPrese
         _ = try? await call("DELETE", "liveBroadcasts", query: ["id": id])
     }
 
+    // MARK: - Thumbnails
+
+    /// The video's title on YouTube.
+    func title(of id: String) async throws -> String {
+        let json = try await call("GET", "liveBroadcasts", query: ["part": "snippet", "id": id])
+        let item = (json["items"] as? [[String: Any]])?.first
+        return (item?["snippet"] as? [String: Any])?["title"] as? String ?? ""
+    }
+
+    /// Sets the video's thumbnail (a JPEG under 2 MB). YouTube refuses it if the channel can't use
+    /// custom thumbnails yet (it needs a verified phone number in YouTube Studio).
+    func setThumbnail(_ id: String, jpeg: Data) async throws {
+        _ = try await call("POST", "thumbnails/set", query: ["videoId": id, "uploadType": "media"],
+                           upload: (jpeg, "image/jpeg"))
+    }
+
     // MARK: - HTTP
 
-    private func call(_ method: String, _ path: String, query: [String: String], body: [String: Any]? = nil) async throws -> [String: Any] {
+    private func call(_ method: String, _ path: String, query: [String: String], body: [String: Any]? = nil,
+                      upload: (data: Data, type: String)? = nil) async throws -> [String: Any] {
         let token = try await validAccessToken()
-        var c = URLComponents(string: Self.api + path)!
+        var c = URLComponents(string: (upload == nil ? Self.api : Self.uploadAPI) + path)!
         c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         var request = URLRequest(url: c.url!)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = upload == nil ? 20 : 60
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        if let upload {
+            request.setValue(upload.type, forHTTPHeaderField: "Content-Type")
+            request.httpBody = upload.data
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
