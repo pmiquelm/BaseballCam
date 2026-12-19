@@ -16,5 +16,7 @@ jobs:
         with:
           # The pull request's own head, not GitHub's trial merge with main.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Detection code has a recorded bench run
+      - name: The regression check itself works
+        run: python3 Tools/ci/test_check_ledger.py
+      - name: Detection code has a recorded bench run, no worse than main's
         run: Tools/ci/check_test_ledger.sh
