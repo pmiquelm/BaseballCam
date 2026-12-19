@@ -3,7 +3,8 @@
 The owner has no Mac. The only way to try a change on the iPhone is TestFlight, so the workflow is built
 around that. Full description: "How changes ship" in README.md.
 
-- **Never push to `main`.** Commit on your session branch and push it.
+- Don't push to `main`: every change goes through a pull request so the owner can try it on the phone
+  first. Commit on your session branch and push it.
 - **Open a pull request as soon as the first commit is pushed** (title = what changes, in plain words).
   That's what builds the change and puts it on TestFlight. The owner has asked for this, so it counts as
   being asked to open a pull request. One pull request per change; keep pushing fixes to the same one.
