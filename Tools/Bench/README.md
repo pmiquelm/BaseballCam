@@ -29,7 +29,10 @@ Any change to `BaseballCam/Director/` (detection, roles, the director) needs a b
 3. Commit the updated `docs/TestResults.md` to the same pull request.
 
 CI checks it: `.github/workflows/test-ledger.yml` takes the fingerprint of `BaseballCam/Director/` (its git tree
-hash) and fails the pull request if `docs/TestResults.md` has no row for it. The check doesn't block the build, so
+hash) and fails the pull request if `docs/TestResults.md` has no row for it, or if that row is worse than the one
+below it (the code on main): fewer plays caught or more false cuts, when both were scored on the same ground truth
+(`Tools/ci/check_ledger_regression.py`). A deliberate trade-off passes if the note says so: `--note "[accepted]
+one more miss for 5 fewer false cuts"`. The check doesn't block the build, so
 the change still reaches TestFlight to try on the phone while the bench runs. Changes that don't touch
 `BaseballCam/Director/` keep the fingerprint and pass.
 
