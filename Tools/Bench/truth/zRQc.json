@@ -1,0 +1,39 @@
+{
+  "clip": "zRQc",
+  "complete": true,
+  "plays": [
+    {"start": 9.4, "end": 43.0, "kind": "inPlay"},
+    {"start": 72.5, "end": 82.5, "kind": "pickoff"},
+    {"start": 266.5, "end": 276.5, "kind": "inPlay"},
+    {"start": 510.3, "end": 531.8, "kind": "inPlay"},
+    {"start": 554.5, "end": 564.5, "kind": "pickoff"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 8.88},
+    {"t": 52.58},
+    {"t": 88.61},
+    {"t": 130.61},
+    {"t": 152.28},
+    {"t": 178.98},
+    {"t": 204.22},
+    {"t": 223.83},
+    {"t": 243.25},
+    {"t": 266.51},
+    {"t": 288.63},
+    {"t": 344.03},
+    {"t": 360.54},
+    {"t": 396.54, "kind": "warmup"},
+    {"t": 401.73, "kind": "warmup"},
+    {"t": 413.24, "kind": "warmup"},
+    {"t": 424.11, "kind": "warmup"},
+    {"t": 433.99, "kind": "warmup"},
+    {"t": 443.36, "kind": "warmup"},
+    {"t": 452.61, "kind": "warmup"},
+    {"t": 483.78},
+    {"t": 495.81},
+    {"t": 510.05},
+    {"t": 538.59},
+    {"t": 600.0}
+  ]
+}

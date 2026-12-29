@@ -1,62 +1,44 @@
 {
   "clip": "edR",
-  "complete": false,
+  "complete": true,
   "plays": [
-    {
-      "start": 73.3,
-      "end": 77.0,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 242.2,
-      "end": 248.1,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 305.3,
-      "end": 324.1,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 361.4,
-      "end": 384.2,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 394.8,
-      "end": 426.8,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 510.1,
-      "end": 521.0,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 560.2,
-      "end": 563.9,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 582.4,
-      "end": 602.7,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    }
+    {"start": 38.4, "end": 52.3, "kind": "inPlay"},
+    {"start": 73.3, "end": 77.0, "kind": "steal"},
+    {"start": 135.8, "end": 145.8, "kind": "steal"},
+    {"start": 170.6, "end": 180.6, "kind": "walk"},
+    {"start": 235.3, "end": 248.4, "kind": "steal"},
+    {"start": 305.4, "end": 314.9, "kind": "inPlay"},
+    {"start": 409.6, "end": 430.7, "kind": "inPlay"},
+    {"start": 510.1, "end": 521.0, "kind": "walk"},
+    {"start": 560.2, "end": 563.9, "kind": "steal"},
+    {"start": 582.4, "end": 594.8, "kind": "steal"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 23.52},
+    {"t": 37.53},
+    {"t": 70.28},
+    {"t": 88.38},
+    {"t": 103.95},
+    {"t": 120.01},
+    {"t": 135.18},
+    {"t": 169.24},
+    {"t": 233.61},
+    {"t": 258.22},
+    {"t": 272.81},
+    {"t": 303.72},
+    {"t": 329.04},
+    {"t": 344.55},
+    {"t": 360.61},
+    {"t": 393.68},
+    {"t": 408.8},
+    {"t": 454.39},
+    {"t": 466.6},
+    {"t": 480.31},
+    {"t": 494.22},
+    {"t": 509.12},
+    {"t": 559.47},
+    {"t": 581.7},
+    {"t": 601.53}
   ]
 }

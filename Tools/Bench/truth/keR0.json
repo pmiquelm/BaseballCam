@@ -2,29 +2,35 @@
   "clip": "keR0",
   "complete": true,
   "plays": [
-    {
-      "start": 272.7,
-      "end": 277.2,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 470.6,
-      "end": 475.8,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 496.7,
-      "end": 504.6,
-      "kind": "walk"
-    },
-    {
-      "start": 531.9,
-      "end": 541.4,
-      "kind": "inPlay"
-    }
+    {"start": 272.5, "end": 281.8, "kind": "inPlay"},
+    {"start": 496.7, "end": 504.6, "kind": "walk"},
+    {"start": 531.9, "end": 541.4, "kind": "inPlay"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 15.64, "kind": "warmup"},
+    {"t": 31.2, "kind": "warmup"},
+    {"t": 47.73, "kind": "warmup"},
+    {"t": 66.5, "kind": "warmup"},
+    {"t": 82.94, "kind": "warmup"},
+    {"t": 102.63, "kind": "warmup"},
+    {"t": 163.5},
+    {"t": 181.59},
+    {"t": 205.83},
+    {"t": 223.77},
+    {"t": 251.39},
+    {"t": 270.56},
+    {"t": 305.31},
+    {"t": 325.51},
+    {"t": 345.52},
+    {"t": 367.21},
+    {"t": 389.87},
+    {"t": 415.48},
+    {"t": 441.14},
+    {"t": 469.8},
+    {"t": 495.62},
+    {"t": 531.17},
+    {"t": 573.36},
+    {"t": 596.91}
   ]
 }

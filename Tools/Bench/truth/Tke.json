@@ -2,45 +2,37 @@
   "clip": "Tke",
   "complete": true,
   "plays": [
-    {
-      "start": 63.9,
-      "end": 75.7,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 164.5,
-      "end": 174.5,
-      "kind": "inPlay"
-    },
-    {
-      "start": 243.8,
-      "end": 274.1,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    },
-    {
-      "start": 288.5,
-      "end": 318.8,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 417.3,
-      "end": 451.2,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 489.7,
-      "end": 496.9,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:motion",
-      "checked": false
-    }
+    {"start": 63.6, "end": 73.8, "kind": "inPlay"},
+    {"start": 164.5, "end": 174.5, "kind": "inPlay"},
+    {"start": 215.4, "end": 225.4, "kind": "steal"},
+    {"start": 244.0, "end": 254.0, "kind": "steal"},
+    {"start": 288.5, "end": 318.8, "kind": "inPlay"},
+    {"start": 360.9, "end": 370.9, "kind": "walk"},
+    {"start": 416.1, "end": 428.4, "kind": "inPlay"},
+    {"start": 490.1, "end": 500.1, "kind": "wildPitch"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 7.11},
+    {"t": 20.62},
+    {"t": 34.18},
+    {"t": 47.87},
+    {"t": 62.43},
+    {"t": 93.38},
+    {"t": 106.41},
+    {"t": 130.16},
+    {"t": 163.12},
+    {"t": 201.81},
+    {"t": 215.1},
+    {"t": 242.7},
+    {"t": 287.14},
+    {"t": 358.12},
+    {"t": 414.89},
+    {"t": 448.88, "kind": "warmup"},
+    {"t": 477.78},
+    {"t": 488.78},
+    {"t": 503.2},
+    {"t": 515.65},
+    {"t": 605.15}
   ]
 }
