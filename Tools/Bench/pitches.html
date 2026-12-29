@@ -172,11 +172,11 @@ function render() {
 
   // Per video
   const clips = [...new Set(rows.map(r => r.clip))];
-  html += `<h2>Per video</h2><div class="muted small">Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
+  html += `<h2>Per video</h2><div class="muted small">Click a clip to open it in the labeller with the detector shown. Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
   html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
   for (const name of clips) {
     const info = clipInfo[name] || {};
-    html += `<tr><td><b>${esc(name)}</b> <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span></td>
+    html += `<tr><td><a href="/?clip=${encodeURIComponent(name)}&compare=1" title="Open ${esc(name)} in the labeller, comparing with the detector"><b>${esc(name)}</b></a> <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span></td>
       <td class="muted small" style="min-width:200px;max-width:320px">${esc(info.camera || "")}</td>`;
     for (const c of CRITERIA) {
       const r = rows.find(x => x.clip === name && x.criterion === c.key);

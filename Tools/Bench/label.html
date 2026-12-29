@@ -36,20 +36,39 @@
   button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
   .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
-  .timeline { position: relative; height: 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; cursor: pointer; overflow: hidden; }
+  .tlwrap { display: grid; grid-template-columns: 44px minmax(0, 1fr); margin-top: 10px; }
+  .tllabels { position: relative; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .tllabels span { position: absolute; left: 0; }
+  .tllabels .you { top: 9px; }
+  .tllabels .auto { top: 44px; }
+  .timeline { position: relative; height: 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
   .timeline .seg { position: absolute; top: 2px; height: 17px; min-width: 13px; border-radius: 3px; color: var(--panel); font: 700 11px/17px system-ui, sans-serif; text-align: center; overflow: hidden; }
-  .timeline.compare { height: 60px; }
-  .timeline .auto { position: absolute; top: 41px; height: 16px; min-width: 3px; border-radius: 3px; background: var(--neutral); }
-  .timeline .auto.alone { background: var(--bad); }
+  .timeline.compare { height: 70px; }
+  .timeline .divider { position: absolute; left: 0; right: 0; top: 34px; border-top: 1px dashed var(--line); }
+  .timeline .auto { position: absolute; top: 38px; height: 16px; min-width: 3px; border-radius: 3px; background: var(--prop); opacity: .55; }
+  .timeline .auto.alone { background: transparent; opacity: 1; border: 2px solid var(--bad); }
+  .timeline .windup { position: absolute; top: 24px; height: 2px; background: var(--pitch); opacity: .45; }
   #autoStats a { color: var(--accent); cursor: pointer; }
   .timeline .seg.todo { background: transparent; color: var(--ink); border: 2px dashed var(--todo); line-height: 13px; }
   .timeline .seg.sel { outline: 2px solid var(--accent); z-index: 1; }
   .timeline .tick { position: absolute; width: 2px; }
-  .timeline .tick.human { top: 21px; height: 8px; background: var(--pitch); }
-  .timeline .tick.warmup { top: 21px; height: 8px; background: var(--neutral); }
-  .timeline .tick.prop { top: 30px; height: 7px; background: var(--prop); opacity: .7; }
-  .timeline .tick.miss { top: 21px; height: 8px; background: var(--bad); }
-  .timeline .tick.extra { top: 30px; height: 7px; background: var(--bad); opacity: 1; }
+  .timeline .tick.human { top: 21px; height: 9px; background: var(--pitch); }
+  .timeline .tick.human.snapped { width: 3px; }
+  .timeline .tick.warmup { top: 21px; height: 9px; background: var(--neutral); }
+  .timeline .tick.prop { top: 57px; height: 9px; background: var(--prop); }
+  .timeline .tick.extra { top: 57px; height: 9px; background: var(--bad); }
+  .timeline .tick.miss { top: 57px; height: 9px; width: 6px; margin-left: -2px; background: transparent; border: 2px solid var(--bad); border-radius: 2px; }
+  .snap { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; margin-top: 10px; }
+  .snap .top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .snap h3 { font-size: 13px; margin: 10px 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .snap h3 .val { font-weight: 400; color: var(--muted); }
+  .strip { position: relative; display: inline-block; max-width: 100%; line-height: 0; background: #000; border-radius: 6px; overflow: hidden; min-height: 60px; min-width: 200px; }
+  .strip img { max-width: 100%; display: block; }
+  .strip .cell { position: absolute; cursor: pointer; border: 2px solid transparent; }
+  .strip .cell:hover { border-color: var(--accent); }
+  .strip .cell.cur { border-color: var(--todo); }
+  .strip .cell span { position: absolute; left: 2px; top: 2px; font: 600 10px/1.2 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 0 3px; border-radius: 3px; }
+  .strip .loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #ccc; font-size: 12px; line-height: 1.4; }
   .timeline .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
   .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .legend i { display: inline-block; width: 10px; height: 8px; margin: 0 3px 0 10px; vertical-align: middle; }
@@ -102,7 +121,8 @@
   <section>
     <video id="video" controls playsinline preload="auto"></video>
     <div id="ytwrap" hidden></div>
-    <div class="timeline" id="timeline"><div class="head" id="head"></div></div>
+    <div class="tlwrap"><div class="tllabels" aria-hidden="true"><span class="you">You</span><span class="auto" id="autoLbl" hidden>Auto</span></div>
+      <div class="timeline" id="timeline"><div class="head" id="head"></div></div></div>
     <div class="legend" id="legend"></div>
     <div class="bar">
       <span class="time" id="now">0:00.0</span>
@@ -115,7 +135,23 @@
       <button id="markWarmup"><b>W</b> warm-up</button>
       <button id="delPitch"><b>X</b> delete pitch</button>
       <button id="acceptProp" hidden><b>A</b> accept detector's</button>
+      <button id="snapBtn"><b>F</b> fine-tune pitches</button>
       <button id="undo"><b>Z</b> undo</button>
+    </div>
+    <div class="snap" id="snap" hidden>
+      <div class="top">
+        <b id="snapTitle">Pitch</b>
+        <button id="snapPrev"><b>[</b> previous</button><button id="snapNext"><b>]</b> next</button>
+        <button id="snapNextTodo"><b>\</b> next not done</button>
+        <label><input type="checkbox" id="snapFull"> whole frame</label>
+        <span class="muted" id="snapProgress"></span>
+        <button id="snapClose" style="margin-left:auto"><b>F</b> close</button>
+      </div>
+      <h3>1 · Windup start <span class="val" id="windupVal"></span> <span class="muted">the first move from set: hands separating or the front leg starting up</span></h3>
+      <div class="strip" id="windupStrip"></div>
+      <h3>2 · Ball in mitt or off the bat <span class="val" id="mittVal"></span> <span class="muted">the frame the ball reaches the plate</span></h3>
+      <div class="strip" id="mittStrip"></div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Click the frame nearest the moment: it opens frame by frame around it, then click the exact one. <kbd>Esc</kbd> goes back to the wider strip.</div>
     </div>
     <div class="current" id="current">
       <div class="what" id="what"></div>
@@ -149,12 +185,17 @@
         <div><kbd>S</kbd> new play here</div><div><kbd>B</kbd> / <kbd>E</kbd> selected play begins / ends here</div>
         <div><kbd>1</kbd>–<kbd>6</kbd> what the play was</div><div><kbd>Enter</kbd> next play without a type</div>
         <div><kbd>J</kbd><kbd>K</kbd> previous / next play</div><div><kbd>⌫</kbd> delete selected play</div>
+        <div><kbd>F</kbd> fine-tune pitches (windup + ball in mitt)</div><div><kbd>[</kbd><kbd>]</kbd> previous / next pitch, <kbd>\</kbd> next not done</div>
         <div>While comparing: <kbd>A</kbd> accept detector's pitch</div><div><kbd>N</kbd><kbd>⇧N</kbd> its next / prev. pitch you didn't mark, <kbd>M</kbd> next one it missed</div>
       </div>
     </details>
     <details>
       <summary>What to mark</summary>
       <div class="muted">
+        <p>Each pitch has two moments, set exactly in the fine-tune view (<kbd>F</kbd>): the <b>windup start</b>
+        (the pitcher's first move from set: hands separating or the front leg starting up) and the <b>ball in the
+        mitt or off the bat</b>. Mark pitches first with <kbd>P</kbd> while watching, then go through them with
+        <kbd>F</kbd>.</p>
         <p><b>Pitch</b> = the moment the ball reaches the plate: into the mitt, off the bat, or past the catcher.
         You'll usually hear it. Press <kbd>P</kbd> on the sound; while the video plays, the time is moved back
         for your reaction (0.2 s × speed). To fix one, pause on the right frame and press <kbd>P</kbd> again:
@@ -166,8 +207,9 @@
         <p>The director must go wide for a ball in play, steal, wild pitch or pickoff. For a walk or <i>not sure</i>
         it may or may not.</p>
         <p>A <b>dashed “?”</b> play is one you marked but haven't said what it was: <kbd>1</kbd>–<kbd>6</kbd>.</p>
-        <p>Only your own labels are shown. <kbd>C</kbd> adds what the director and the pitch detector did, to
-        compare. Label the clip first, so their guesses don't steer yours.</p>
+        <p>The timeline's top lane (<b>You</b>) is only what you marked, always in the same colours. <kbd>C</kbd>
+        adds a second lane (<b>Auto</b>) with the director's wide shots and the detector's pitches; red outlines
+        there show where it disagrees with you. Label the clip first, so their guesses don't steer yours.</p>
         <p>Everything saves by itself into <code>Tools/Bench/truth/</code>.</p>
       </div>
     </details>
@@ -256,8 +298,8 @@ const toCheck = () => truth ? truth.plays.filter(unchecked).length : 0;
 $("kinds").innerHTML = Object.entries(KINDS).filter(([k]) => k !== "live")
   .map(([k, v]) => `<button data-kind="${k}" style="--k:${v.color}" disabled><b>${v.key}</b> ${v.name}</button>`).join("");
 function drawLegend() {
-  $("legend").innerHTML = 'Top: your plays, by number. Bottom:<i style="background:var(--pitch)"></i>your pitches <i style="background:var(--neutral)"></i>warm-ups'
-    + (compare ? '<br>Compare:<i style="background:var(--bad)"></i>pitch the detector missed, or a guess that matches none of your labels <i style="background:var(--neutral)"></i>other auto pitches and wide shots' : "");
+  $("legend").innerHTML = '<b>You:</b> plays, by number <i style="background:var(--pitch)"></i>pitches (thick = set to the frame; thin line before = from windup start) <i style="background:var(--neutral)"></i>warm-ups'
+    + (compare ? '<br><b>Auto:</b> <i style="background:var(--prop);opacity:.55"></i>director\'s wide shots <i style="background:var(--prop)"></i>detector\'s pitches · disagreements:<i style="border:2px solid var(--bad);width:6px;height:6px"></i>a pitch of yours it missed, or a wide shot during no play of yours <i style="background:var(--bad)"></i>a pitch it found that you didn\'t mark' : "");
 }
 const REACTION = 0.2;   // seconds of reaction time taken off a pitch or play start marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
@@ -279,8 +321,13 @@ async function loadClips() {
   clips = r.clips;
   src = localStorage.getItem("label.src") || r.source || "files";
   $("src").value = src;
-  const last = localStorage.getItem("label.clip");
-  await openClip((clips.find(c => c.name === last) || clips[0]).name);
+  const q = new URLSearchParams(location.search);
+  const asked = q.get("clip"), last = localStorage.getItem("label.clip");
+  const name = (clips.find(c => c.name === asked) || clips.find(c => c.name === last) || clips[0]).name;
+  if (asked === name && q.get("t") != null) localStorage.setItem("label.pos." + name, q.get("t"));
+  if (q.get("compare") === "1") compare = true;
+  if (asked) history.replaceState(null, "", "/");
+  await openClip(name);
 }
 function clipState(c) {
   const t = c.truth;
@@ -313,6 +360,7 @@ async function openClip(name) {
   clip = clips.find(c => c.name === name);
   truth = r.truth; proposals = (r.proposals && r.proposals.pitches || []).map(p => p.t).sort((a, b) => a - b);
   director = r.director; sel = -1; undoStack = []; dirty = false;
+  snapOpen = false; snapPitch = null; $("snap").hidden = true; $("snapBtn").classList.remove("on");
   drawClips();
   localStorage.setItem("label.clip", name);
   setPlayer(clip);
@@ -395,7 +443,11 @@ function markPitch(kind) {
   const t = r2(pressTime());
   snapshot();
   const near = nearestPitch(t, MOVE);
-  if (near >= 0) { truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}) }; toast(`Pitch moved to ${tc(t)}`); }
+  if (near >= 0) {
+    const old = truth.pitches[near];
+    truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}), ...(old.windup != null && old.windup < t && kind !== "warmup" ? { windup: old.windup } : {}) };
+    toast(`Pitch moved to ${tc(t)}`);
+  }
   else { truth.pitches.push({ t, ...(kind === "warmup" ? { kind } : {}) }); toast(kind === "warmup" ? `Warm-up at ${tc(t)}` : `Pitch at ${tc(t)}`); }
   truth.pitches.sort((a, b) => a.t - b.t);
   touch();
@@ -568,7 +620,7 @@ function renderPitchStats() {
 function drawTimeline() {
   const tl = $("timeline"), d = video.duration;
   tl.classList.toggle("compare", compare);
-  tl.querySelectorAll(".seg, .tick, .auto").forEach(e => e.remove());
+  tl.querySelectorAll(".seg, .tick, .auto, .windup, .divider").forEach(e => e.remove());
   if (!isFinite(d) || !truth) return;
   const add = (cls, t, extraStyle) => { const s = document.createElement("div"); s.className = cls; s.style.left = (100 * t / d) + "%"; if (extraStyle) Object.assign(s.style, extraStyle); tl.appendChild(s); };
   truth.plays.forEach((p, i) => {
@@ -578,12 +630,121 @@ function drawTimeline() {
     el.onclick = e => { e.stopPropagation(); select(i); };
   });
   const { mi, pj } = match();
-  pitches().forEach((p, i) => add("tick " + (p.kind === "warmup" ? "warmup" : compare && hasDetector && !mi.has(i) ? "miss" : "human"), p.t));
+  pitches().forEach(p => {
+    if (p.windup != null && p.kind !== "warmup") add("windup", p.windup, { width: 100 * (p.t - p.windup) / d + "%" });
+    add("tick " + (p.kind === "warmup" ? "warmup" : "human" + (p.snapped ? " snapped" : "")), p.t);
+  });
+  $("autoLbl").hidden = !compare;
   if (!compare) return;
+  add("divider", 0);
   const { alone } = matchDirector();
   for (const a of director || []) add("auto" + (alone.includes(a) ? " alone" : ""), a.start, { width: 100 * (a.end - a.start) / d + "%" });
   proposals.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t));
+  if (hasDetector) pitches().forEach((p, i) => { if (p.kind !== "warmup" && !mi.has(i)) add("tick miss", p.t); });
 }
+
+// ---- fine-tune: each pitch's windup start and ball in mitt, set on the exact frame ----
+let snapOpen = false, snapPitch = null;          // the pitch object being fine-tuned
+const snapLevel = { windup: null, mitt: null };  // null = the wide strip; a time = frame by frame around it
+const COARSE = { step: 0.1, n: 24, cols: 8, w: 200 };
+function realPitches() { return pitches().filter(p => p.kind !== "warmup"); }
+function fps() { return (clip && clip.fps) || 30; }
+function snapDone(p) { return p.snapped && p.windup != null; }
+function toggleSnap() {
+  if (!truth) return;
+  snapOpen = !snapOpen;
+  if (snapOpen && (!snapPitch || !pitches().includes(snapPitch))) {
+    const ps = realPitches();
+    if (!ps.length) { snapOpen = false; return toast("Mark pitches first (P)"); }
+    snapPitch = ps.find(p => p.t >= video.currentTime - 1) || ps[ps.length - 1];
+  }
+  if (snapOpen) { video.pause(); showSnap(); }
+  $("snap").hidden = !snapOpen; $("snapBtn").classList.toggle("on", snapOpen);
+}
+function snapGo(dir, todoOnly) {
+  const ps = realPitches(); if (!ps.length) return;
+  let i = ps.indexOf(snapPitch);
+  for (let k = 0; k < ps.length; k++) {
+    i = (i + dir + ps.length) % ps.length;
+    if (!todoOnly || !snapDone(ps[i])) break;
+    if (k === ps.length - 1) return toast("Every pitch is done ✓");
+  }
+  snapPitch = ps[i]; snapLevel.windup = snapLevel.mitt = null; showSnap();
+}
+function stripSpec(which) {
+  const p = snapPitch, fine = snapLevel[which];
+  if (fine != null) {
+    const f = 1 / fps(), n = Math.min(24, Math.round(0.5 / f) * 2);
+    return { t0: Math.max(0, fine - (n / 2) * f), step: f, n, cols: Math.min(8, n), w: 300, fine: true };
+  }
+  // Marks from before this view sit near the delivery: look later for the mitt, earlier for the windup.
+  const center = which === "mitt" ? (p.snapped ? p.t : p.t + 0.6) : (p.windup != null ? p.windup : (p.snapped ? p.t - 1.2 : p.t - 0.6));
+  const span = COARSE.step * COARSE.n;
+  return { t0: Math.max(0, center - span / 2), ...COARSE, fine: false };
+}
+function drawStrip(which) {
+  const host = $(which + "Strip"), sp = stripSpec(which), p = snapPitch;
+  const cur = which === "mitt" ? (p.snapped ? p.t : null) : p.windup;
+  const url = sp.fine ? `/frames/${encodeURIComponent(clip.name)}?t0=${sp.t0.toFixed(3)}&step=${sp.step.toFixed(4)}&n=${sp.n}&cols=${sp.cols}&w=${sp.w}&crop=${$("snapFull").checked ? 0 : 1}&src=${usesStream(clip) ? "stream" : "files"}` : stripUrl(p, which);
+  host.innerHTML = `<div class="loading">Loading frames${usesStream(clip) ? " from YouTube" : ""}…</div>`;
+  const img = new Image();
+  img.onload = () => {
+    if (snapPitch !== p) return;
+    host.innerHTML = ""; host.appendChild(img);
+    const rows = Math.ceil(sp.n / sp.cols);
+    let best = -1, bd = sp.step / 2 + 1e-6;
+    for (let i = 0; i < sp.n; i++) { const d = Math.abs(sp.t0 + i * sp.step - (cur ?? -99)); if (d <= bd) { bd = d; best = i; } }
+    for (let i = 0; i < sp.n; i++) {
+      const t = sp.t0 + i * sp.step, c = document.createElement("div");
+      c.className = "cell" + (i === best ? " cur" : "");
+      Object.assign(c.style, { left: (100 * (i % sp.cols) / sp.cols) + "%", top: (100 * Math.floor(i / sp.cols) / rows) + "%", width: (100 / sp.cols) + "%", height: (100 / rows) + "%" });
+      c.innerHTML = `<span>${sp.fine ? (i - sp.n / 2 >= 0 ? "+" : "") + (i - sp.n / 2) + "f" : tc(t)}</span>`;
+      c.title = tc(t) + (sp.fine ? " · click to set" : " · click to look frame by frame");
+      c.onclick = () => sp.fine ? setSnap(which, t) : (snapLevel[which] = t, drawStrip(which));
+      host.appendChild(c);
+    }
+  };
+  img.onerror = () => { host.innerHTML = `<div class="loading">Couldn't make the frames (see the Terminal window)</div>`; };
+  img.src = url;
+}
+function setSnap(which, t) {
+  snapshot();
+  const p = snapPitch;
+  if (which === "mitt") {
+    if (p.windup != null && t <= p.windup) return toast("That's before the windup start");
+    p.t = r2(t); p.snapped = true; delete p.from;
+    truth.pitches.sort((a, b) => a.t - b.t);
+  } else {
+    if (t >= p.t) return toast("The windup starts before the ball reaches the plate");
+    p.windup = r2(t);
+  }
+  snapLevel[which] = null;
+  touch(); showSnap();
+  if (snapDone(p)) setTimeout(() => { if (snapPitch === p) toast("Pitch done: ] for the next one"); }, 50);
+}
+function showSnap() {
+  const ps = realPitches(), p = snapPitch, i = ps.indexOf(p);
+  $("snapTitle").textContent = `Pitch ${i + 1} of ${ps.length} · ${tc(p.t)}`;
+  $("windupVal").textContent = p.windup != null ? `${tc(p.windup)} ✓` : "not set";
+  $("mittVal").textContent = p.snapped ? `${tc(p.t)} ✓` + (p.windup != null ? ` · ${(p.t - p.windup).toFixed(2)} s after the windup start` : "") : `not set (marked ${tc(p.t)})`;
+  const done = ps.filter(snapDone).length;
+  $("snapProgress").textContent = `${done} of ${ps.length} pitches done`;
+  video.currentTime = p.t;
+  drawStrip("windup"); drawStrip("mitt");
+  prefetchNext();
+}
+function stripUrl(p, which) {  // the wide strip for a pitch, as drawStrip asks for it
+  const keep = snapPitch, lv = snapLevel[which]; snapPitch = p; snapLevel[which] = null;
+  const sp = stripSpec(which); snapPitch = keep; snapLevel[which] = lv;
+  return `/frames/${encodeURIComponent(clip.name)}?t0=${sp.t0.toFixed(3)}&step=${sp.step.toFixed(4)}&n=${sp.n}&cols=${sp.cols}&w=${sp.w}&crop=${$("snapFull").checked ? 0 : 1}&src=${usesStream(clip) ? "stream" : "files"}`;
+}
+function prefetchNext() {  // YouTube frames take ~40 s: have the next pitch's ready by the time it's needed
+  const ps = realPitches(), i = ps.indexOf(snapPitch), nx = ps[(i + 1) % ps.length];
+  if (nx && nx !== snapPitch) for (const w of ["windup", "mitt"]) { const im = new Image(); im.src = stripUrl(nx, w); }
+}
+$("snapBtn").onclick = toggleSnap; $("snapClose").onclick = toggleSnap;
+$("snapPrev").onclick = () => snapGo(-1); $("snapNext").onclick = () => snapGo(1); $("snapNextTodo").onclick = () => snapGo(1, true);
+$("snapFull").onchange = e => { e.target.blur(); if (snapOpen) { drawStrip("windup"); drawStrip("mitt"); } };
 
 // ---- controls ----
 function markRate(rate) { document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", +x.dataset.rate === rate)); }
@@ -624,6 +785,8 @@ document.addEventListener("keydown", e => {
     p: () => markPitch("pitch"), w: () => markPitch("warmup"), x: deletePitch, a: acceptProposal,
     n: () => jumpProposal(e.shiftKey ? -1 : 1), m: jumpMissed, z: undo,
     s: newPlay, b: startHere, e: endHere, Enter: next, c: toggleCompare, j: () => step(-1), k: () => step(1), Backspace: del, Delete: del,
+    f: toggleSnap, "[": () => snapOpen && snapGo(-1), "]": () => snapOpen && snapGo(1), "\\": () => snapOpen && snapGo(1, true),
+    Escape: () => { if (snapOpen && (snapLevel.windup != null || snapLevel.mitt != null)) { snapLevel.windup = snapLevel.mitt = null; drawStrip("windup"); drawStrip("mitt"); } },
     ...Object.fromEntries(Object.entries(KINDS).filter(([k]) => k !== "live").map(([k, v]) => [v.key, () => kind(k)])),
   };
   const f = keys[k.length === 1 ? k.toLowerCase() : k];
