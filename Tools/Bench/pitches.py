@@ -3,7 +3,8 @@
 
     python3 Tools/Bench/pitches.py                  every clip in clips.tsv
     python3 Tools/Bench/pitches.py SDBM tgW7        named clips
-    python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | both (default)
+    python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | mound | both | scored (default)
+    python3 Tools/Bench/pitches.py --match 2        a wider scoring window (default 0.5 s, the labeller's)
     python3 Tools/Bench/pitches.py --holdout tgW7   mark clips not used for tuning (reported apart)
     python3 Tools/Bench/pitches.py --source stream  sound streamed from YouTube instead of the saved clips
                                                     (default: $BENCH_SOURCE, else files; see bench.py)
@@ -20,6 +21,12 @@ Signals (see docs/briefs/pitch-detector.md):
   within ~0.1 s of the ball reaching the plate (seen on tgW7: 50.33 vs 50.35, 30.20 vs 30.22).
 - both: sound plus the best picture signal there is (mound, else setup). A sound within PAIR_WINDOW of a
   delivery is confident and timed by the sound; either alone is weaker.
+- scored (the default): every sound scored as its prominence, minus PRE_WEIGHT x how far the loudest moment in
+  the 1.5 s before it stands above the background (a pitch's pop follows a quiet wind-up; chatter and throw-backs
+  don't), plus MOTION_WEIGHT x log2 of the mound motion peak in the 1.2 s before it over the clip's median (the
+  delivery). One pitch per SCORED_GAP s, the best scoring at least SCORED_MIN. Without sound, mound deliveries.
+  Tuned on keR0, Tke, QmSA, h3fV, zRQc (Dec 2026) with --match 2, because those clips' marks sit 0.5-1.2 s
+  before the ball reaches the plate.
 
 Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
 """
@@ -60,6 +67,10 @@ MOUND_FPS = 30
 MOUND_PEAK = 0.6     # smallest motion peak (mean grey-level change per pixel, 48x36 crop) that can be a delivery
 MOUND_STILL = 0.35   # largest mean motion 2.0-1.2 s before the peak: the pitcher was set
 MATCH = 0.5          # s, scoring window (same as the labeller)
+PRE_WEIGHT = 0.5     # scored: dB taken off per dB the 1.5 s before a sound stands above the background
+MOTION_WEIGHT = 2.0  # scored: points per doubling of mound motion before the sound
+SCORED_MIN = 22.0    # scored: lowest score kept
+SCORED_GAP = 8.0     # scored: s, one pitch per this much
 
 
 def clips():
@@ -285,7 +296,48 @@ def nms(cands, gap):
     return sorted(kept, key=lambda c: c["t"])
 
 
+def scored(name, src):
+    """The 'scored' signal (see the top of the file). Returns (pitches, has sound, has picture)."""
+    import math
+    env = envelope(name, src)
+    mot = mound_motion(name, src)
+    if env and max(env) < 1.0:  # a silent upload streams as digital silence rather than no sound
+        env = None
+    if not env:
+        dels = deliveries(mot) if mot else []
+        return ([{"t": round(t, 2), "score": round(min(0.6, 0.2 + pk / 5.0), 2),
+                  "why": "delivery, no sound (mound motion peak %.1f)" % pk} for t, pk, _ in dels], False, bool(mot))
+    bg = background(env)
+    med = 0.01
+    if mot:
+        v = sorted(mot)
+        med = max(v[len(v) // 2], 0.01)
+    cands = []
+    for t, prom in audio_onsets(env):
+        i = int(t * FPS)
+        pre = max(0.0, max(env[max(0, i - int(1.5 * FPS)):i - 5]) - bg[i]) if i > int(1.5 * FPS) + 10 else 0.0
+        mo = 0.0
+        if mot:
+            w = mot[max(0, int((t - 1.2) * MOUND_FPS)):int(t * MOUND_FPS) + 1]
+            mo = math.log(max(max(w) / med if w else 1.0, 0.5), 2)
+        sc = prom - PRE_WEIGHT * pre + MOTION_WEIGHT * mo
+        if sc >= SCORED_MIN:
+            cands.append({"t": round(t, 2), "score": round(min(1.0, sc / 50.0), 2), "raw": round(sc, 1),
+                          "why": "pop %.0f dB, %.0f dB before, mound x%.1f" % (prom, pre, 2 ** mo)})
+    for c in cands:
+        c["_s"] = c["raw"]
+    kept = []
+    for c in sorted(cands, key=lambda c: -c["_s"]):
+        if all(abs(c["t"] - k["t"]) >= SCORED_GAP for k in kept):
+            kept.append(c)
+    for c in kept:
+        del c["_s"]
+    return sorted(kept, key=lambda c: c["t"]), True, bool(mot)
+
+
 def detect(name, signal, src):
+    if signal == "scored":
+        return scored(name, src)
     env = envelope(name, src) if signal in ("audio", "both") else None
     onsets = audio_onsets(env) if env else []
     mot = mound_motion(name, src) if signal in ("mound", "both") else None
@@ -344,6 +396,11 @@ def detect(name, signal, src):
 
 # ---------------------------------------------------------------- scoring
 
+def set_match(m):
+    global MATCH
+    MATCH = m
+
+
 def score(truth, det):
     """Same rule as the labeller: each marked pitch pairs with the nearest unused detected one within MATCH s,
     closest pairs first. Returns found, missed, extra (None if pitches aren't complete), timing errors (det - truth)."""
@@ -378,12 +435,15 @@ def fmt_err(errs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clips", nargs="*")
-    ap.add_argument("--signal", default="both", choices=("audio", "setup", "mound", "both"))
+    ap.add_argument("--signal", default="scored", choices=("audio", "setup", "mound", "both", "scored"))
     ap.add_argument("--holdout", nargs="*", default=None,
                     help="clips reported apart as held out (default: the test clips in split.tsv)")
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
     ap.add_argument("--source", choices=bench.SOURCES, default=None)
+    ap.add_argument("--match", type=float, default=MATCH,
+                    help="scoring window in s (default %.1f, the labeller's rule)" % MATCH)
     a = ap.parse_args()
+    set_match(a.match)
     src = bench.source(a.source)
     if a.holdout is None:
         a.holdout = [n for n, kind in bench.split().items() if kind == "test"]
