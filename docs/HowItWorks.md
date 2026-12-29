@@ -1427,7 +1427,7 @@ runs on the phone.
 
 [AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
 videos, and what each change did to the results. The test bench ([Tools/Bench](../Tools/Bench/README.md)) scores
-every version of the code against ground truth on 30 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
+every version of the code against ground truth on 19 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
 fails a pull request that changes `BaseballCam/Director/` without a recorded run.
 
 - **`score`** compares a run's cuts with a clip's ground truth (`Tools/Bench/truth/<clip>.json`): plays caught and
@@ -1520,8 +1520,8 @@ details that matter:
 
 ### 13.2 The test bench: saved clips or streams, one switch
 
-The bench (`Tools/Bench`) runs the director over 30 ten-minute clips of real games found on YouTube (20 to tune,
-10 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
+The bench (`Tools/Bench`) runs the director over 19 ten-minute clips of real games found on YouTube, all filmed from behind home plate (12 to tune,
+7 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
 reads its clips through `bench.py`, so where they come from is one setting:
 
 ```
@@ -1544,8 +1544,8 @@ Each tool, from files or a stream:
 | Tool | What it does |
 | --- | --- |
 | `run.sh` | runs `directorlab analyze` on every clip, scores it, records the row in [TestResults.md](TestResults.md) |
-| `pitches.py` | finds pitches (below) and writes proposals for the labeller |
-| `Label.command` | the labelling page: a saved clip plays in a normal video player, a streamed one in an embedded YouTube player behind the same keys |
+| `pitches.py` | finds pitches (below) and writes them for the labeller's compare view |
+| `Label.command` | the labelling page: a saved clip plays in a normal video player, a streamed one in an embedded YouTube player behind the same keys. Shows only hand-made labels until *Compare* is on |
 | `check_clip.sh` | vets a candidate clip by streaming it: camera cuts, field sound, stills |
 | `fetch.sh` | saves a clip exactly at `clip0`, for when working offline or at 3× speed in the labeller is worth the disk space |
 

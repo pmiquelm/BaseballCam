@@ -8,11 +8,12 @@ import Foundation
 /// `start` is the moment the play starts (bat contact, the runner breaking on a steal), `end` the moment it's over
 /// (the ball back to the pitcher, players walking back). Kinds:
 ///   - `inPlay`: the ball was hit into play, outs included. The director must go wide.
-///   - `live`: action without a hit (steal, wild pitch, passed ball, pickoff). The director should go wide.
+///   - `steal`, `wildPitch` (passed balls too), `pickoff`: action without a hit. The director should go wide.
+///     `live` is the older label for all three.
 ///   - `walk`, `unsure`: either is fine; a cut to wide here is neither caught nor false.
 /// Any time not inside a play is "nothing happening": a cut to wide there is a false cut.
 /// `complete` = someone watched the whole clip, so plays nobody listed really didn't happen, and the plays left in
-/// the file are confirmed. Until then, plays with `"checked": false` are unconfirmed drafts (Tools/Bench/draft.py)
+/// the file are confirmed. Until then, plays with `"checked": false` are not confirmed (no type given yet)
 /// and are ignored.
 enum Score {
     struct Truth: Codable {
@@ -25,10 +26,10 @@ enum Score {
         var end: Double
         var kind: String
         var note: String?
-        /// false = proposed by Tools/Bench/draft.py from the director's own cuts and not yet checked by a person:
+        /// false = not confirmed by a person yet (older files hold plays drafted from the director's own cuts):
         /// ignored, or the director would be scored against itself.
         var checked: Bool?
-        var wanted: Bool { kind == "inPlay" || kind == "live" }
+        var wanted: Bool { ["inPlay", "steal", "wildPitch", "pickoff", "live"].contains(kind) }
     }
     struct Switch: Codable { var t: Double; var camera: String; var reason: String? }
     struct Switches: Codable { var switches: [Switch] }

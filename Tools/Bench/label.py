@@ -12,9 +12,9 @@ What it reads (the same places as fetch.sh and run.sh; override with the same en
 - videos: $CLIPS_DIR/<clip>.mp4 (default ~/DirectorLab/videos/clips), or each clip's window on YouTube in an
   embedded player (the page's "Play from" switch; the default follows BENCH_SOURCE, see bench.py)
 - ground truth: Tools/Bench/truth/<clip>.json (written here)
-- a draft for a clip without ground truth: the director's wide shots in the newest bench run
-  ($BENCH_DIR/runs/*/<clip>/switches.json, default ~/DirectorLab/bench), as plays to check
-- the pitch detector's proposals: $BENCH_DIR/pitches/<clip>.json (Tools/Bench/pitches.py)
+- to compare with, only when the page's Compare button is on: the director's wide shots in the newest bench run
+  ($BENCH_DIR/runs/*/<clip>/switches.json, default ~/DirectorLab/bench) and the pitch detector's pitches
+  ($BENCH_DIR/pitches/<clip>.json, Tools/Bench/pitches.py). They never become labels by themselves.
 
 Only the Python that comes with macOS is needed (3.8 or later), nothing to install. It only listens on this
 computer (127.0.0.1), not the network.
@@ -36,6 +36,9 @@ BENCH = bench.BENCH
 TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
 CLIPS_DIR = bench.CLIPS_DIR
 BENCH_DIR = bench.BENCH_DIR
+# What a play can be. The director must go wide for all but walk and unsure. "live" is the old label that covered
+# steals, wild pitches and pickoffs together: still accepted, no longer offered.
+KINDS = ("inPlay", "steal", "wildPitch", "pickoff", "walk", "unsure", "live")
 PORT = int(os.environ.get("LABEL_PORT", "8765"))
 
 
@@ -72,22 +75,27 @@ def newest_run(name):
     return os.path.dirname(max(found, key=os.path.getmtime))
 
 
-def draft_from_run(name):
-    """Each stretch the director spent on the wide camera, as a play to check (the same as draft.py)."""
+def director_shots(name):
+    """Each stretch the director spent on the wide camera in the newest bench run; None without a run."""
     run = newest_run(name)
     sw = read_json(os.path.join(run, "switches.json")) if run else None
     if not sw:
         return None
     cuts = sorted(sw.get("switches", []), key=lambda s: s["t"])
-    plays = []
-    for i, c in enumerate(cuts):
-        if c.get("camera") != "wide":
-            continue
-        end = next((d["t"] for d in cuts[i + 1:] if d.get("camera") != "wide"), sw.get("duration", c["t"] + 10))
-        plays.append({"start": round(c["t"], 1), "end": round(end, 1), "kind": "inPlay",
-                      "note": "director: %s" % c.get("reason", ""), "checked": False})
-    return {"clip": name, "complete": False, "plays": plays,
-            "draftFrom": os.path.relpath(run, BENCH_DIR) if run.startswith(BENCH_DIR) else run}
+    return [{"start": round(c["t"], 1),
+             "end": round(next((d["t"] for d in cuts[i + 1:] if d.get("camera") != "wide"),
+                               sw.get("duration", c["t"] + 10)), 1)}
+            for i, c in enumerate(cuts) if c.get("camera") == "wide"]
+
+
+def own_labels(t):
+    """The truth file with only what a person marked, and the director's never-confirmed guesses taken out of it
+    (older files were drafted from the director's cuts). Without them the clip doesn't count as fully watched."""
+    guesses = [p for p in t.get("plays") or []
+               if p.get("checked") is False and str(p.get("note", "")).startswith("director:")]
+    if guesses:
+        t = dict(t, plays=[p for p in t["plays"] if p not in guesses], complete=False)
+    return t, guesses
 
 
 def proposals(name):
@@ -99,9 +107,11 @@ def summary(name):
     t = read_json(truth_path(name))
     if not t:
         return None
+    t, _ = own_labels(t)
     pitches = t.get("pitches") or []
-    return {"plays": len(t.get("plays") or []), "complete": bool(t.get("complete")),
-            "toCheck": sum(1 for p in t.get("plays") or [] if p.get("checked") is False),
+    unnamed = sum(1 for p in t.get("plays") or [] if p.get("checked") is False)
+    return {"plays": len(t.get("plays") or []), "complete": bool(t.get("complete")) and not unnamed,
+            "unnamed": unnamed,
             "pitches": sum(1 for p in pitches if p.get("kind", "pitch") == "pitch"),
             "pitchesComplete": bool(t.get("pitchesComplete"))}
 
@@ -139,13 +149,14 @@ def clean_truth(name, t):
     for p in t.get("plays", []):
         start, end = float(p["start"]), float(p["end"])
         kind = p.get("kind", "inPlay")
-        if kind not in ("inPlay", "live", "walk", "unsure"):
+        if kind not in KINDS:
             raise ValueError("unknown play kind %r" % kind)
         o = {"start": round(start, 1), "end": round(max(end, start), 1), "kind": kind}
         if p.get("note"):
             o["note"] = str(p["note"])
-        if p.get("checked") is False and not out["complete"]:
+        if p.get("checked") is False:
             o["checked"] = False
+            out["complete"] = False  # not done while a play still waits for someone to say what it was
         out["plays"].append(o)
     out["plays"].sort(key=lambda p: p["start"])
     for p in t.get("pitches", []):
@@ -202,24 +213,21 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/clips":
                 out = []
                 for c in clips():
-                    pr = proposals(c["name"])
-                    out.append(dict(c, video=video_path(c["name"]) is not None, truth=summary(c["name"]),
-                                    proposals=len(pr["pitches"]) if pr else None))
+                    out.append(dict(c, video=video_path(c["name"]) is not None, truth=summary(c["name"])))
                 self.send_json({"clips": out, "clipsDir": CLIPS_DIR,
                                 "source": os.environ.get("BENCH_SOURCE", "files")})
             elif path.startswith("/api/clip/"):
                 name = self.clip_from("/api/clip/")
                 if name is None:
                     return
-                truth = read_json(truth_path(name))
-                draft = None
-                if truth is None:
-                    draft = draft_from_run(name)
-                    truth = draft or {"clip": name, "complete": False, "plays": []}
+                saved = read_json(truth_path(name))
+                truth, guesses = own_labels(saved or {"clip": name, "complete": False, "plays": []})
                 truth.setdefault("pitches", [])
                 truth.setdefault("pitchesComplete", False)
-                self.send_json({"truth": truth, "isDraft": draft is not None, "saved": draft is None
-                                and os.path.exists(truth_path(name)), "proposals": proposals(name)})
+                shots = director_shots(name)
+                self.send_json({"truth": truth, "saved": saved is not None, "guesses": len(guesses),
+                                "director": [{"start": g["start"], "end": g["end"]} for g in guesses] or None
+                                if shots is None else shots, "proposals": proposals(name)})
             elif path.startswith("/video/"):
                 name = self.clip_from("/video/")
                 if name is None:
