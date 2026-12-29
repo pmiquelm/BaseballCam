@@ -36,6 +36,10 @@ Signals (see docs/briefs/pitch-detector.md):
   best sound in the RADAR_SNAP s after it (else RADAR_LEAD after it), and sounds far from any reading are kept
   as pitches the radar missed.
 
+Every signal but the radar drops what falls outside the plausible stretches (umpire there, pitcher on the mound, batter
+or catcher in place: plausible_sections), unless the analysis can't see those people in the clip. --no-plausible
+turns that off.
+
 Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
 """
 import argparse
@@ -77,8 +81,16 @@ MOUND_STILL = 0.35   # largest mean motion 2.0-1.2 s before the peak: the pitche
 MATCH = 0.5          # s, scoring window (same as the labeller)
 PRE_WEIGHT = 0.5     # scored: dB taken off per dB the 1.5 s before a sound stands above the background
 MOTION_WEIGHT = 2.0  # scored: points per doubling of mound motion before the sound
-SCORED_MIN = 22.0    # scored: lowest score kept
+SCORED_MIN = 20.0    # scored: lowest score kept (22 before plausibility took the between-innings sounds out)
 SCORED_GAP = 8.0     # scored: s, one pitch per this much
+READY_WINDOW = 2.0   # s: the roles flicker from frame to frame, so "there" is judged over this long
+READY_SHARE = 0.4    # of those frames
+READY_SEEN = 0.05    # umpire or pitcher found in fewer frames than this: the analysis can't judge the clip ("unseen")
+READY_GAP = 2.0      # s: shorter breaks between plausible stretches are closed
+_plausible = {}      # analysis path -> (mtime, sections); reading an analysis takes about a second
+READY_SLACK = 1.0    # s around a plausible stretch that still counts, as marks and roles are that exact
+USE_PLAUSIBLE = True # --no-plausible turns it off
+NOT_PLAUSIBLE = 100.0  # scored: points off for a sound outside the plausible stretches
 RADAR_DIR = os.path.join(BENCH_DIR, "radar")
 RADAR_LEAD = 0.5     # s from a radar reading to the ball at the plate (60 ft 6 in at 60-80 mph)
 RADAR_SNAP = 1.5     # s after a radar reading where its pitch's sound is looked for
@@ -300,6 +312,48 @@ def deliveries(mot):
 
 # ---------------------------------------------------------------- combine
 
+def plausible_sections(name):
+    """When a pitch is plausible: the umpire, the pitcher on the mound, and the batter at the plate or the catcher, from
+    the newest bench run's analysis. [[start, end], ...], None without an analysis, or "unseen". Batter or catcher, not both: from
+    behind the plate one often hides the other. Asking for umpire, catcher and batter together held only 36% of the
+    marked pitches (keR0, Tke, QmSA, h3fV, zRQc); this holds 93% and rules out 35% of the time (Dec 2026)."""
+    path = analysis_path(name)
+    if not path:
+        return None
+    stamp = os.path.getmtime(path)
+    if path in _plausible and _plausible[path][0] == stamp:
+        return _plausible[path][1]
+    rows, out, lo = [], [], 0
+    sums = [0, 0, 0, 0]  # umpire, pitcher on the mound, batter at the plate, catcher
+    for line in open(path, encoding="utf-8"):
+        d = json.loads(line)
+        s = d.get("features", {}).get("scene", {})
+        rows.append((d["t"], [bool(s.get(k)) for k in ("umpire", "pitcherOnMound", "batterAtPlate", "catcher")]))
+        t, seen = rows[-1]
+        sums = [a + b for a, b in zip(sums, seen)]
+        while rows[lo][0] < t - READY_WINDOW:
+            sums = [a - b for a, b in zip(sums, rows[lo][1])]
+            lo += 1
+        u, p, b, c = (x / float(len(rows) - lo) >= READY_SHARE for x in sums)
+        if u and p and (b or c):
+            start = max(0.0, t - READY_WINDOW / 2)
+            if out and start - out[-1][1] <= READY_GAP:
+                out[-1][1] = t
+            else:
+                out.append([start, t])
+    out = [[round(a, 1), round(b, 1)] for a, b in out if b - a >= 1.0]
+    if min(sum(r[1][k] for r in rows) for k in (0, 1)) < READY_SEEN * len(rows):
+        out = "unseen"
+    _plausible[path] = (stamp, out)
+    return out
+
+
+def is_plausible(name, t):
+    """False only where the analysis can judge the clip and says no pitch is possible at t, give or take a second."""
+    s = plausible_sections(name) if USE_PLAUSIBLE else None
+    return not isinstance(s, list) or any(a - READY_SLACK <= t <= b + READY_SLACK for a, b in s)
+
+
 def nms(cands, gap):
     """Keep the strongest candidate in each gap-second neighbourhood. cands: [dict with t, score]."""
     kept = []
@@ -339,7 +393,8 @@ def scored(name, src):
                      for t, sp in radar], False, bool(mot))
         dels = deliveries(mot) if mot else []
         return ([{"t": round(t, 2), "score": round(min(0.6, 0.2 + pk / 5.0), 2),
-                  "why": "delivery, no sound (mound motion peak %.1f)" % pk} for t, pk, _ in dels], False, bool(mot))
+                  "why": "delivery, no sound (mound motion peak %.1f)" % pk} for t, pk, _ in dels if is_plausible(name, t)],
+                False, bool(mot))
     bg = background(env)
     med = 0.01
     if mot:
@@ -353,7 +408,7 @@ def scored(name, src):
         if mot:
             w = mot[max(0, int((t - 1.2) * MOUND_FPS)):int(t * MOUND_FPS) + 1]
             mo = math.log(max(max(w) / med if w else 1.0, 0.5), 2)
-        sc = prom - PRE_WEIGHT * pre + MOTION_WEIGHT * mo
+        sc = prom - PRE_WEIGHT * pre + MOTION_WEIGHT * mo - (0 if is_plausible(name, t) else NOT_PLAUSIBLE)
         every.append((t, sc))
         if sc >= SCORED_MIN:
             cands.append({"t": round(t, 2), "score": round(min(1.0, sc / 50.0), 2), "raw": round(sc, 1),
@@ -440,10 +495,25 @@ def detect(name, signal, src):
             if k not in used:
                 cands.append({"t": round(ot, 2), "score": round(min(0.55, prom / 50.0), 2),
                               "why": "audio pop %.0f dB, no set-up break" % prom})
+    cands = [c for c in cands if is_plausible(name, c["t"])]
     return nms(cands, MIN_GAP), bool(env), bool(dels) or breaks is not None
 
 
 # ---------------------------------------------------------------- scoring
+
+def by_criterion(name, combined, src):
+    """Each criterion's detections: sound, vision (mound motion, else set-up breaks), radar, and `combined`, a signal."""
+    vision = detect(name, "mound", src)[0] or detect(name, "setup", src)[0]
+    return {"sound": detect(name, "audio", src)[0], "vision": vision, "radar": detect(name, "radar", src)[0],
+            "combined": detect(name, combined, src)[0]}
+
+
+def available(name, src):
+    """Which criteria this clip has data for."""
+    env = envelope(name, src)
+    return {"sound": bool(env) and max(env) >= 1.0, "radar": radar_pitches(name) is not None,
+            "vision": analysis_path(name) is not None, "combined": True}
+
 
 def set_match(m):
     global MATCH
@@ -494,7 +564,10 @@ def main():
                          "--signal is what counts as 'combined'")
     ap.add_argument("--match", type=float, default=MATCH,
                     help="scoring window in s (default %.1f, the labeller's rule)" % MATCH)
+    ap.add_argument("--no-plausible", action="store_true", help="keep detections when no pitch is plausible")
     a = ap.parse_args()
+    global USE_PLAUSIBLE
+    USE_PLAUSIBLE = not a.no_plausible
     set_match(a.match)
     src = bench.source(a.source)
     if a.holdout is None:
@@ -515,7 +588,10 @@ def main():
                              % (name, name))
         det, has_audio, has_setup = detect(name, a.signal, src)
         with open(os.path.join(OUT_DIR, name + ".json"), "w", encoding="utf-8") as f:
-            json.dump({"clip": name, "signal": a.signal, "source": src, "pitches": det}, f, indent=1)
+            have = available(name, src)
+            json.dump({"clip": name, "signal": a.signal, "source": src, "pitches": det,
+                       "criteria": {c: [d["t"] for d in dets] if have[c] else None
+                                    for c, dets in by_criterion(name, a.signal, src).items()}}, f, indent=1)
         truth = {}
         try:
             truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
@@ -567,25 +643,21 @@ def record(a):
         src = a.source or ("files" if bench.video_path(name) else "stream")
         env = envelope(name, src)
         minutes = round(len(env) / FPS / 60.0, 2) if env else round(bench.clip(name).get("duration", 600) / 60.0, 2)
+        have, dets = available(name, src), by_criterion(name, a.signal, src)
         for crit in CRITERIA:
-            sig = {"sound": "audio", "vision": "mound", "radar": "radar", "combined": a.signal}[crit]
-            det, _, _ = detect(name, sig, src)
-            if crit == "vision" and not det:
-                det, _, _ = detect(name, "setup", src)
-            available = {"sound": bool(env) and max(env) >= 1.0, "radar": radar_pitches(name) is not None,
-                         "vision": analysis_path(name) is not None, "combined": True}[crit]
+            det = dets[crit]
             n, found, missed, extra, errs = score(truth, det)
             a_err = sorted(abs(e) for e in errs)
             rows.append({
                 "run": stamp, "commit": commit, "dirty": dirty, "note": a.record, "match": MATCH, "source": src,
                 "clip": name, "set": "test" if name in a.holdout else "tune", "criterion": crit,
-                "available": available, "marked": n, "found": found, "missed": len(missed), "extra": extra,
+                "available": have[crit], "marked": n, "found": found, "missed": len(missed), "extra": extra,
                 "detected": len(det), "minutes": minutes, "times": [d["t"] for d in det],
                 "errMedian": round(a_err[len(a_err) // 2], 3) if a_err else None,
                 "errP90": round(a_err[min(len(a_err) - 1, int(0.9 * len(a_err)))], 3) if a_err else None,
                 "late": sum(1 for e in errs if e > 0.04), "early": sum(1 for e in errs if e < -0.04)})
             print("%-6s %-8s %3d/%-3d found, %s extra%s" % (name, crit, found, n, "-" if extra is None else extra,
-                                                             "" if available else " (no data)"))
+                                                             "" if have[crit] else " (no data)"))
     with open(HISTORY, "a", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, sort_keys=True) + "\n")

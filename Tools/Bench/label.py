@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
+import pitches  # noqa: E402
 
 BENCH = bench.BENCH
 TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
@@ -103,6 +104,28 @@ def own_labels(t):
 def proposals(name):
     p = read_json(os.path.join(BENCH_DIR, "pitches", name + ".json"))
     return p if isinstance(p, dict) and isinstance(p.get("pitches"), list) else None
+
+
+def recorded_results():
+    """Every line of the pitch detector's results history (pitches.py --record)."""
+    rows = []
+    hist = os.path.join(BENCH, "pitch_results.jsonl")
+    if os.path.exists(hist):
+        for line in open(hist, encoding="utf-8"):
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def recorded_runs(name):
+    """The recorded runs that have this clip's detection times, newest first."""
+    runs = {}
+    for r in recorded_results():
+        if r["clip"] == name and "times" in r:
+            run = runs.setdefault(r["run"], {"run": r["run"], "note": r["note"], "match": r["match"], "times": {}})
+            if r["available"]:
+                run["times"][r["criterion"]] = r["times"]
+    return [runs[k] for k in sorted(runs, reverse=True)]
 
 
 def summary(name):
@@ -285,13 +308,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             elif path == "/api/pitch-results":
-                rows = []
-                hist = os.path.join(BENCH, "pitch_results.jsonl")
-                if os.path.exists(hist):
-                    for line in open(hist, encoding="utf-8"):
-                        if line.strip():
-                            rows.append(json.loads(line))
-                self.send_json({"results": rows, "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
+                self.send_json({"results": recorded_results(), "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
                                                            for c in clips()]})
             elif path == "/api/clips":
                 out = []
@@ -310,7 +327,8 @@ class Handler(BaseHTTPRequestHandler):
                 shots = director_shots(name)
                 self.send_json({"truth": truth, "saved": saved is not None, "guesses": len(guesses),
                                 "director": [{"start": g["start"], "end": g["end"]} for g in guesses] or None
-                                if shots is None else shots, "proposals": proposals(name)})
+                                if shots is None else shots, "proposals": proposals(name),
+                                "runs": recorded_runs(name), "plausible": pitches.plausible_sections(name)})
             elif path.startswith("/frames/"):
                 name = self.clip_from("/frames/")
                 if name is None:

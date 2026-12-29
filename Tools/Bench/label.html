@@ -10,6 +10,7 @@
     --accent: #1f6feb; --play: #1a7f37; --live: #9a6700; --neutral: #6e7781; --todo: #bf8700; --bad: #cf222e;
     --pitch: #8250df; --prop: #6e7781;
     --steal: #bc4c00; --wild: #bf3989; --pickoff: #0e7490; --walk: #0969da;
+    --sound: #257de0; --vision: #f47230; --radar: #00b894; --combined: #f2a600;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -17,6 +18,7 @@
       --accent: #58a6ff; --play: #3fb950; --live: #d29922; --neutral: #8b949e; --todo: #e3b341; --bad: #f85149;
       --pitch: #bc8cff; --prop: #8b949e;
       --steal: #f0883e; --wild: #f778ba; --pickoff: #39c5cf; --walk: #58a6ff;
+      --sound: #338ced; --vision: #e76624; --radar: #00a888; --combined: #d28e05;
     }
   }
   * { box-sizing: border-box; }
@@ -36,18 +38,28 @@
   button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
   .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
-  .tlwrap { display: grid; grid-template-columns: 44px minmax(0, 1fr); margin-top: 10px; }
+  .tlwrap { display: grid; grid-template-columns: 76px minmax(0, 1fr); margin-top: 10px; }
   .tllabels { position: relative; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
   .tllabels span { position: absolute; left: 0; }
   .tllabels .you { top: 9px; }
-  .tllabels .auto { top: 44px; }
+  .tllabels .lane { font-size: 10px; line-height: 18px; display: flex; align-items: center; gap: 5px; }
+  .tllabels .lane i { width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
   .timeline { position: relative; height: 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
   .timeline .seg { position: absolute; top: 2px; height: 17px; min-width: 13px; border-radius: 3px; color: var(--panel); font: 700 11px/17px system-ui, sans-serif; text-align: center; overflow: hidden; }
-  .timeline.compare { height: 70px; }
-  .timeline .divider { position: absolute; left: 0; right: 0; top: 34px; border-top: 1px dashed var(--line); }
-  .timeline .auto { position: absolute; top: 38px; height: 16px; min-width: 3px; border-radius: 3px; background: var(--prop); opacity: .55; }
+  .timeline.compare { height: 149px; }  /* You 34, then six lanes of 19 */
+  body.cmp video, body.cmp #ytwrap { max-height: max(240px, calc(100vh - 535px)); }  /* room for the lanes */
+  .timeline .plaus { position: absolute; height: 13px; border-radius: 2px; }
+  .timeline .plaus.yes, .legend i.yes { background: var(--play); opacity: .55; }
+  .timeline .plaus.no, .legend i.no { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
+  .timeline .divider { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+  .timeline .nodata { position: absolute; left: 8px; font-size: 11px; line-height: 18px; color: var(--muted); }
+  .timeline .auto { position: absolute; top: 37px; height: 13px; min-width: 3px; border-radius: 3px; background: var(--prop); opacity: .55; }
   .timeline .auto.alone { background: transparent; opacity: 1; border: 2px solid var(--bad); }
   .timeline .windup { position: absolute; top: 24px; height: 2px; background: var(--pitch); opacity: .45; }
+  table.crit { border-collapse: collapse; margin: 6px 0 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  table.crit th { font-weight: 400; color: var(--muted); text-align: left; }
+  table.crit td, table.crit th { padding: 1px 14px 1px 0; }
+  table.crit i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--k); margin-right: 5px; }
   #autoStats a { color: var(--accent); cursor: pointer; }
   .timeline .seg.todo { background: transparent; color: var(--ink); border: 2px dashed var(--todo); line-height: 13px; }
   .timeline .seg.sel { outline: 2px solid var(--accent); z-index: 1; }
@@ -55,9 +67,10 @@
   .timeline .tick.human { top: 21px; height: 9px; background: var(--pitch); }
   .timeline .tick.human.snapped { width: 3px; }
   .timeline .tick.warmup { top: 21px; height: 9px; background: var(--neutral); }
-  .timeline .tick.prop { top: 57px; height: 9px; background: var(--prop); }
-  .timeline .tick.extra { top: 57px; height: 9px; background: var(--bad); }
-  .timeline .tick.miss { top: 57px; height: 9px; width: 6px; margin-left: -2px; background: transparent; border: 2px solid var(--bad); border-radius: 2px; }
+  .timeline .tick.prop, .timeline .tick.extra, .timeline .tick.miss { height: 13px; }
+  .timeline .tick.prop { width: 3px; background: var(--k); }
+  .timeline .tick.extra { background: var(--bad); }
+  .timeline .tick.miss { width: 6px; margin-left: -2px; background: transparent; border: 2px solid var(--bad); border-radius: 2px; }
   .snap { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; margin-top: 10px; }
   .snap .top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .snap h3 { font-size: 13px; margin: 10px 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
@@ -114,6 +127,7 @@
   <span id="overall" class="muted"></span>
   <label>Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
   <button id="compare" aria-pressed="false"><b>C</b> compare with the auto labels</button>
+  <label id="runPick" hidden>Detector run <select id="run" style="min-width:0;max-width:420px"></select></label>
   <span id="status" class="status muted"></span>
 </header>
 <nav class="clips" id="clips" aria-label="Clips"></nav>
@@ -121,7 +135,7 @@
   <section>
     <video id="video" controls playsinline preload="auto"></video>
     <div id="ytwrap" hidden></div>
-    <div class="tlwrap"><div class="tllabels" aria-hidden="true"><span class="you">You</span><span class="auto" id="autoLbl" hidden>Auto</span></div>
+    <div class="tlwrap"><div class="tllabels" aria-hidden="true"><span class="you">You</span><div id="laneLbls" hidden></div></div>
       <div class="timeline" id="timeline"><div class="head" id="head"></div></div></div>
     <div class="legend" id="legend"></div>
     <div class="bar">
@@ -208,7 +222,8 @@
         it may or may not.</p>
         <p>A <b>dashed “?”</b> play is one you marked but haven't said what it was: <kbd>1</kbd>–<kbd>6</kbd>.</p>
         <p>The timeline's top lane (<b>You</b>) is only what you marked, always in the same colours. <kbd>C</kbd>
-        adds a second lane (<b>Auto</b>) with the director's wide shots and the detector's pitches; red outlines
+        adds a lane each for the <b>director</b>'s wide shots, for when a pitch is <b>plausible</b>, and for the pitches found by <b>vision</b>, <b>radar</b>,
+        <b>sound</b> and all <b>combined</b> (choose the <b>detector run</b> at the top: the latest, or any recorded one); red outlines
         there show where it disagrees with you. Label the clip first, so their guesses don't steer yours.</p>
         <p>Everything saves by itself into <code>Tools/Bench/truth/</code>.</p>
       </div>
@@ -299,14 +314,21 @@ $("kinds").innerHTML = Object.entries(KINDS).filter(([k]) => k !== "live")
   .map(([k, v]) => `<button data-kind="${k}" style="--k:${v.color}" disabled><b>${v.key}</b> ${v.name}</button>`).join("");
 function drawLegend() {
   $("legend").innerHTML = '<b>You:</b> plays, by number <i style="background:var(--pitch)"></i>pitches (thick = set to the frame; thin line before = from windup start) <i style="background:var(--neutral)"></i>warm-ups'
-    + (compare ? '<br><b>Auto:</b> <i style="background:var(--prop);opacity:.55"></i>director\'s wide shots <i style="background:var(--prop)"></i>detector\'s pitches · disagreements:<i style="border:2px solid var(--bad);width:6px;height:6px"></i>a pitch of yours it missed, or a wide shot during no play of yours <i style="background:var(--bad)"></i>a pitch it found that you didn\'t mark' : "");
+    + (compare ? '<br><b>Detectors:</b> a mark in the lane\'s colour is a detection <i style="border:2px solid var(--bad);width:6px;height:9px"></i>a pitch of yours it missed (Director: a wide shot during no play of yours) <i style="background:var(--bad);width:3px"></i>a pitch it found that you didn\'t mark'
+      + '<br><b>Plausible:</b><i class="yes"></i>umpire, pitcher on the mound, and hitter or catcher in place <i class="no"></i>not plausible' : "");
 }
 const REACTION = 0.2;   // seconds of reaction time taken off a pitch or play start marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
+const LANES = [["vision", "Vision"], ["radar", "Radar"], ["sound", "Sound"], ["combined", "Combined"]];   // one timeline lane each
+const LANE_TOP = 35, LANE_H = 19;   // the first lane (the director's; then plausible, then LANES) and each lane's height, px
 const MOVE = 0.6;       // pressing P within this of a pitch moves it instead of adding one
 let clips = [], clip = null;      // clip = the entry from clips.tsv
 let truth = null, proposals = [], sel = -1;
 let director = null, compare = false;   // the auto labels, drawn only while comparing
+let noPlausible = "";            // why there is no plausible row
+let plausible = null;            // [start, end] stretches when a pitch is plausible (label.py); null = no analysis
+let lanes = {};                  // each criterion's detection times in the chosen run; null = no data. proposals = lanes.combined
+let latest = null, runs = [], matchWin = MATCH;   // the newest detections; the recorded runs with this clip; the scoring window in use
 let hasDetector = false, dirty = false, saving = false, saveTimer = null, undoStack = [];
 
 function tc(t) { if (!isFinite(t)) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; }
@@ -326,8 +348,22 @@ async function loadClips() {
   const name = (clips.find(c => c.name === asked) || clips.find(c => c.name === last) || clips[0]).name;
   if (asked === name && q.get("t") != null) localStorage.setItem("label.pos." + name, q.get("t"));
   if (q.get("compare") === "1") compare = true;
+  if (q.get("run")) { localStorage.setItem("label.run", q.get("run")); }
   if (asked) history.replaceState(null, "", "/");
   await openClip(name);
+}
+// Which detections the lanes show: the newest, or a recorded run's, scored with that run's window.
+// The choice is kept from clip to clip; a clip without that run shows its newest detections.
+function pickRun() {
+  const run = runs.find(x => x.run === localStorage.getItem("label.run"));
+  const opt = (value, text, on) => new Option(text, value, false, on);
+  $("run").replaceChildren(opt("", "latest detections", !run),
+    ...runs.map(x => opt(x.run, `${x.run.slice(5, 16).replace("T", " ")} · ${x.note}`, x === run)));
+  $("run").title = run ? run.note : "";
+  const from = run ? run.times : latest;
+  lanes = Object.fromEntries(LANES.map(([k]) => [k, from[k] ? [...from[k]].sort((a, b) => a - b) : null]));
+  hasDetector = !!lanes.combined; matchWin = run ? run.match : MATCH;
+  proposals = lanes.combined || [];
 }
 function clipState(c) {
   const t = c.truth;
@@ -358,7 +394,9 @@ async function openClip(name) {
   await flush();
   const r = await fetch("/api/clip/" + encodeURIComponent(name)).then(r => r.json());
   clip = clips.find(c => c.name === name);
-  truth = r.truth; proposals = (r.proposals && r.proposals.pitches || []).map(p => p.t).sort((a, b) => a - b);
+  truth = r.truth; latest = r.proposals ? { ...r.proposals.criteria, combined: r.proposals.pitches.map(p => p.t) } : {}; runs = r.runs || []; plausible = Array.isArray(r.plausible) ? r.plausible : null;
+  noPlausible = r.plausible === "unseen" ? "can't tell: the analysis hardly ever finds the umpire or the pitcher here" : "no bench run for this clip yet";
+  pickRun();
   director = r.director; sel = -1; undoStack = []; dirty = false;
   snapOpen = false; snapPitch = null; $("snap").hidden = true; $("snapBtn").classList.remove("on");
   drawClips();
@@ -374,7 +412,6 @@ async function openClip(name) {
   status(r.guesses ? `Loaded. ${r.guesses} unconfirmed director guesses in the old file are left out` : r.saved ? "Loaded" : "Nothing labelled yet", "muted");
   if (usesStream(clip) && !clip.exact)
     status(`Playing from YouTube, but where this saved clip starts on YouTube isn't measured yet (python3 Tools/Bench/align.py ${name}): times may be off by a few seconds. Use the saved file to label.`, "warn");
-  hasDetector = !!r.proposals;
   render();
 }
 $("src").onchange = e => {
@@ -423,13 +460,13 @@ window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = 
 
 // ---- pitches ----
 function pitches() { return truth ? truth.pitches : []; }
-// Pairs marked pitches (and warm-ups) with the detector's, nearest first within MATCH.
-function match() {
+// Pairs marked pitches (and warm-ups) with a lane's detections, nearest first within the scoring window.
+function match(times = proposals) {
   const marked = pitches().map((p, i) => ({ t: p.t, i, kind: p.kind || "pitch" }));
   const pairs = [];
-  for (const m of marked) for (let j = 0; j < proposals.length; j++) {
-    const d = Math.abs(proposals[j] - m.t);
-    if (d <= MATCH) pairs.push({ d, i: m.i, j });
+  for (const m of marked) for (let j = 0; j < times.length; j++) {
+    const d = Math.abs(times[j] - m.t);
+    if (d <= matchWin) pairs.push({ d, i: m.i, j });
   }
   pairs.sort((a, b) => a.d - b.d);
   const mi = new Map(), pj = new Map();
@@ -577,6 +614,7 @@ function render() {
   document.querySelectorAll("[data-kind]").forEach(b => { b.disabled = !cur; b.classList.toggle("on", !!cur && !open && cur.kind === b.dataset.kind); });
   $("compare").classList.toggle("on", compare); $("compare").setAttribute("aria-pressed", compare);
   $("acceptProp").hidden = !compare;
+  $("runPick").hidden = !compare;
   drawLegend(); renderPitchStats(); renderAutoStats(); drawTimeline();
 }
 // The director against your plays, by the bench's rule (Score.swift): a wide shot from 1 s before to 2 s after a play belongs to it.
@@ -605,22 +643,32 @@ function renderPitchStats() {
   if (!hasDetector) {
     html += `<br><span class="muted">No detector run for this clip yet (Tools/Bench/pitches.py).</span>`;
   } else {
-    const { mi, pj } = match();
-    const found = real.filter(p => mi.has(ps.indexOf(p))).length;
-    const extra = proposals.filter((t, j) => !pj.has(j)).length;
-    const offs = [...mi].filter(([i]) => (ps[i].kind || "pitch") === "pitch" && ps[i].from !== "detector").map(([i, j]) => proposals[j] - ps[i].t).sort((a, b) => a - b);
-    const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
-    html += `<br>Detector: <b>${proposals.length}</b> proposed`;
-    if (real.length) html += ` · found <b>${found}</b> of ${real.length} (${Math.round(100 * found / real.length)}%)`;
-    html += truth.pitchesComplete ? ` · <span class="${extra ? "warn" : ""}">${extra} extra</span>` : ` · ${extra} you haven't marked`;
-    if (med !== null) html += `<br><span class="muted">timing: median ${med >= 0 ? "+" : ""}${med.toFixed(2)} s from yours</span>`;
+    html += `<table class="crit"><tr><th></th><th>found</th><th>${truth.pitchesComplete ? "extra" : "not marked"}</th><th>timing</th></tr>`;
+    for (const [k, name] of LANES) {
+      const head = `<tr><td style="--k:var(--${k})"><i></i>${name}</td>`, times = lanes[k];
+      if (!times) { html += head + `<td colspan="3" class="muted">no data</td></tr>`; continue; }
+      const { mi, pj } = match(times);
+      const found = real.filter(p => mi.has(ps.indexOf(p))).length, extra = times.length - pj.size;
+      const offs = [...mi].filter(([i]) => (ps[i].kind || "pitch") === "pitch" && ps[i].from !== "detector").map(([i, j]) => times[j] - ps[i].t).sort((a, b) => a - b);
+      const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
+      html += head + `<td>${real.length ? `<b>${found}</b> of ${real.length}` : "–"}</td><td class="${truth.pitchesComplete && extra ? "warn" : ""}">${extra}</td>`
+        + `<td>${med === null ? "–" : (med >= 0 ? "+" : "") + med.toFixed(2) + " s"}</td></tr>`;
+    }
+    html += `</table>`;
+    if (plausible) {
+      const inside = real.filter(p => isPlausible(p.t)).length, total = plausible.reduce((s, [a, b]) => s + b - a, 0), len = video.duration || clip.duration;
+      html += `Plausible: ${real.length ? `holds <b>${inside}</b> of ${real.length} pitches, ` : ""}${Math.round(100 * total / len)}% of the clip<br>`;
+    }
+    html += `<span class="muted">Counted within ±${matchWin} s. Timing: median, from your marks.</span>`;
   }
   $("pitchStats").innerHTML = html;
 }
+// Inside a plausible stretch, give or take a second for how exactly the pitch is marked.
+function isPlausible(t) { return !plausible || plausible.some(([a, b]) => t >= a - 1 && t <= b + 1); }
 function drawTimeline() {
   const tl = $("timeline"), d = video.duration;
-  tl.classList.toggle("compare", compare);
-  tl.querySelectorAll(".seg, .tick, .auto, .windup, .divider").forEach(e => e.remove());
+  tl.classList.toggle("compare", compare); document.body.classList.toggle("cmp", compare);
+  tl.querySelectorAll(".seg, .tick, .auto, .windup, .divider, .nodata").forEach(e => e.remove());
   if (!isFinite(d) || !truth) return;
   const add = (cls, t, extraStyle) => { const s = document.createElement("div"); s.className = cls; s.style.left = (100 * t / d) + "%"; if (extraStyle) Object.assign(s.style, extraStyle); tl.appendChild(s); };
   truth.plays.forEach((p, i) => {
@@ -629,19 +677,35 @@ function drawTimeline() {
     const el = tl.lastChild; el.textContent = open ? "?" : KINDS[p.kind].key; el.title = `${tc(p.start)} ${open ? "What was it?" : KINDS[p.kind].name}`;
     el.onclick = e => { e.stopPropagation(); select(i); };
   });
-  const { mi, pj } = match();
   pitches().forEach(p => {
     if (p.windup != null && p.kind !== "warmup") add("windup", p.windup, { width: 100 * (p.t - p.windup) / d + "%" });
     add("tick " + (p.kind === "warmup" ? "warmup" : "human" + (p.snapped ? " snapped" : "")), p.t);
   });
-  $("autoLbl").hidden = !compare;
+  $("laneLbls").hidden = !compare;
   if (!compare) return;
-  add("divider", 0);
   const { alone } = matchDirector();
   for (const a of director || []) add("auto" + (alone.includes(a) ? " alone" : ""), a.start, { width: 100 * (a.end - a.start) / d + "%" });
-  proposals.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t));
-  if (hasDetector) pitches().forEach((p, i) => { if (p.kind !== "warmup" && !mi.has(i)) add("tick miss", p.t); });
+  add("divider", 0, { top: LANE_TOP - 1 + "px" });
+  const pTop = LANE_TOP + LANE_H, pAt = { top: pTop + 2 + "px" };
+  add("divider", 0, { top: pTop - 1 + "px" });
+  if (!plausible) { add("nodata", 0, { left: "8px", top: pTop + "px" }); tl.lastChild.textContent = noPlausible; }
+  else {
+    const part = (cls, a, b, why) => { if (b > a) { add("plaus " + cls, a, { ...pAt, width: 100 * (b - a) / d + "%" }); tl.lastChild.title = `${tc(a)} → ${tc(b)} ${why}`; } };
+    let end = 0;
+    for (const [a, b] of plausible) { part("no", end, a, "not plausible"); part("yes", a, b, "a pitch is plausible"); end = b; }
+    part("no", end, d, "not plausible");
+    pitches().forEach(p => { if (p.kind !== "warmup" && !isPlausible(p.t)) add("tick miss", p.t, pAt); });
+  }
+  LANES.forEach(([k], n) => {
+    const top = LANE_TOP + LANE_H * (n + 2), times = lanes[k], at = { top: top + 2 + "px" };
+    add("divider", 0, { top: top - 1 + "px" });
+    if (!times) { add("nodata", 0, { left: "8px", top: top + "px" }); tl.lastChild.textContent = "no data"; return; }
+    const { mi, pj } = match(times);
+    times.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t, { ...at, ...(truth.pitchesComplete && !pj.has(j) ? {} : { background: `var(--${k})` }) }));
+    pitches().forEach((p, i) => { if (p.kind !== "warmup" && !mi.has(i)) add("tick miss", p.t, at); });
+  });
 }
+$("laneLbls").innerHTML = [["prop", "Director"], ["play", "Plausible"], ...LANES].map(([k, name], n) => `<span class="lane" style="top:${LANE_TOP + LANE_H * n}px;--k:var(--${k})"><i></i>${name}</span>`).join("");
 
 // ---- fine-tune: each pitch's windup start and ball in mitt, set on the exact frame ----
 let snapOpen = false, snapPitch = null;          // the pitch object being fine-tuned
@@ -754,7 +818,9 @@ function setRate(rate) {
 }
 $("markPitch").onclick = () => markPitch("pitch"); $("markWarmup").onclick = () => markPitch("warmup");
 $("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = undo;
-$("markStart").onclick = newPlay; $("fixStart").onclick = startHere; $("markEnd").onclick = endHere; $("next").onclick = next; $("compare").onclick = toggleCompare; $("del").onclick = del;
+$("markStart").onclick = newPlay; $("fixStart").onclick = startHere; $("markEnd").onclick = endHere; $("next").onclick = next; $("compare").onclick = toggleCompare;
+$("run").onchange = e => { localStorage.setItem("label.run", e.target.value); e.target.blur(); pickRun(); render(); };
+ $("del").onclick = del;
 $("complete").onchange = e => { snapshot(); truth.complete = e.target.checked; e.target.blur(); touch(); };
 $("pitchesComplete").onchange = e => { snapshot(); truth.pitchesComplete = e.target.checked; e.target.blur(); touch(); };
 document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => kind(b.dataset.kind));

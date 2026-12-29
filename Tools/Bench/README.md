@@ -7,9 +7,10 @@ code.
 | File | What it is |
 | --- | --- |
 | `clips.tsv` | The test set: clip name, YouTube id, start and length, camera |
-| `split.tsv` | Which clips tune the detectors (13) and which are held out to test them (9) |
+| `split.tsv` | Which clips tune the detectors (20) and which are held out to test them (12) |
 | `truth/<clip>.json` | Ground truth for a clip, marked by a person |
 | `bench.py` | What every tool shares: the clip list, each clip's time base, and the switch between saved files and YouTube streams |
+| `scan.sh` | Runs `directorlab pitchscan` over every clip (ball candidates, motion and pitcher's pose, frame by frame) for the next pitch detector; resumable, about 20 minutes a clip |
 | `clip0.tsv` | Where clip time 0 really is on YouTube, for clips saved before cuts were exact (`align.py` measures it) |
 | `fetch.sh` | Saves clips into `~/DirectorLab/videos/clips/` (video is never committed); only needed to work from files |
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |

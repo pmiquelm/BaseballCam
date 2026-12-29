@@ -176,7 +176,7 @@ function render() {
   html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
   for (const name of clips) {
     const info = clipInfo[name] || {};
-    html += `<tr><td><a href="/?clip=${encodeURIComponent(name)}&compare=1" title="Open ${esc(name)} in the labeller, comparing with the detector"><b>${esc(name)}</b></a> <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span></td>
+    html += `<tr><td><a href="/?clip=${encodeURIComponent(name)}&compare=1&run=${encodeURIComponent(run)}" title="Open ${esc(name)} in the labeller, comparing with this run"><b>${esc(name)}</b></a> <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span></td>
       <td class="muted small" style="min-width:200px;max-width:320px">${esc(info.camera || "")}</td>`;
     for (const c of CRITERIA) {
       const r = rows.find(x => x.clip === name && x.criterion === c.key);
