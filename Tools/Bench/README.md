@@ -7,7 +7,7 @@ code.
 | File | What it is |
 | --- | --- |
 | `clips.tsv` | The test set: clip name, YouTube id, start and length, camera |
-| `split.tsv` | Which clips tune the detectors (20) and which are held out to test them (10) |
+| `split.tsv` | Which clips tune the detectors (13) and which are held out to test them (9) |
 | `truth/<clip>.json` | Ground truth for a clip, marked by a person |
 | `bench.py` | What every tool shares: the clip list, each clip's time base, and the switch between saved files and YouTube streams |
 | `clip0.tsv` | Where clip time 0 really is on YouTube, for clips saved before cuts were exact (`align.py` measures it) |
@@ -16,7 +16,6 @@ code.
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
-| `draft.py` | Drafts ground truth for a clip from a run, to be corrected |
 | `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
 
 ## The rule
@@ -95,8 +94,11 @@ and its stream share one time base.
 
 - `start`: the moment the play starts: bat contact, the runner breaking on a steal, the wild pitch getting away.
 - `end`: the play is over: ball back to the pitcher, players walking back to their places.
-- `kind`: `inPlay` (ball hit into play, outs included) or `live` (steal, wild pitch, passed ball, pickoff): the
-  director must cut to wide. `walk` or `unsure`: either is fine. Pitches with no action need no entry.
+- `kind`: `inPlay` (ball hit into play, outs included), `steal`, `wildPitch` (passed balls too) or `pickoff`: the
+  director must cut to wide. `walk` (hit by pitch too) or `unsure`: either is fine. `live` is the older label for
+  steals, wild pitches and pickoffs together. Pitches with no action need no entry.
+- `checked: false`: a play nobody has given a type yet; it isn't scored. (Older files also have director guesses
+  marked this way, with a note starting `director:`. The labelling page leaves those out.)
 - `complete`: someone watched the whole clip, so any time not inside a play really was quiet. A cut to wide there
   is a false cut.
 - `pitches`: every pitch, at the moment the ball reaches the plate (into the mitt, off the bat, past the catcher).
@@ -110,27 +112,29 @@ Double-click `Tools/Bench/Label.command` in Finder (or run `python3 Tools/Bench/
 the browser; leave the Terminal window open while you work. Pick a clip from the list at the top: the video, its
 ground truth and the pitch detector's proposals load by themselves, and it starts where you left off. **Every
 change is saved a moment later** into `Tools/Bench/truth/<clip>.json` (the status line says when). `Z` undoes.
-The list shows each clip's progress; clips not downloaded yet are greyed out (`Tools/Bench/fetch.sh <name>`).
+The row of clips shows what's done and what's left in each; clips that aren't downloaded play from YouTube.
 
-A clip with no ground truth yet starts from a draft: each stretch the newest bench run spent on the wide camera,
-as a play marked "to check" (what `draft.py` does by hand).
+**The page shows only your own labels.** *Compare with the auto labels* (`C`) adds what the director did in the
+newest bench run and what the pitch detector found, and lists where they disagree with you. It never changes your
+labels. Label a clip first and compare afterwards, so the guesses don't steer you.
 
 Two passes per clip work best:
 
 1. **Pitches**, at 1.5× or 2× with the sound on: `P` at each pitch (the pop of the mitt, the crack of the bat).
    The time is moved back for your reaction. To fix one, pause on the right frame (`,` `.` step one frame) and
    press `P` again: a pitch within 0.6 s is moved, not doubled. `W` = a warm-up pitch, `X` deletes the nearest.
-   If the detector has run, its pitches show as grey ticks under yours: `N` jumps to the next one you haven't
-   checked, `A` accepts it, `M` jumps to a pitch it missed (red). Tick *Marked every pitch* at the end.
-2. **Plays**, at 3×. A 10-minute clip takes about 4 minutes. Fix each proposed play (`Enter` when it's right,
-   `1`–`4` for the kind, `E` to set the end, delete false ones), add the plays the director missed (`S` at the
-   moment of contact), and tick *Watched the whole clip for plays*.
+   Tick *I marked every pitch* at the end.
+2. **Plays**, at 3×: `S` at the moment of contact, `1`–`6` for what it was, `E` when it's over (`B` moves the
+   start). Starts are moved back for your reaction, like pitches; a ball in play starts at its pitch's time. The number and colour show on the timeline and in the list; a dashed `?` still needs a type. Tick
+   *I watched the whole clip* at the end.
+
+While comparing: `N` jumps to the detector's next pitch you haven't marked, `M` to one it missed, `A` accepts its
+pitch.
 
 Then commit the truth files and run the bench again (it only re-scores).
 
-Until "I watched the whole clip" is ticked, plays still marked "to check" are left out of the score, so an
-unchecked draft doesn't score the director against itself. Once it's ticked, every play left in the file counts as
-confirmed.
+Until *I watched the whole clip* is ticked, wide shots outside your plays still count as false cuts, but the
+ledger marks the clip's truth as incomplete.
 
 ## Scoring (`directorlab score`)
 
@@ -141,7 +145,8 @@ confirmed.
 
 ## Adding a clip
 
-Pick a stretch of live play, 10 minutes, from a camera unlike the ones already in the set. It must be one
+Pick a stretch of live play, 10 minutes, filmed **from behind home plate**, like the owner's own games: no centre
+field, dugout or side-on cameras. It must be one
 continuous camera: no cuts to other angles, replays or adverts (the director decides from a single fixed view).
 Check with `ffmpeg -i <video> -an -vf "select='gt(scene,0.35)',showinfo" -f null - 2>&1 | grep pts_time`: no cut
 may fall inside the window (or use `check_clip.sh` below). Add a line to `clips.tsv`, then make its ground

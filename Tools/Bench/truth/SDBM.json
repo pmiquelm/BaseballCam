@@ -2,36 +2,38 @@
   "clip": "SDBM",
   "complete": true,
   "plays": [
-    {
-      "start": 77,
-      "end": 107.3,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 109.5,
-      "end": 139.8,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:batter",
-      "checked": false
-    },
-    {
-      "start": 194.1,
-      "end": 198.4,
-      "kind": "inPlay",
-      "note": "director: ballInPlay:pitcher",
-      "checked": false
-    },
-    {
-      "start": 502.7,
-      "end": 512.7,
-      "kind": "inPlay"
-    },
-    {
-      "start": 593.6,
-      "end": 601.5,
-      "kind": "inPlay"
-    }
+    {"start": 75.3, "end": 99.2, "kind": "inPlay"},
+    {"start": 108.0, "end": 139.8, "kind": "inPlay", "note": "director: ballInPlay:batter"},
+    {"start": 192.1, "end": 218.9, "kind": "inPlay"},
+    {"start": 501.8, "end": 517.4, "kind": "inPlay"},
+    {"start": 592.8, "end": 601.5, "kind": "inPlay"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 3.4},
+    {"t": 15.58},
+    {"t": 38.35},
+    {"t": 56.43},
+    {"t": 75.29},
+    {"t": 107.98},
+    {"t": 170.68},
+    {"t": 192.14},
+    {"t": 232.91},
+    {"t": 257.35},
+    {"t": 278.13},
+    {"t": 299.04},
+    {"t": 356.33, "kind": "warmup"},
+    {"t": 368.32, "kind": "warmup"},
+    {"t": 376.98, "kind": "warmup"},
+    {"t": 388.57, "kind": "warmup"},
+    {"t": 398.98, "kind": "warmup"},
+    {"t": 407.54, "kind": "warmup"},
+    {"t": 420.92, "kind": "warmup"},
+    {"t": 435.6, "kind": "warmup"},
+    {"t": 477.11},
+    {"t": 501.8},
+    {"t": 544.69},
+    {"t": 564.65},
+    {"t": 592.76}
   ]
 }
