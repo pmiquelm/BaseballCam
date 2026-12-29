@@ -106,7 +106,8 @@ and its stream share one time base.
 - `pitches`: every pitch, at the moment the ball reaches the plate (into the mitt, off the bat, past the catcher).
   `kind: "warmup"` = a pitch with no batter. `from: "detector"` = accepted from the pitch detector's proposal
   rather than marked by hand (left out when measuring the detector's timing). `pitchesComplete`: every pitch in
-  the clip is marked, so a detector pitch that matches none is a false one.
+  the clip is marked, so a detector pitch that matches none is a false one. `windup`: the pitcher's first move from
+  set. `snapped: true`: `t` was set on the exact frame, not by reaction while watching.
 
 ### The labelling page
 
@@ -132,6 +133,12 @@ Two passes per clip work best:
 
 While comparing: `N` jumps to the detector's next pitch you haven't marked, `M` to one it missed, `A` accepts its
 pitch.
+
+**Fine-tune the pitches** (`F`), once they're marked: the picture fills the window and steps frame by frame. `←` `→`
+one frame (hold to run, `⇧` for ten), `Enter` sets the moment it asks for (first the windup start, then the ball in
+the mitt or on the bat) and goes on to the next; `1` and `2` set either one directly. `[` `]` change pitch, `\` goes
+to the next one not done, `Space` plays slowly, `Z` undoes, `F` closes. The exact frames come from a short video
+`label.py` cuts around each pitch, saved or streamed, kept in the temporary folder (the newest 16).
 
 Then commit the truth files and run the bench again (it only re-scores).
 

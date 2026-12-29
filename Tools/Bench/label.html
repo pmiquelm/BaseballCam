@@ -26,10 +26,14 @@
   header { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   header h1 { font-size: 17px; margin: 0 8px 0 0; }
   select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 320px; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 10px 16px; }
+  /* The video fills its column at its own shape, so no black bars. The column is as wide as leaves the timeline on the
+     screen (--below: everything above and below the picture), and the side panel takes the rest. */
+  :root { --ar: 1.7778; --below: 205px; }
+  body.cmp { --below: 322px; }
+  main { display: grid; grid-template-columns: minmax(0, max(640px, calc((100vh - var(--below)) * var(--ar)))) minmax(340px, 1fr); gap: 16px; padding: 10px 16px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  video { width: 100%; max-height: max(240px, calc(100vh - 420px)); background: #000; border-radius: 8px; display: block; }
-  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: max(240px, calc(100vh - 420px)); background: #000; border-radius: 8px; overflow: hidden; }
+  video { width: 100%; aspect-ratio: var(--ar); background: #000; border-radius: 8px; display: block; }
+  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
   #ytwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   #ytcover { position: absolute; inset: 0; cursor: pointer; }  /* keeps clicks (and so the keyboard) on this page */
   [hidden] { display: none !important; }
@@ -47,7 +51,6 @@
   .timeline { position: relative; height: 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
   .timeline .seg { position: absolute; top: 2px; height: 17px; min-width: 13px; border-radius: 3px; color: var(--panel); font: 700 11px/17px system-ui, sans-serif; text-align: center; overflow: hidden; }
   .timeline.compare { height: 149px; }  /* You 34, then six lanes of 19 */
-  body.cmp video, body.cmp #ytwrap { max-height: max(240px, calc(100vh - 535px)); }  /* room for the lanes */
   .timeline .plaus { position: absolute; height: 13px; border-radius: 2px; }
   .timeline .plaus.yes, .legend i.yes { background: var(--play); opacity: .55; }
   .timeline .plaus.no, .legend i.no { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
@@ -71,17 +74,22 @@
   .timeline .tick.prop { width: 3px; background: var(--k); }
   .timeline .tick.extra { background: var(--bad); }
   .timeline .tick.miss { width: 6px; margin-left: -2px; background: transparent; border: 2px solid var(--bad); border-radius: 2px; }
-  .snap { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; margin-top: 10px; }
-  .snap .top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .snap h3 { font-size: 13px; margin: 10px 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .snap h3 .val { font-weight: 400; color: var(--muted); }
-  .strip { position: relative; display: inline-block; max-width: 100%; line-height: 0; background: #000; border-radius: 6px; overflow: hidden; min-height: 60px; min-width: 200px; }
-  .strip img { max-width: 100%; display: block; }
-  .strip .cell { position: absolute; cursor: pointer; border: 2px solid transparent; }
-  .strip .cell:hover { border-color: var(--accent); }
-  .strip .cell.cur { border-color: var(--todo); }
-  .strip .cell span { position: absolute; left: 2px; top: 2px; font: 600 10px/1.2 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 0 3px; border-radius: 3px; }
-  .strip .loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #ccc; font-size: 12px; line-height: 1.4; }
+  .snap { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+  .snap[hidden] { display: none; }
+  /* Fine-tuning: its buttons take over the top bar and the picture gets the rest of the window. Compare (C) adds the timeline. */
+  body.snapping header > :not(#snap):not(#status), body.snapping .clips, body.snapping aside,
+  body.snapping section > :not(#screen):not(.tlwrap), body.snapping:not(.cmp) .tlwrap { display: none; }
+  body.snapping { --below: 63px; }
+  body.snapping.cmp { --below: 222px; }
+  body.snapping main { grid-template-columns: min(100%, calc((100vh - var(--below)) * var(--ar))); justify-content: center; padding: 5px 0; }
+  /* Text that comes and goes gets fixed room, so nothing on the page moves when it changes. */
+  .snap .val { display: inline-block; min-width: 78px; text-align: left; opacity: .8; font-variant-numeric: tabular-nums; }
+  #snapProgress { min-width: 100px; font-variant-numeric: tabular-nums; }
+  header .status { flex: 1 0 120px; width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #screen { position: relative; }
+  #segVideo { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+  #screenTag { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 7px; background: rgba(0,0,0,.72); color: #fff; font-size: 14px; line-height: 1.4; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #screenTag .ok { color: #7ee787; }
   .timeline .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
   .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .legend i { display: inline-block; width: 10px; height: 8px; margin: 0 3px 0 10px; vertical-align: middle; }
@@ -127,14 +135,28 @@
   <span id="overall" class="muted"></span>
   <label>Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
   <button id="compare" aria-pressed="false"><b>C</b> compare with the auto labels</button>
-  <label id="runPick" hidden>Detector run <select id="run" style="min-width:0;max-width:420px"></select></label>
+  <label id="runPick" hidden>Detector run <select id="run" style="min-width:0;max-width:270px"></select></label>
+  <div class="snap" id="snap" hidden>
+    <button id="ffBack" title="One frame back (hold to run, Shift for ten)"><b>←</b> frame</button>
+    <button id="ffFwd" title="One frame on (hold to run, Shift for ten)">frame <b>→</b></button>
+    <button id="setWindup" title="The windup starts on this frame"><b>1</b> windup <span class="val" id="windupVal"></span></button>
+    <button id="setMitt" title="The ball is in the mitt or on the bat on this frame"><b>2</b> mitt or bat <span class="val" id="mittVal"></span></button>
+    <button id="snapPrev"><b>[</b> previous</button><button id="snapNext"><b>]</b> next</button>
+    <button id="snapNextTodo"><b>\</b> next not done</button>
+    <button id="snapClose"><b>F</b> close</button>
+    <span class="muted" id="snapProgress"></span>
+  </div>
   <span id="status" class="status muted"></span>
 </header>
 <nav class="clips" id="clips" aria-label="Clips"></nav>
 <main>
   <section>
-    <video id="video" controls playsinline preload="auto"></video>
-    <div id="ytwrap" hidden></div>
+    <div id="screen">
+      <video id="video" controls playsinline preload="auto"></video>
+      <div id="ytwrap" hidden></div>
+      <video id="segVideo" muted playsinline preload="auto" hidden></video>
+      <div id="screenTag" hidden></div>
+    </div>
     <div class="tlwrap"><div class="tllabels" aria-hidden="true"><span class="you">You</span><div id="laneLbls" hidden></div></div>
       <div class="timeline" id="timeline"><div class="head" id="head"></div></div></div>
     <div class="legend" id="legend"></div>
@@ -151,21 +173,6 @@
       <button id="acceptProp" hidden><b>A</b> accept detector's</button>
       <button id="snapBtn"><b>F</b> fine-tune pitches</button>
       <button id="undo"><b>Z</b> undo</button>
-    </div>
-    <div class="snap" id="snap" hidden>
-      <div class="top">
-        <b id="snapTitle">Pitch</b>
-        <button id="snapPrev"><b>[</b> previous</button><button id="snapNext"><b>]</b> next</button>
-        <button id="snapNextTodo"><b>\</b> next not done</button>
-        <label><input type="checkbox" id="snapFull"> whole frame</label>
-        <span class="muted" id="snapProgress"></span>
-        <button id="snapClose" style="margin-left:auto"><b>F</b> close</button>
-      </div>
-      <h3>1 · Windup start <span class="val" id="windupVal"></span> <span class="muted">the first move from set: hands separating or the front leg starting up</span></h3>
-      <div class="strip" id="windupStrip"></div>
-      <h3>2 · Ball in mitt or off the bat <span class="val" id="mittVal"></span> <span class="muted">the frame the ball reaches the plate</span></h3>
-      <div class="strip" id="mittStrip"></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">Click the frame nearest the moment: it opens frame by frame around it, then click the exact one. <kbd>Esc</kbd> goes back to the wider strip.</div>
     </div>
     <div class="current" id="current">
       <div class="what" id="what"></div>
@@ -290,6 +297,7 @@ function setPlayer(c) {
   if (video !== videoEl) { video.destroy(); video = videoEl; }
   if (usesStream(c)) {
     videoEl.pause(); videoEl.removeAttribute("src"); videoEl.load(); videoEl.hidden = true; $("ytwrap").hidden = false;
+    document.documentElement.style.setProperty("--ar", "1.7778");
     video = new YouTubePlayer($("ytwrap"), c);
   } else {
     $("ytwrap").hidden = true; $("ytwrap").innerHTML = ""; videoEl.hidden = false;
@@ -335,7 +343,7 @@ function tc(t) { if (!isFinite(t)) return "–"; const m = Math.floor(t / 60), s
 function r1(t) { return Math.round(t * 10) / 10; }
 function r2(t) { return Math.round(t * 100) / 100; }
 function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 1400); }
-function status(msg, cls = "muted") { $("status").className = "status " + cls; $("status").textContent = msg; }
+function status(msg, cls = "muted") { $("status").className = "status " + cls; $("status").textContent = $("status").title = msg; }
 
 // ---- clips and loading ----
 async function loadClips() {
@@ -391,6 +399,7 @@ function drawClips() {
   $("overall").textContent = `${done} of ${clips.length} clips done`;
 }
 async function openClip(name) {
+  closeSnap();
   await flush();
   const r = await fetch("/api/clip/" + encodeURIComponent(name)).then(r => r.json());
   clip = clips.find(c => c.name === name);
@@ -398,7 +407,6 @@ async function openClip(name) {
   noPlausible = r.plausible === "unseen" ? "can't tell: the analysis hardly ever finds the umpire or the pitcher here" : "no bench run for this clip yet";
   pickRun();
   director = r.director; sel = -1; undoStack = []; dirty = false;
-  snapOpen = false; snapPitch = null; $("snap").hidden = true; $("snapBtn").classList.remove("on");
   drawClips();
   localStorage.setItem("label.clip", name);
   setPlayer(clip);
@@ -707,108 +715,129 @@ function drawTimeline() {
 }
 $("laneLbls").innerHTML = [["prop", "Director"], ["play", "Plausible"], ...LANES].map(([k, name], n) => `<span class="lane" style="top:${LANE_TOP + LANE_H * n}px;--k:var(--${k})"><i></i>${name}</span>`).join("");
 
-// ---- fine-tune: each pitch's windup start and ball in mitt, set on the exact frame ----
-let snapOpen = false, snapPitch = null;          // the pitch object being fine-tuned
-const snapLevel = { windup: null, mitt: null };  // null = the wide strip; a time = frame by frame around it
-const COARSE = { step: 0.1, n: 24, cols: 8, w: 200 };
+// ---- fine-tune: step through a pitch frame by frame on the big screen and set its two moments ----
+// Stepping starts on the clip's own player, and moves to a short video of exact frames (label.py, segment) once that's made.
+let snapOpen = false, snapPitch = null;       // the pitch being fine-tuned
+let aim = "windup";                           // the moment asked for: windup or mitt
+let frameNo = 0, seg = null, segNo = 0;       // the frame shown (clip time x fps); the exact frames { url, first, last, ready }
+const SEG_BEFORE = 2.6, SEG_AFTER = 1.8, SLOW = 0.25;
+const segEl = $("segVideo");
 function realPitches() { return pitches().filter(p => p.kind !== "warmup"); }
 function fps() { return (clip && clip.fps) || 30; }
 function snapDone(p) { return p.snapped && p.windup != null; }
+function inSeg(k = frameNo) { return !!seg && seg.ready && k >= seg.first && k <= seg.last; }
 function toggleSnap() {
   if (!truth) return;
-  snapOpen = !snapOpen;
-  if (snapOpen && (!snapPitch || !pitches().includes(snapPitch))) {
-    const ps = realPitches();
-    if (!ps.length) { snapOpen = false; return toast("Mark pitches first (P)"); }
-    snapPitch = ps.find(p => p.t >= video.currentTime - 1) || ps[ps.length - 1];
+  if (snapOpen) return closeSnap();
+  const ps = realPitches();
+  if (!ps.length) return toast("Mark pitches first (P)");
+  snapOpen = true; video.pause(); videoEl.controls = false;
+  $("snap").hidden = $("screenTag").hidden = false; document.body.classList.add("snapping"); scrollTo(0, 0);
+  openPitch(ps.find(p => p.t >= video.currentTime - 1) || ps[ps.length - 1]);
+}
+function closeSnap() {
+  if (!snapOpen) return;
+  segEl.pause(); video.pause(); dropSeg(); snapOpen = false; snapPitch = null; videoEl.controls = true;
+  $("snap").hidden = $("screenTag").hidden = true; document.body.classList.remove("snapping");
+  video.playbackRate = +(localStorage.getItem("label.rate") || 2);
+  if (truth) video.currentTime = frameNo / fps();
+}
+function dropSeg() { segNo++; seg = null; segEl.hidden = true; segEl.removeAttribute("src"); segEl.load(); }
+function segFor(p) {
+  const f = fps(), first = Math.max(0, Math.floor((p.t - SEG_BEFORE) * f)), n = Math.round((SEG_BEFORE + SEG_AFTER) * f);
+  return { first, last: first + n - 1, ready: false,
+           url: `/segment/${encodeURIComponent(clip.name)}?src=${usesStream(clip) ? "stream" : "files"}&t0=${(first / f).toFixed(4)}&len=${(n / f).toFixed(4)}` };
+}
+function openPitch(p) {
+  segEl.pause(); video.pause(); dropSeg(); snapPitch = p;
+  const mine = segNo, s = seg = segFor(p);
+  aimAt(p.windup == null || p.snapped ? "windup" : "mitt");
+  segEl.onloadeddata = () => {
+    if (mine !== segNo) return;
+    s.last = Math.min(s.last, s.first + Math.round(segEl.duration * fps()) - 1);
+    s.ready = true; if (!video.paused) frameNo = Math.round(video.currentTime * fps()); video.pause(); show(frameNo);
+    const ps = realPitches(), i = ps.indexOf(p), next = [...ps.slice(i + 1), ...ps.slice(0, Math.max(0, i))].find(q => !snapDone(q));
+    if (next) fetch(segFor(next).url, { headers: { Range: "bytes=0-0" } }).catch(() => {});   // have the next pitch's ready
+  };
+  segEl.onerror = () => { if (mine === segNo) { seg = null; segEl.hidden = true; toast("Couldn't make the exact frames: stepping on the clip itself"); drawSnap(); } };
+  segEl.src = s.url;
+}
+// Goes to where the moment asked for is, or probably is. Marks from before this view sit near the delivery, so look later for the mitt.
+function aimAt(which) {
+  aim = which; const p = snapPitch;
+  const t = which === "mitt" ? (p.snapped ? p.t : p.t + 0.6) : p.windup != null ? p.windup : p.t - (p.snapped ? 1.4 : 0.8);
+  show(Math.round(Math.max(0, t) * fps()));
+}
+// Seeks to the middle of a frame, so rounding never lands on its neighbour. While a key is held, only the newest frame is sought.
+function show(k) {
+  frameNo = Math.max(0, Math.min(k, Math.floor(((clip && clip.duration) || 600) * fps())));
+  if (inSeg()) {
+    segEl.hidden = false; segEl.pause();
+    if (!segEl.seeking) segEl.currentTime = (frameNo - seg.first + 0.5) / fps();
+  } else {
+    segEl.hidden = true; video.pause();
+    if (!video.seeking) video.currentTime = (frameNo + 0.5) / fps();
   }
-  if (snapOpen) { video.pause(); showSnap(); }
-  $("snap").hidden = !snapOpen; $("snapBtn").classList.toggle("on", snapOpen);
+  drawSnap(); showTime(frameNo / fps());
+}
+segEl.onseeked = () => { if (snapOpen && inSeg() && segEl.paused && Math.floor(segEl.currentTime * fps() + 1e-3) + seg.first !== frameNo) show(frameNo); };
+videoEl.onseeked = () => { if (snapOpen && !inSeg() && video === videoEl && video.paused && Math.floor(video.currentTime * fps() + 1e-3) !== frameNo) show(frameNo); };
+segEl.ontimeupdate = () => { if (snapOpen && !segEl.paused && seg) { frameNo = seg.first + Math.floor(segEl.currentTime * fps() + 1e-3); drawSnap(); showTime(frameNo / fps()); } };
+segEl.onclick = () => snapPlay();
+function stepFrame(n) {
+  if (!segEl.paused && seg) frameNo = seg.first + Math.floor(segEl.currentTime * fps() + 1e-3);
+  else if (!video.paused) frameNo = Math.floor(video.currentTime * fps() + 1e-3);
+  show(frameNo + n);
+}
+function snapPlay() {
+  const el = inSeg() ? segEl : video;
+  if (!el.paused) return stepFrame(0);
+  el.playbackRate = SLOW; el.play();
 }
 function snapGo(dir, todoOnly) {
-  const ps = realPitches(); if (!ps.length) return;
+  const ps = realPitches(); if (!ps.length) return closeSnap();
   let i = ps.indexOf(snapPitch);
   for (let k = 0; k < ps.length; k++) {
     i = (i + dir + ps.length) % ps.length;
-    if (!todoOnly || !snapDone(ps[i])) break;
-    if (k === ps.length - 1) return toast("Every pitch is done ✓");
+    if (!todoOnly || !snapDone(ps[i])) return openPitch(ps[i]);
   }
-  snapPitch = ps[i]; snapLevel.windup = snapLevel.mitt = null; showSnap();
+  toast("Every pitch is done ✓"); drawSnap();
 }
-function stripSpec(which) {
-  const p = snapPitch, fine = snapLevel[which];
-  if (fine != null) {
-    const f = 1 / fps(), n = Math.min(24, Math.round(0.5 / f) * 2);
-    return { t0: Math.max(0, fine - (n / 2) * f), step: f, n, cols: Math.min(8, n), w: 300, fine: true };
-  }
-  // Marks from before this view sit near the delivery: look later for the mitt, earlier for the windup.
-  const center = which === "mitt" ? (p.snapped ? p.t : p.t + 0.6) : (p.windup != null ? p.windup : (p.snapped ? p.t - 1.2 : p.t - 0.6));
-  const span = COARSE.step * COARSE.n;
-  return { t0: Math.max(0, center - span / 2), ...COARSE, fine: false };
-}
-function drawStrip(which) {
-  const host = $(which + "Strip"), sp = stripSpec(which), p = snapPitch;
-  const cur = which === "mitt" ? (p.snapped ? p.t : null) : p.windup;
-  const url = sp.fine ? `/frames/${encodeURIComponent(clip.name)}?t0=${sp.t0.toFixed(3)}&step=${sp.step.toFixed(4)}&n=${sp.n}&cols=${sp.cols}&w=${sp.w}&crop=${$("snapFull").checked ? 0 : 1}&src=${usesStream(clip) ? "stream" : "files"}` : stripUrl(p, which);
-  host.innerHTML = `<div class="loading">Loading frames${usesStream(clip) ? " from YouTube" : ""}…</div>`;
-  const img = new Image();
-  img.onload = () => {
-    if (snapPitch !== p) return;
-    host.innerHTML = ""; host.appendChild(img);
-    const rows = Math.ceil(sp.n / sp.cols);
-    let best = -1, bd = sp.step / 2 + 1e-6;
-    for (let i = 0; i < sp.n; i++) { const d = Math.abs(sp.t0 + i * sp.step - (cur ?? -99)); if (d <= bd) { bd = d; best = i; } }
-    for (let i = 0; i < sp.n; i++) {
-      const t = sp.t0 + i * sp.step, c = document.createElement("div");
-      c.className = "cell" + (i === best ? " cur" : "");
-      Object.assign(c.style, { left: (100 * (i % sp.cols) / sp.cols) + "%", top: (100 * Math.floor(i / sp.cols) / rows) + "%", width: (100 / sp.cols) + "%", height: (100 / rows) + "%" });
-      c.innerHTML = `<span>${sp.fine ? (i - sp.n / 2 >= 0 ? "+" : "") + (i - sp.n / 2) + "f" : tc(t)}</span>`;
-      c.title = tc(t) + (sp.fine ? " · click to set" : " · click to look frame by frame");
-      c.onclick = () => sp.fine ? setSnap(which, t) : (snapLevel[which] = t, drawStrip(which));
-      host.appendChild(c);
-    }
-  };
-  img.onerror = () => { host.innerHTML = `<div class="loading">Couldn't make the frames (see the Terminal window)</div>`; };
-  img.src = url;
-}
-function setSnap(which, t) {
-  snapshot();
-  const p = snapPitch;
-  if (which === "mitt") {
-    if (p.windup != null && t <= p.windup) return toast("That's before the windup start");
-    p.t = r2(t); p.snapped = true; delete p.from;
-    truth.pitches.sort((a, b) => a.t - b.t);
+function setMoment(which) {
+  stepFrame(0);
+  const p = snapPitch, t = Math.round(1000 * frameNo / fps()) / 1000;
+  if (which === "windup") {
+    if (p.snapped && t >= p.t) return toast("The windup starts before the ball reaches the plate");
+    snapshot(); p.windup = t; if (t >= p.t) p.t = t + 0.6;   // an early mark: moved until the ball's frame is set
   } else {
-    if (t >= p.t) return toast("The windup starts before the ball reaches the plate");
-    p.windup = r2(t);
+    if (p.windup != null && t <= p.windup) return toast("That's before the windup start");
+    snapshot(); p.t = t; p.snapped = true; delete p.from; truth.pitches.sort((a, b) => a.t - b.t);
   }
-  snapLevel[which] = null;
-  touch(); showSnap();
-  if (snapDone(p)) setTimeout(() => { if (snapPitch === p) toast("Pitch done: ] for the next one"); }, 50);
+  touch();
+  if (snapDone(p)) { toast("Pitch done ✓"); snapGo(1, true); } else aimAt(which === "windup" ? "mitt" : "windup");
 }
-function showSnap() {
-  const ps = realPitches(), p = snapPitch, i = ps.indexOf(p);
-  $("snapTitle").textContent = `Pitch ${i + 1} of ${ps.length} · ${tc(p.t)}`;
-  $("windupVal").textContent = p.windup != null ? `${tc(p.windup)} ✓` : "not set";
-  $("mittVal").textContent = p.snapped ? `${tc(p.t)} ✓` + (p.windup != null ? ` · ${(p.t - p.windup).toFixed(2)} s after the windup start` : "") : `not set (marked ${tc(p.t)})`;
-  const done = ps.filter(snapDone).length;
-  $("snapProgress").textContent = `${done} of ${ps.length} pitches done`;
-  video.currentTime = p.t;
-  drawStrip("windup"); drawStrip("mitt");
-  prefetchNext();
+function snapUndo() {  // undo rebuilds the pitches: go back to the one it changed
+  const i = realPitches().indexOf(snapPitch), before = realPitches().map(p => JSON.stringify(p));
+  undo();
+  const ps = realPitches(), changed = ps.findIndex((p, k) => JSON.stringify(p) !== before[k]);
+  if (ps.length) openPitch(ps[changed >= 0 ? changed : Math.min(i, ps.length - 1)]); else closeSnap();
 }
-function stripUrl(p, which) {  // the wide strip for a pitch, as drawStrip asks for it
-  const keep = snapPitch, lv = snapLevel[which]; snapPitch = p; snapLevel[which] = null;
-  const sp = stripSpec(which); snapPitch = keep; snapLevel[which] = lv;
-  return `/frames/${encodeURIComponent(clip.name)}?t0=${sp.t0.toFixed(3)}&step=${sp.step.toFixed(4)}&n=${sp.n}&cols=${sp.cols}&w=${sp.w}&crop=${$("snapFull").checked ? 0 : 1}&src=${usesStream(clip) ? "stream" : "files"}`;
+function drawSnap() {
+  if (!snapOpen || !snapPitch) return;
+  const ps = realPitches(), p = snapPitch, f = fps(), ok = s => `<span class="ok">${s}</span>`;
+  const at = which => which === "windup" ? p.windup : p.snapped ? p.t : null;
+  const off = at(aim) == null ? "" : (n => n ? ` · ${n > 0 ? "+" : ""}${n} f from the one set` : " · " + ok("the one set ✓"))(frameNo - Math.round(at(aim) * f));
+  $("screenTag").innerHTML = `<b>Pitch ${ps.indexOf(p) + 1} of ${ps.length}</b> · ${tc2(frameNo / f)}${off}<br>${aim === "windup" ? "Find the <b>windup start</b>: hands separating or front leg starting up" : "Find the <b>ball in the mitt or on the bat</b>"}, then Enter`
+    + (seg && !seg.ready ? `<br><span style="opacity:.75">getting exact frames${usesStream(clip) ? " from YouTube" : ""}…</span>` : "");
+  $("windupVal").textContent = p.windup != null ? `${tc2(p.windup)} ✓` : ""; $("mittVal").textContent = p.snapped ? `${tc2(p.t)} ✓` : "";
+  $("setWindup").classList.toggle("on", aim === "windup"); $("setMitt").classList.toggle("on", aim === "mitt");
+  $("snapProgress").textContent = `${ps.filter(snapDone).length} of ${ps.length} done`;
 }
-function prefetchNext() {  // YouTube frames take ~40 s: have the next pitch's ready by the time it's needed
-  const ps = realPitches(), i = ps.indexOf(snapPitch), nx = ps[(i + 1) % ps.length];
-  if (nx && nx !== snapPitch) for (const w of ["windup", "mitt"]) { const im = new Image(); im.src = stripUrl(nx, w); }
-}
+function tc2(t) { const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; }
 $("snapBtn").onclick = toggleSnap; $("snapClose").onclick = toggleSnap;
+$("ffBack").onclick = () => stepFrame(-1); $("ffFwd").onclick = () => stepFrame(1);
+$("setWindup").onclick = () => setMoment("windup"); $("setMitt").onclick = () => setMoment("mitt");
 $("snapPrev").onclick = () => snapGo(-1); $("snapNext").onclick = () => snapGo(1); $("snapNextTodo").onclick = () => snapGo(1, true);
-$("snapFull").onchange = e => { e.target.blur(); if (snapOpen) { drawStrip("windup"); drawStrip("mitt"); } };
 
 // ---- controls ----
 function markRate(rate) { document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", +x.dataset.rate === rate)); }
@@ -817,7 +846,7 @@ function setRate(rate) {
   video.playbackRate = rate; localStorage.setItem("label.rate", rate); markRate(rate);
 }
 $("markPitch").onclick = () => markPitch("pitch"); $("markWarmup").onclick = () => markPitch("warmup");
-$("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = undo;
+$("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = () => snapOpen ? snapUndo() : undo();
 $("markStart").onclick = newPlay; $("fixStart").onclick = startHere; $("markEnd").onclick = endHere; $("next").onclick = next; $("compare").onclick = toggleCompare;
 $("run").onchange = e => { localStorage.setItem("label.run", e.target.value); e.target.blur(); pickRun(); render(); };
  $("del").onclick = del;
@@ -832,15 +861,23 @@ $("timeline").onclick = e => {
   if (isFinite(video.duration)) video.currentTime = video.duration * (e.clientX - r.left) / r.width;
 };
 let lastPosSave = 0;
+function showTime(t) {
+  $("now").textContent = tc(t);
+  if (isFinite(video.duration)) $("head").style.left = (100 * t / video.duration) + "%";
+}
 function onTime() {
-  $("now").textContent = tc(video.currentTime);
-  if (isFinite(video.duration)) $("head").style.left = (100 * video.currentTime / video.duration) + "%";
+  if (snapOpen) {
+    if (!inSeg() && !video.paused) { frameNo = Math.floor(video.currentTime * fps() + 1e-3); drawSnap(); showTime(frameNo / fps()); }
+    return;
+  }
+  showTime(video.currentTime);
   if (clip && Date.now() - lastPosSave > 2000) { localStorage.setItem("label.pos." + clip.name, video.currentTime); lastPosSave = Date.now(); }
 }
 videoEl.ontimeupdate = onTime;
+videoEl.addEventListener("loadedmetadata", () => { if (videoEl.videoWidth) document.documentElement.style.setProperty("--ar", (videoEl.videoWidth / videoEl.videoHeight).toFixed(4)); });
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" && e.target.type === "text" || e.target.tagName === "SELECT") return;
-  if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); } return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); snapOpen ? snapUndo() : undo(); } return; }
   const k = e.key, frame = 1 / ((clip && clip.fps) || 30);
   const keys = {
     " ": () => video.paused ? video.play() : video.pause(),
@@ -851,11 +888,17 @@ document.addEventListener("keydown", e => {
     p: () => markPitch("pitch"), w: () => markPitch("warmup"), x: deletePitch, a: acceptProposal,
     n: () => jumpProposal(e.shiftKey ? -1 : 1), m: jumpMissed, z: undo,
     s: newPlay, b: startHere, e: endHere, Enter: next, c: toggleCompare, j: () => step(-1), k: () => step(1), Backspace: del, Delete: del,
-    f: toggleSnap, "[": () => snapOpen && snapGo(-1), "]": () => snapOpen && snapGo(1), "\\": () => snapOpen && snapGo(1, true),
-    Escape: () => { if (snapOpen && (snapLevel.windup != null || snapLevel.mitt != null)) { snapLevel.windup = snapLevel.mitt = null; drawStrip("windup"); drawStrip("mitt"); } },
+    f: toggleSnap,
     ...Object.fromEntries(Object.entries(KINDS).filter(([k]) => k !== "live").map(([k, v]) => [v.key, () => kind(k)])),
   };
-  const f = keys[k.length === 1 ? k.toLowerCase() : k];
+  const by = e.shiftKey ? 10 : 1;
+  const snapKeys = {
+    ArrowLeft: () => stepFrame(-by), ArrowRight: () => stepFrame(by), ",": () => stepFrame(-1), ".": () => stepFrame(1),
+    " ": snapPlay, 1: () => setMoment("windup"), 2: () => setMoment("mitt"), Enter: () => setMoment(aim),
+    "[": () => snapGo(-1), "]": () => snapGo(1), "\\": () => snapGo(1, true), z: snapUndo, c: toggleCompare, f: closeSnap, Escape: closeSnap,
+  };
+  if (e.repeat && !["ArrowLeft", "ArrowRight", ",", "."].includes(k) && snapOpen) return e.preventDefault();
+  const f = (snapOpen ? snapKeys : keys)[k.length === 1 ? k.toLowerCase() : k];
   if (f) { e.preventDefault(); e.stopPropagation(); f(); }
 }, true);  // capture: before the video's own keyboard shortcuts
 loadClips().catch(err => { $("summary").innerHTML = `<span class="warn">Can't reach the labeller (${err.message}). Start it with Tools/Bench/Label.command.</span>`; });

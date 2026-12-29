@@ -25,11 +25,14 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
@@ -166,7 +169,7 @@ def format_truth(t):
 
 
 def clean_truth(name, t):
-    """Checks a truth file sent by the page and keeps only the known fields, rounded to 0.1 s (pitches 0.01 s)."""
+    """Checks a truth file sent by the page and keeps only the known fields, rounded to 0.1 s (pitches 0.001 s)."""
     if not isinstance(t, dict) or not isinstance(t.get("plays", []), list) or not isinstance(t.get("pitches", []), list):
         raise ValueError("not a truth file")
     out = {"clip": name, "complete": bool(t.get("complete")), "plays": [],
@@ -185,7 +188,7 @@ def clean_truth(name, t):
         out["plays"].append(o)
     out["plays"].sort(key=lambda p: p["start"])
     for p in t.get("pitches", []):
-        o = {"t": round(float(p["t"]), 2)}
+        o = {"t": round(float(p["t"]), 3)}
         kind = p.get("kind", "pitch")
         if kind not in ("pitch", "warmup"):
             raise ValueError("unknown pitch kind %r" % kind)
@@ -194,7 +197,7 @@ def clean_truth(name, t):
         if p.get("from") == "detector":
             o["from"] = "detector"
         if p.get("windup") is not None:  # the pitcher's first move from set, before the ball reaches the plate
-            w = round(float(p["windup"]), 2)
+            w = round(float(p["windup"]), 3)
             if not 0 <= w < o["t"]:
                 raise ValueError("windup %.2f isn't before the pitch at %.2f" % (w, o["t"]))
             o["windup"] = w
@@ -205,68 +208,50 @@ def clean_truth(name, t):
     return out
 
 
-_FOCUS = {}
+SEGMENTS = os.path.join(tempfile.gettempdir(), "baseballcam-labeller")
+SEGMENTS_KEPT = 16                   # 15-90 MB each
+_making = threading.Semaphore(2)     # ffmpegs at once
+_segment_locks, _segment_lock = {}, threading.Lock()
 
 
-def focus_box(name):
-    """Where pitcher, catcher and batter usually are in the frame (median role boxes in the newest bench run),
-    as a crop (x, y, w, h) in 0-1 with a margin, so frame strips show the mound and the plate large. None
-    without an analysis."""
-    if name in _FOCUS:
-        return _FOCUS[name]
-    run = newest_run(name)
-    path = os.path.join(run, "analysis.jsonl") if run else None
-    box = None
-    if path and os.path.exists(path):
-        roles = {"P": [], "C": [], "B": []}
-        for i, line in enumerate(open(path, encoding="utf-8")):
-            if i % 5:
-                continue
-            for b in json.loads(line).get("features", {}).get("personBoxes", []):
-                if b.get("role") in roles:
-                    roles[b["role"]].append((b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]))
-        meds = []
-        for r in roles.values():
-            if len(r) >= 20:
-                meds.append(tuple(sorted(v[k] for v in r)[len(r) // 2] for k in range(4)))
-        if len(meds) >= 2:
-            x0, y0 = min(m[0] for m in meds), min(m[1] for m in meds)
-            x1, y1 = max(m[2] for m in meds), max(m[3] for m in meds)
-            w, h = x1 - x0, y1 - y0
-            w, h = max(w * 1.6, 0.25), max(h * 1.5, 0.25)
-            w = max(w, h * 9 / 16 * 1.0)  # keep it from getting too tall and thin
-            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            w, h = min(w, 1.0), min(h, 1.0)
-            box = (min(max(0.0, cx - w / 2), 1 - w), min(max(0.0, cy - h / 2), 1 - h), w, h)
-    _FOCUS[name] = box
-    return box
-
-
-def frame_strip(name, src, t0, step, n, cols, width, crop):
-    """n frames from clip time t0, step s apart, tiled cols wide, as one JPEG."""
-    import subprocess
-    m = bench.media(name, "video", src)
-    if m.startswith("http") and "#t=" in m:
-        url, frag = m.split("#t=", 1)
-        a = float(frag.split(",")[0])
-        inp = ["-reconnect", "1", "-reconnect_streamed", "1", "-ss", "%.3f" % (a + t0), "-i", url]
-    else:
-        inp = ["-ss", "%.3f" % t0, "-i", m]
-    vf = []
-    box = focus_box(name) if crop else None
-    if box:
-        vf.append("crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f" % (box[2], box[3], box[0], box[1]))
-    rows = (n + cols - 1) // cols
-    vf += ["fps=%.4f" % (1.0 / step), "scale=%d:-2" % width, "tile=%dx%d:padding=2" % (cols, rows)]
-    cmd = [bench.FFMPEG, "-nostdin", "-v", "error"] + inp + ["-t", "%.3f" % (n * step + 0.05), "-an",
-           "-vf", ",".join(vf), "-frames:v", "1", "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "-"]
-    try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
-    except subprocess.TimeoutExpired:
-        raise bench.BenchError("ffmpeg took over 90 s for the frames")
-    if not r.stdout:
-        raise bench.BenchError(r.stderr.decode(errors="replace").strip()[-300:] or "ffmpeg made no image")
-    return r.stdout
+def segment(name, src, t0, length):
+    """A few seconds of a clip from clip time t0 as a small video in which every frame is a keyframe, at the clip's
+    nominal frame rate: the page can show any frame of it at once, which neither a saved 4K file nor YouTube's player
+    can. Made on request, the newest kept in the temporary folder. Returns its path."""
+    c = bench.clip(name)
+    path = os.path.join(SEGMENTS, "%s-%s-%.4f-%.2f.mp4" % (name, src, t0, length))
+    with _segment_lock:
+        lock = _segment_locks.setdefault(path, threading.Lock())
+    with lock:
+        if os.path.exists(path):
+            os.utime(path)
+            return path
+        os.makedirs(SEGMENTS, exist_ok=True)
+        m = bench.media(name, "video", src)
+        if m.startswith("http") and "#t=" in m:
+            url, frag = m.split("#t=", 1)
+            inp = ["-reconnect", "1", "-reconnect_streamed", "1", "-ss", "%.4f" % (float(frag.split(",")[0]) + t0), "-i", url]
+        else:
+            inp = ["-hwaccel", "videotoolbox", "-ss", "%.4f" % t0, "-i", m]
+        tmp = path + ".part"
+        cmd = [bench.FFMPEG, "-nostdin", "-v", "error", "-y"] + inp + ["-t", "%.4f" % length, "-an",
+               "-vf", "fps=%d,scale='min(1920,iw)':-2" % c["fps"], "-pix_fmt", "yuv420p", "-c:v", "libx264",
+               "-preset", "ultrafast", "-crf", "22", "-g", "1", "-movflags", "+faststart", "-f", "mp4", tmp]
+        with _making:
+            try:
+                r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
+            except subprocess.TimeoutExpired:
+                raise bench.BenchError("ffmpeg took over 2 min for these frames")
+        if r.returncode or not os.path.exists(tmp):
+            raise bench.BenchError(r.stderr.decode(errors="replace").strip()[-300:] or "ffmpeg made no video")
+        os.replace(tmp, path)
+    old = sorted(glob.glob(os.path.join(SEGMENTS, "*.mp4")), key=os.path.getmtime)[:-SEGMENTS_KEPT]
+    for p in old:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return path
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -329,22 +314,13 @@ class Handler(BaseHTTPRequestHandler):
                                 "director": [{"start": g["start"], "end": g["end"]} for g in guesses] or None
                                 if shots is None else shots, "proposals": proposals(name),
                                 "runs": recorded_runs(name), "plausible": pitches.plausible_sections(name)})
-            elif path.startswith("/frames/"):
-                name = self.clip_from("/frames/")
+            elif path.startswith("/segment/"):
+                name = self.clip_from("/segment/")
                 if name is None:
                     return
-                from urllib.parse import parse_qs
-                q = {k: v[0] for k, v in parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").items()}
-                n = max(1, min(48, int(q.get("n", 24))))
-                body = frame_strip(name, q.get("src") or None, max(0.0, float(q.get("t0", 0))),
-                                   max(0.005, float(q.get("step", 0.1))), n, max(1, min(12, int(q.get("cols", 8)))),
-                                   max(80, min(640, int(q.get("w", 240)))), q.get("crop", "1") == "1")
-                self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "max-age=3600")
-                self.end_headers()
-                self.wfile.write(body)
+                q = {k: v[0] for k, v in parse_qs(self.path.partition("?")[2]).items()}
+                src = "stream" if q.get("src") == "stream" else "files"
+                self.send_video(segment(name, src, max(0.0, float(q.get("t0", 0))), min(10.0, max(0.5, float(q.get("len", 4))))))
             elif path.startswith("/video/"):
                 name = self.clip_from("/video/")
                 if name is None:
