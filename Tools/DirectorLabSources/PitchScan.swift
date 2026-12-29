@@ -128,7 +128,10 @@ enum PitchScan {
             FileHandle.standardError.write(("\n\(frame) frames in \(String(format: "%.0f", all)) s (\(String(format: "%.1f", Double(frame) / all)) fps): "
                 + zip(names, spent).map { "\($0) \(String(format: "%.0f%%", 100 * $1 / all))" }.joined(separator: ", ") + "\n").data(using: .utf8)!)
         }
-        while let (t, image) = source.next() {
+        // One pool per frame: Core Image and Vision autorelease their frame buffers, which the kernel holds. Without
+        // it a scan keeps about 40 MB a second, invisible in the process's own memory, until swap fills the disk.
+        while try autoreleasepool(invoking: { () throws -> Bool in
+            guard let (t, image) = source.next() else { return false }
             frame += 1
             lap(0)
             moundGrid.read(image, ctx)
@@ -149,13 +152,14 @@ enum PitchScan {
             if let at = options.debugFrameAt, t >= at {
                 try corridor.writeDebug(to: out, t: t)
                 print("Wrote the corridor at \(String(format: "%.2f", t)) s to \(out.path)")
-                return
+                return false
             }
             line = String(data: try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]), encoding: .utf8)! + "\n"
             file.write(line.data(using: .utf8)!)
             if frame % 30 == 0 { progress(Double(frame) / total) }
             lap(4)
-        }
+            return true
+        }) {}
         progress(1)
     }
 
