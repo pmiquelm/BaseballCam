@@ -2,11 +2,11 @@
   "clip": "EHYt",
   "complete": true,
   "plays": [
-    {"start": 79.7, "end": 118.8, "kind": "inPlay"},
+    {"start": 79.5, "end": 118.8, "kind": "inPlay"},
     {"start": 160.5, "end": 179.8, "kind": "wildPitch"},
     {"start": 222.3, "end": 236.2, "kind": "walk"},
     {"start": 295.7, "end": 314.1, "kind": "walk"},
-    {"start": 322.5, "end": 344.0, "kind": "inPlay"},
+    {"start": 321.7, "end": 344.0, "kind": "inPlay"},
     {"start": 456.8, "end": 466.8, "kind": "walk"}
   ],
   "pitchesComplete": true,

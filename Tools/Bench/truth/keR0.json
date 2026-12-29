@@ -2,9 +2,9 @@
   "clip": "keR0",
   "complete": true,
   "plays": [
-    {"start": 272.5, "end": 281.8, "kind": "inPlay"},
+    {"start": 270.6, "end": 281.8, "kind": "inPlay"},
     {"start": 496.7, "end": 504.6, "kind": "walk"},
-    {"start": 531.9, "end": 541.4, "kind": "inPlay"}
+    {"start": 531.2, "end": 541.4, "kind": "inPlay"}
   ],
   "pitchesComplete": true,
   "pitches": [

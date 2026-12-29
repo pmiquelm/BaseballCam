@@ -2,13 +2,13 @@
   "clip": "edR",
   "complete": true,
   "plays": [
-    {"start": 38.4, "end": 52.3, "kind": "inPlay"},
+    {"start": 37.5, "end": 52.3, "kind": "inPlay"},
     {"start": 73.3, "end": 77.0, "kind": "steal"},
     {"start": 135.8, "end": 145.8, "kind": "steal"},
     {"start": 170.6, "end": 180.6, "kind": "walk"},
     {"start": 235.3, "end": 248.4, "kind": "steal"},
-    {"start": 305.4, "end": 314.9, "kind": "inPlay"},
-    {"start": 409.6, "end": 430.7, "kind": "inPlay"},
+    {"start": 303.7, "end": 314.9, "kind": "inPlay"},
+    {"start": 408.8, "end": 430.7, "kind": "inPlay"},
     {"start": 510.1, "end": 521.0, "kind": "walk"},
     {"start": 560.2, "end": 563.9, "kind": "steal"},
     {"start": 582.4, "end": 594.8, "kind": "steal"}

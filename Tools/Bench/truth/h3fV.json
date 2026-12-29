@@ -2,15 +2,15 @@
   "clip": "h3fV",
   "complete": true,
   "plays": [
-    {"start": 22.7, "end": 43.5, "kind": "inPlay"},
-    {"start": 64.1, "end": 90.4, "kind": "inPlay"},
-    {"start": 141.9, "end": 167.0, "kind": "inPlay"},
-    {"start": 205.8, "end": 239.2, "kind": "inPlay"},
-    {"start": 275.3, "end": 285.3, "kind": "inPlay"},
-    {"start": 435.6, "end": 445.6, "kind": "inPlay"},
-    {"start": 467.2, "end": 477.2, "kind": "inPlay"},
-    {"start": 538.1, "end": 558.1, "kind": "inPlay"},
-    {"start": 596.8, "end": 600.0, "kind": "inPlay"}
+    {"start": 22.3, "end": 43.5, "kind": "inPlay"},
+    {"start": 63.6, "end": 90.4, "kind": "inPlay"},
+    {"start": 140.7, "end": 167.0, "kind": "inPlay"},
+    {"start": 205.1, "end": 239.2, "kind": "inPlay"},
+    {"start": 274.6, "end": 285.3, "kind": "inPlay"},
+    {"start": 435.3, "end": 445.6, "kind": "inPlay"},
+    {"start": 465.9, "end": 477.2, "kind": "inPlay"},
+    {"start": 538.0, "end": 558.1, "kind": "inPlay"},
+    {"start": 596.0, "end": 600.0, "kind": "inPlay"}
   ],
   "pitchesComplete": true,
   "pitches": [

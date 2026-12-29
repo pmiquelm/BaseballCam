@@ -1427,7 +1427,7 @@ runs on the phone.
 
 [AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
 videos, and what each change did to the results. The test bench ([Tools/Bench](../Tools/Bench/README.md)) scores
-every version of the code against ground truth on 19 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
+every version of the code against ground truth on 22 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
 fails a pull request that changes `BaseballCam/Director/` without a recorded run.
 
 - **`score`** compares a run's cuts with a clip's ground truth (`Tools/Bench/truth/<clip>.json`): plays caught and
@@ -1520,8 +1520,8 @@ details that matter:
 
 ### 13.2 The test bench: saved clips or streams, one switch
 
-The bench (`Tools/Bench`) runs the director over 19 ten-minute clips of real games found on YouTube, all filmed from behind home plate (12 to tune,
-7 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
+The bench (`Tools/Bench`) runs the director over 22 ten-minute clips of real games found on YouTube, all filmed from behind home plate (13 to tune,
+9 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
 reads its clips through `bench.py`, so where they come from is one setting:
 
 ```

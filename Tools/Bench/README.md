@@ -7,7 +7,7 @@ code.
 | File | What it is |
 | --- | --- |
 | `clips.tsv` | The test set: clip name, YouTube id, start and length, camera |
-| `split.tsv` | Which clips tune the detectors (12) and which are held out to test them (7) |
+| `split.tsv` | Which clips tune the detectors (13) and which are held out to test them (9) |
 | `truth/<clip>.json` | Ground truth for a clip, marked by a person |
 | `bench.py` | What every tool shares: the clip list, each clip's time base, and the switch between saved files and YouTube streams |
 | `clip0.tsv` | Where clip time 0 really is on YouTube, for clips saved before cuts were exact (`align.py` measures it) |
@@ -125,7 +125,7 @@ Two passes per clip work best:
    press `P` again: a pitch within 0.6 s is moved, not doubled. `W` = a warm-up pitch, `X` deletes the nearest.
    Tick *I marked every pitch* at the end.
 2. **Plays**, at 3×: `S` at the moment of contact, `1`–`6` for what it was, `E` when it's over (`B` moves the
-   start). The number and colour show on the timeline and in the list; a dashed `?` still needs a type. Tick
+   start). Starts are moved back for your reaction, like pitches; a ball in play starts at its pitch's time. The number and colour show on the timeline and in the list; a dashed `?` still needs a type. Tick
    *I watched the whole clip* at the end.
 
 While comparing: `N` jumps to the detector's next pitch you haven't marked, `M` to one it missed, `A` accepts its

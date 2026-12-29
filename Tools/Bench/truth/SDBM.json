@@ -2,11 +2,11 @@
   "clip": "SDBM",
   "complete": true,
   "plays": [
-    {"start": 75.9, "end": 99.2, "kind": "inPlay"},
-    {"start": 109.5, "end": 139.8, "kind": "inPlay", "note": "director: ballInPlay:batter"},
-    {"start": 194.3, "end": 218.9, "kind": "inPlay"},
-    {"start": 502.9, "end": 517.4, "kind": "inPlay"},
-    {"start": 593.6, "end": 601.5, "kind": "inPlay"}
+    {"start": 75.3, "end": 99.2, "kind": "inPlay"},
+    {"start": 108.0, "end": 139.8, "kind": "inPlay", "note": "director: ballInPlay:batter"},
+    {"start": 192.1, "end": 218.9, "kind": "inPlay"},
+    {"start": 501.8, "end": 517.4, "kind": "inPlay"},
+    {"start": 592.8, "end": 601.5, "kind": "inPlay"}
   ],
   "pitchesComplete": true,
   "pitches": [

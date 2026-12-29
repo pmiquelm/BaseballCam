@@ -258,7 +258,7 @@ function drawLegend() {
   $("legend").innerHTML = 'Top: your plays, by number. Bottom:<i style="background:var(--pitch)"></i>your pitches <i style="background:var(--neutral)"></i>warm-ups'
     + (compare ? '<br>Compare:<i style="background:var(--bad)"></i>pitch the detector missed, or a guess that matches none of your labels <i style="background:var(--neutral)"></i>other auto pitches and wide shots' : "");
 }
-const REACTION = 0.2;   // seconds of reaction time taken off a pitch marked while the video plays
+const REACTION = 0.2;   // seconds of reaction time taken off a pitch or play start marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
 const MOVE = 0.6;       // pressing P within this of a pitch moves it instead of adding one
 let clips = [], clip = null;      // clip = the entry from clips.tsv
@@ -387,9 +387,11 @@ function match() {
   for (const p of pairs) if (!mi.has(p.i) && !pj.has(p.j)) { mi.set(p.i, p.j); pj.set(p.j, p.i); }
   return { mi, pj };
 }
+// The moment meant by a key press: earlier than now while the video plays, for reaction time.
+function pressTime() { return Math.max(0, video.currentTime - (video.paused ? 0 : REACTION * video.playbackRate)); }
 function markPitch(kind) {
   if (!truth) return;
-  const t = r2(Math.max(0, video.currentTime - (video.paused ? 0 : REACTION * video.playbackRate)));
+  const t = r2(pressTime());
   snapshot();
   const near = nearestPitch(t, MOVE);
   if (near >= 0) { truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}) }; toast(`Pitch moved to ${tc(t)}`); }
@@ -442,14 +444,14 @@ function undo() {
 function sortPlays() { const cur = truth.plays[sel]; truth.plays.sort((a, b) => a.start - b.start); sel = cur ? truth.plays.indexOf(cur) : -1; }
 function newPlay() {
   if (!truth) return; snapshot();
-  const t = r1(video.currentTime);
+  const t = r1(pressTime());
   truth.plays.push({ start: t, end: r1(Math.min(t + 10, video.duration || t + 10)), kind: "inPlay", checked: false });
   sel = truth.plays.length - 1; toast("New play: now say what it was (1–6)"); touch();
 }
 function endHere() { if (sel < 0) return; snapshot(); const p = truth.plays[sel]; p.end = Math.max(r1(video.currentTime), r1(p.start + 0.5)); toast(`Ends at ${tc(p.end)}`); touch(); }
 function startHere() {
   if (sel < 0) return;
-  const p = truth.plays[sel], t = r1(video.currentTime);
+  const p = truth.plays[sel], t = r1(pressTime());
   if (t >= p.end) return toast("That's after the play's end: move the end first (E)");
   snapshot(); p.start = t; toast(`Begins at ${tc(t)}`); touch();
 }

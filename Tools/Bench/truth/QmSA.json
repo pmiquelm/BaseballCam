@@ -7,9 +7,9 @@
     {"start": 236.4, "end": 246.4, "kind": "wildPitch"},
     {"start": 289.6, "end": 299.6, "kind": "walk"},
     {"start": 416.1, "end": 426.1, "kind": "walk"},
-    {"start": 441.3, "end": 459.7, "kind": "inPlay"},
+    {"start": 439.3, "end": 459.7, "kind": "inPlay"},
     {"start": 465.4, "end": 475.4, "kind": "pickoff"},
-    {"start": 542.4, "end": 564.0, "kind": "inPlay"}
+    {"start": 541.6, "end": 564.0, "kind": "inPlay"}
   ],
   "pitchesComplete": true,
   "pitches": [
