@@ -580,7 +580,7 @@ def record(a):
                 "run": stamp, "commit": commit, "dirty": dirty, "note": a.record, "match": MATCH, "source": src,
                 "clip": name, "set": "test" if name in a.holdout else "tune", "criterion": crit,
                 "available": available, "marked": n, "found": found, "missed": len(missed), "extra": extra,
-                "detected": len(det), "minutes": minutes,
+                "detected": len(det), "minutes": minutes, "times": [d["t"] for d in det],
                 "errMedian": round(a_err[len(a_err) // 2], 3) if a_err else None,
                 "errP90": round(a_err[min(len(a_err) - 1, int(0.9 * len(a_err)))], 3) if a_err else None,
                 "late": sum(1 for e in errs if e > 0.04), "early": sum(1 for e in errs if e < -0.04)})

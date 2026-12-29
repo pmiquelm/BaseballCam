@@ -14,6 +14,10 @@ let usage = """
 DirectorLab: replay video through BaseballCam's auto director.
 
 USAGE
+  directorlab pitchscan <video | stream window> --analysis <analysis.jsonl> [--out <dir>] [--pose-rate N] [--start s] [--duration s]
+      Every frame at full rate: mound and plate motion, the pitcher's pose, and ball candidates
+      between them. Writes pitchscan.jsonl for Tools/Bench/pitches.py. --debug-frame <sec> writes
+      the corridor and its difference image at that time instead.
   directorlab analyze <video.mov | recording-folder | YouTube link> [options]
       Runs Vision + the director over the video (10 analysed frames/s, like the app).
       Writes switches.json, analysis.jsonl and summary.txt.
@@ -96,7 +100,8 @@ struct Arguments {
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
-                                   "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json"]
+                                   "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -505,6 +510,23 @@ func run() async throws {
             : try outputFolder(args, inputs: inputs).appendingPathComponent("detect")
         print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
         try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
+
+    case "pitchscan":
+        guard let input = args.input, let analysis = args.options["--analysis"] else {
+            throw LabError("pitchscan needs a video (or stream window) and --analysis <the bench run's analysis.jsonl>")
+        }
+        let out = URL(fileURLWithPath: ((args.options["--out"] ?? ".") as NSString).expandingTildeInPath)
+        var options = PitchScan.Options()
+        if let r = try args.double("--pose-rate") { options.poseRate = r }
+        options.debugFrameAt = try args.double("--debug-frame")
+        options.poseOnCPU = args.options["--pose-on"] == "cpu"
+        options.start = try args.double("--start") ?? 0
+        options.length = try args.double("--duration")
+        print("Pitch scan of \(input)")
+        try await PitchScan.run(video: mediaURL(input), analysis: URL(fileURLWithPath: (analysis as NSString).expandingTildeInPath),
+                                out: out, options: options, progress: progressBar("Scanning"))
+        FileHandle.standardError.write("\n".data(using: .utf8)!)
+        print("Wrote \(out.appendingPathComponent("pitchscan.jsonl").path)")
 
     case "score":
         guard let input = args.input, let truth = args.options["--truth"] else {
