@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch detection results</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --bg: #f6f6f3; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666; --line: #e2e1dc;
+    --grid: #ececea; --accent: #1f6feb;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --good: #0aac23; --good-text: #006c10; --critical: #dc3c3d; --neutral: #efefef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --bg: #121212; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c; --line: #33332f;
+      --grid: #2a2a28; --accent: #58a6ff;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --good: #0aac23; --good-text: #3fb950; --critical: #eb6263; --neutral: #383838;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --bg: #121212; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c; --line: #33332f;
+    --grid: #2a2a28; --accent: #58a6ff;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --good: #0aac23; --good-text: #3fb950; --critical: #eb6263; --neutral: #383838;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root { min-height: 100vh; background: var(--bg); color: var(--text-primary);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; padding: 20px 28px 60px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 16px; margin: 32px 0 4px; }
+  a { color: var(--accent); }
+  .muted { color: var(--text-secondary); }
+  .small { font-size: 12px; }
+  .controls { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 16px 0 4px; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface-1); color: var(--text-primary); max-width: 520px; }
+  .panel { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 10px; }
+  .tile .name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+  .tile .hero { font-size: 32px; font-weight: 600; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+  .tile .sub { color: var(--text-secondary); font-size: 12px; }
+  .tile.nodata .hero { color: var(--text-secondary); font-size: 18px; font-weight: 500; }
+  .goal { font-size: 12px; font-weight: 600; }
+  .goal.met { color: var(--good-text); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-weight: 600; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+  td.num, th.num { text-align: right; }
+  .tablewrap { overflow-x: auto; margin-top: 10px; }
+  .bar { display: inline-block; width: 70px; height: 8px; background: var(--neutral); border-radius: 4px;
+    vertical-align: middle; margin-right: 6px; position: relative; overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .bar b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-secondary); left: 95%; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-secondary); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 10px; }
+  .chart { position: relative; }
+  .chart h3 { font-size: 13px; margin: 0 0 6px; }
+  .chart svg { width: 100%; height: 240px; display: block; overflow: visible; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-top: 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+    min-width: 180px; max-width: 280px; display: none; z-index: 5; }
+  .tip .row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+  .tip .row span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+  .empty { padding: 30px; text-align: center; color: var(--text-secondary); }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<header>
+  <h1>Pitch detection results</h1>
+  <a href="/">← Labeller</a>
+  <span class="muted small">Each run of <code>pitches.py --record</code> scores every labelled clip by sound, vision, radar and all combined.</span>
+</header>
+
+<div class="controls">
+  <label>Run <select id="run"></select></label>
+  <label>Clips <select id="set">
+    <option value="all">all labelled</option>
+    <option value="tune">tuning only</option>
+    <option value="test">held out only</option>
+  </select></label>
+  <span id="runInfo" class="muted small"></span>
+</div>
+
+<div id="content"></div>
+</div>
+
+<script>
+const CRITERIA = [
+  { key: "sound",    name: "Sound",    color: "var(--series-1)", what: "Mitt pops and bat cracks in the field sound" },
+  { key: "vision",   name: "Vision",   color: "var(--series-2)", what: "The pitcher's delivery: motion on the mound" },
+  { key: "radar",    name: "Radar",    color: "var(--series-3)", what: "Pocket Radar pitch readings" },
+  { key: "combined", name: "Combined", color: "var(--series-4)", what: "What the detector proposes, all signals together" },
+];
+const GOAL = 0.95;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const pct = x => x == null ? "–" : Math.round(100 * x) + "%";
+let results = [], clipInfo = {}, runs = [];
+
+function sum(rows) {  // one criterion over some clips
+  const have = rows.filter(r => r.available);
+  if (!have.length) return null;
+  const marked = have.reduce((a, r) => a + r.marked, 0), found = have.reduce((a, r) => a + r.found, 0);
+  const counted = have.filter(r => r.extra != null);
+  const extra = counted.reduce((a, r) => a + r.extra, 0), minutes = counted.reduce((a, r) => a + r.minutes, 0);
+  const errs = have.filter(r => r.errMedian != null);
+  const late = have.reduce((a, r) => a + (r.late || 0), 0), early = have.reduce((a, r) => a + (r.early || 0), 0);
+  // median of per-clip medians, weighted by found: good enough for a summary, exact per clip below
+  const meds = errs.flatMap(r => Array(r.found).fill(r.errMedian)).sort((a, b) => a - b);
+  return { marked, found, rate: marked ? found / marked : null, extra: counted.length ? extra : null,
+           per10: counted.length && minutes ? 10 * extra / minutes : null, clips: have.length,
+           med: meds.length ? meds[meds.length >> 1] : null, late, early };
+}
+
+function runRows(run, set) {
+  return results.filter(r => r.run === run && (set === "all" || r.set === set));
+}
+
+function render() {
+  const run = $("run").value, set = $("set").value;
+  const rows = runRows(run, set);
+  const first = results.find(r => r.run === run);
+  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · scored within ±${first.match} s` : "";
+  if (!rows.length) { $("content").innerHTML = `<div class="panel empty">No results for these clips in this run.</div>`; return; }
+  let html = "";
+
+  // Across videos: one tile per criterion
+  html += `<h2>Across videos</h2><div class="muted small">All ${set === "all" ? "labelled" : set === "tune" ? "tuning" : "held-out"} clips in this run together. Goal: ${pct(GOAL)} of marked pitches found, with few false ones.</div><div class="tiles">`;
+  for (const c of CRITERIA) {
+    const s = sum(rows.filter(r => r.criterion === c.key));
+    if (!s) {
+      html += `<div class="panel tile nodata"><div class="name"><i class="swatch" style="background:${c.color}"></i>${c.name}</div>
+        <div class="hero">No data yet</div><div class="sub">${c.key === "radar"
+          ? "Needs a recording's radar.jsonl, saved as ~/DirectorLab/bench/radar/&lt;clip&gt;.jsonl (times in clip time). The YouTube clips have no radar."
+          : "No clip in this run has it."}</div></div>`;
+      continue;
+    }
+    const met = s.rate >= GOAL;
+    html += `<div class="panel tile"><div class="name"><i class="swatch" style="background:${c.color}"></i>${c.name}</div>
+      <div class="hero">${pct(s.rate)}</div>
+      <div class="sub">${s.found} of ${s.marked} pitches found · ${s.clips} clip${s.clips > 1 ? "s" : ""}</div>
+      <div class="sub">${s.extra == null ? "false triggers not counted" : `${s.extra} false triggers (${s.per10.toFixed(1)} per 10 min)`}</div>
+      <div class="sub">${s.med == null ? "" : `timing: median ${s.med.toFixed(2)} s off · ${s.late} late / ${s.early} early`}</div>
+      <div class="goal ${met ? "met" : "muted"}">${met ? "✓ Goal met" : `Goal not met (${pct(GOAL)})`}</div></div>`;
+  }
+  html += `</div>`;
+
+  // Across videos, tuning vs held out
+  html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Tuning: found</th><th class="num">false / 10 min</th><th class="num">Held out: found</th><th class="num">false / 10 min</th><th class="num">Median timing</th><th class="num">Late / early</th></tr></thead><tbody>`;
+  const all = runRows(run, "all");
+  for (const c of CRITERIA) {
+    const t = sum(all.filter(r => r.criterion === c.key && r.set === "tune")), h = sum(all.filter(r => r.criterion === c.key && r.set === "test"));
+    const b = sum(all.filter(r => r.criterion === c.key));
+    const f = s => s ? `${pct(s.rate)} <span class="muted small">(${s.found}/${s.marked})</span>` : `<span class="muted">no data</span>`;
+    const e = s => s && s.per10 != null ? s.per10.toFixed(1) : "–";
+    html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td><td class="num">${f(t)}</td><td class="num">${e(t)}</td><td class="num">${f(h)}</td><td class="num">${e(h)}</td>
+      <td class="num">${b && b.med != null ? b.med.toFixed(2) + " s" : "–"}</td><td class="num">${b ? b.late + " / " + b.early : "–"}</td></tr>`;
+  }
+  html += `</tbody></table></div>`;
+
+  // Per video
+  const clips = [...new Set(rows.map(r => r.clip))];
+  html += `<h2>Per video</h2><div class="muted small">Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
+  html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
+  for (const name of clips) {
+    const info = clipInfo[name] || {};
+    html += `<tr><td><b>${esc(name)}</b> <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span></td>
+      <td class="muted small" style="min-width:200px;max-width:320px">${esc(info.camera || "")}</td>`;
+    for (const c of CRITERIA) {
+      const r = rows.find(x => x.clip === name && x.criterion === c.key);
+      if (!r || !r.available) { html += `<td class="muted small">no data</td><td class="num muted">–</td>`; continue; }
+      const rate = r.marked ? r.found / r.marked : 0;
+      html += `<td style="white-space:nowrap"><span class="bar" title="${pct(rate)}"><i style="width:${100 * rate}%;background:${c.color}"></i><b></b></span>${pct(rate)} <span class="muted small">${r.found}/${r.marked}</span>${rate >= GOAL ? ` <span class="goal met">✓</span>` : ""}</td>
+        <td class="num">${r.extra == null ? "–" : r.extra}</td>`;
+    }
+    html += `</tr>`;
+  }
+  html += `</tbody></table></div>`;
+
+  // Over time
+  html += `<h2>Over time</h2><div class="controls" style="margin-top:4px"><label>Clip <select id="trendClip"><option value="">all clips (${set === "all" ? "labelled" : set === "tune" ? "tuning" : "held out"})</option>${
+    [...new Set(results.map(r => r.clip))].map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
+    <span class="muted small">One point per recorded run, oldest on the left. Hover for values.</span></div>
+    <div class="panel"><div class="charts">
+      <div class="chart" id="chFound"><h3>Pitches found</h3></div>
+      <div class="chart" id="chFalse"><h3>False triggers per 10 minutes</h3></div>
+    </div><div class="legend">${CRITERIA.map(c => `<span><i class="swatch" style="background:${c.color}"></i>${c.name}</span>`).join("")}<span>· dashed line: ${pct(GOAL)} goal</span></div></div>`;
+
+  // Runs table (the table view of the trend)
+  html += `<h2>Runs</h2><div class="panel tablewrap" id="runsTable"></div>`;
+  $("content").innerHTML = html;
+  const prev = sessionStorage.getItem("trendClip") || "";
+  if ([...$("trendClip").options].some(o => o.value === prev)) $("trendClip").value = prev;
+  $("trendClip").onchange = () => { sessionStorage.setItem("trendClip", $("trendClip").value); trends(); };
+  trends();
+}
+
+function trendData() {
+  const set = $("set").value, clip = $("trendClip").value;
+  return runs.map(run => {
+    const rows = results.filter(r => r.run === run && (clip ? r.clip === clip : set === "all" || r.set === set));
+    const first = results.find(r => r.run === run);
+    const out = { run, note: first.note, commit: first.commit, match: first.match };
+    for (const c of CRITERIA) out[c.key] = sum(rows.filter(r => r.criterion === c.key));
+    return out;
+  });
+}
+
+function trends() {
+  const data = trendData();
+  lineChart($("chFound"), data, s => s && s.rate, { max: 1, fmt: v => Math.round(100 * v) + "%", goal: GOAL });
+  const maxF = Math.max(1, ...data.flatMap(d => CRITERIA.map(c => d[c.key] && d[c.key].per10 || 0)));
+  lineChart($("chFalse"), data, s => s && s.per10, { max: niceMax(maxF), fmt: v => v.toFixed(v < 10 ? 1 : 0) });
+  let t = `<table><thead><tr><th>Run</th><th>Commit</th><th>What changed</th><th class="num">Window</th>${CRITERIA.map(c => `<th class="num"><i class="swatch" style="background:${c.color}"></i> ${c.name}</th>`).join("")}</tr></thead><tbody>`;
+  for (const d of [...data].reverse()) {
+    t += `<tr><td style="white-space:nowrap">${esc(d.run.replace("T", " "))}</td><td><code>${esc(d.commit)}</code></td><td>${esc(d.note)}</td><td class="num">±${d.match} s</td>${CRITERIA.map(c => {
+      const s = d[c.key];
+      return `<td class="num">${s ? `${pct(s.rate)}<br><span class="muted small">${s.per10 == null ? "–" : s.per10.toFixed(1)} false/10 min</span>` : `<span class="muted">no data</span>`}</td>`;
+    }).join("")}</tr>`;
+  }
+  $("runsTable").innerHTML = t + `</tbody></table>`;
+}
+
+function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); }
+
+function lineChart(el, data, get, opt) {
+  el.querySelectorAll("svg,.tip").forEach(n => n.remove());
+  const W = Math.max(360, el.clientWidth), H = 240, L = 44, R = 16, T = 10, B = 30;
+  const x = i => data.length < 2 ? L + (W - L - R) / 2 : L + i * (W - L - R) / (data.length - 1);
+  const y = v => T + (1 - v / opt.max) * (H - T - B);
+  const ns = "http://www.w3.org/2000/svg";
+  let s = `<svg xmlns="${ns}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(el.querySelector("h3").textContent)} per run">`;
+  for (let k = 0; k <= 4; k++) {
+    const v = opt.max * k / 4;
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>
+      <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${opt.fmt(v)}</text>`;
+  }
+  if (opt.goal) s += `<line x1="${L}" x2="${W - R}" y1="${y(opt.goal)}" y2="${y(opt.goal)}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="4 4"/>`;
+  const step = Math.max(1, Math.ceil(data.length / 6));
+  data.forEach((d, i) => {
+    if (i % step && i !== data.length - 1) return;
+    s += `<text x="${x(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${esc(d.run.slice(5, 10))}</text>`;
+  });
+  for (const c of CRITERIA) {
+    let path = "", pen = false;
+    data.forEach((d, i) => {
+      const v = get(d[c.key]);
+      if (v == null) { pen = false; return; }
+      path += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(Math.min(v, opt.max)).toFixed(1)}`; pen = true;
+    });
+    if (path) s += `<path d="${path}" fill="none" stroke="${c.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    data.forEach((d, i) => {
+      const v = get(d[c.key]);
+      if (v != null) s += `<circle cx="${x(i)}" cy="${y(Math.min(v, opt.max))}" r="4" fill="${c.color}" stroke="var(--surface-1)" stroke-width="2"/>`;
+    });
+  }
+  s += `<line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" stroke-width="1" visibility="hidden"/>`;
+  s += `<rect x="${L - 10}" y="0" width="${W - L - R + 20}" height="${H}" fill="transparent"/></svg>`;
+  el.insertAdjacentHTML("beforeend", s + `<div class="tip"></div>`);
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), cross = svg.querySelector(".cross");
+  svg.addEventListener("mousemove", ev => {
+    const box = svg.getBoundingClientRect(), px = (ev.clientX - box.left) * W / box.width;
+    let i = 0, best = 1e9;
+    data.forEach((_, k) => { const dd = Math.abs(x(k) - px); if (dd < best) { best = dd; i = k; } });
+    const d = data[i];
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${esc(d.run.replace("T", " "))}</b> <code>${esc(d.commit)}</code><div class="muted" style="margin:2px 0 6px">${esc(d.note)}</div>` +
+      CRITERIA.map(c => { const v = get(d[c.key]); return `<div class="row"><span><i class="swatch" style="background:${c.color}"></i>${c.name}</span><span>${v == null ? "no data" : opt.fmt(v)}</span></div>`; }).join("");
+    tip.style.display = "block";
+    const left = x(i) * box.width / W + 12;
+    tip.style.left = Math.min(left, box.width - tip.offsetWidth) + "px";
+    tip.style.top = "30px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+}
+
+async function load() {
+  const r = await (await fetch("/api/pitch-results")).json();
+  results = r.results; clipInfo = Object.fromEntries(r.clips.map(c => [c.name, c]));
+  runs = [...new Set(results.map(x => x.run))].sort();
+  if (!runs.length) {
+    $("content").innerHTML = `<div class="panel empty">No results yet. Run <code>python3 Tools/Bench/pitches.py --record "what changed"</code>.</div>`;
+    return;
+  }
+  $("run").innerHTML = [...runs].reverse().map(run => {
+    const f = results.find(x => x.run === run);
+    return `<option value="${esc(run)}">${esc(run.replace("T", " ").slice(0, 16))} · ${esc(f.note)}</option>`;
+  }).join("");
+  $("set").value = sessionStorage.getItem("set") || "all";
+  $("run").onchange = render;
+  $("set").onchange = () => { sessionStorage.setItem("set", $("set").value); render(); };
+  window.addEventListener("resize", () => { if ($("trendClip")) trends(); });
+  render();
+}
+load();
+</script>
+</body>
+</html>

@@ -12,6 +12,8 @@ What it reads (the same places as fetch.sh and run.sh; override with the same en
 - videos: $CLIPS_DIR/<clip>.mp4 (default ~/DirectorLab/videos/clips), or each clip's window on YouTube in an
   embedded player (the page's "Play from" switch; the default follows BENCH_SOURCE, see bench.py)
 - ground truth: Tools/Bench/truth/<clip>.json (written here)
+- the pitch detector's results history, for the Pitch results page (/pitches): Tools/Bench/pitch_results.jsonl
+  (written by pitches.py --record)
 - to compare with, only when the page's Compare button is on: the director's wide shots in the newest bench run
   ($BENCH_DIR/runs/*/<clip>/switches.json, default ~/DirectorLab/bench) and the pitch detector's pitches
   ($BENCH_DIR/pitches/<clip>.json, Tools/Bench/pitches.py). They never become labels by themselves.
@@ -202,14 +204,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         try:
-            if path in ("/", "/index.html"):
-                body = open(os.path.join(BENCH, "label.html"), "rb").read()
+            if path in ("/", "/index.html", "/pitches"):
+                page = "pitches.html" if path == "/pitches" else "label.html"
+                body = open(os.path.join(BENCH, page), "rb").read()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
+            elif path == "/api/pitch-results":
+                rows = []
+                hist = os.path.join(BENCH, "pitch_results.jsonl")
+                if os.path.exists(hist):
+                    for line in open(hist, encoding="utf-8"):
+                        if line.strip():
+                            rows.append(json.loads(line))
+                self.send_json({"results": rows, "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
+                                                           for c in clips()]})
             elif path == "/api/clips":
                 out = []
                 for c in clips():
