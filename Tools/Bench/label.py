@@ -12,6 +12,8 @@ What it reads (the same places as fetch.sh and run.sh; override with the same en
 - videos: $CLIPS_DIR/<clip>.mp4 (default ~/DirectorLab/videos/clips), or each clip's window on YouTube in an
   embedded player (the page's "Play from" switch; the default follows BENCH_SOURCE, see bench.py)
 - ground truth: Tools/Bench/truth/<clip>.json (written here)
+- the pitch detector's results history, for the Pitch results page (/pitches): Tools/Bench/pitch_results.jsonl
+  (written by pitches.py --record)
 - to compare with, only when the page's Compare button is on: the director's wide shots in the newest bench run
   ($BENCH_DIR/runs/*/<clip>/switches.json, default ~/DirectorLab/bench) and the pitch detector's pitches
   ($BENCH_DIR/pitches/<clip>.json, Tools/Bench/pitches.py). They never become labels by themselves.
@@ -23,14 +25,18 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
+import pitches  # noqa: E402
 
 BENCH = bench.BENCH
 TRUTH_DIR = os.path.expanduser(os.environ.get("TRUTH_DIR", os.path.join(BENCH, "truth")))
@@ -103,6 +109,28 @@ def proposals(name):
     return p if isinstance(p, dict) and isinstance(p.get("pitches"), list) else None
 
 
+def recorded_results():
+    """Every line of the pitch detector's results history (pitches.py --record)."""
+    rows = []
+    hist = os.path.join(BENCH, "pitch_results.jsonl")
+    if os.path.exists(hist):
+        for line in open(hist, encoding="utf-8"):
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def recorded_runs(name):
+    """The recorded runs that have this clip's detection times, newest first."""
+    runs = {}
+    for r in recorded_results():
+        if r["clip"] == name and "times" in r:
+            run = runs.setdefault(r["run"], {"run": r["run"], "note": r["note"], "match": r["match"], "times": {}})
+            if r["available"]:
+                run["times"][r["criterion"]] = r["times"]
+    return [runs[k] for k in sorted(runs, reverse=True)]
+
+
 def summary(name):
     t = read_json(truth_path(name))
     if not t:
@@ -141,7 +169,7 @@ def format_truth(t):
 
 
 def clean_truth(name, t):
-    """Checks a truth file sent by the page and keeps only the known fields, rounded to 0.1 s (pitches 0.01 s)."""
+    """Checks a truth file sent by the page and keeps only the known fields, rounded to 0.1 s (pitches 0.001 s)."""
     if not isinstance(t, dict) or not isinstance(t.get("plays", []), list) or not isinstance(t.get("pitches", []), list):
         raise ValueError("not a truth file")
     out = {"clip": name, "complete": bool(t.get("complete")), "plays": [],
@@ -160,7 +188,7 @@ def clean_truth(name, t):
         out["plays"].append(o)
     out["plays"].sort(key=lambda p: p["start"])
     for p in t.get("pitches", []):
-        o = {"t": round(float(p["t"]), 2)}
+        o = {"t": round(float(p["t"]), 3)}
         kind = p.get("kind", "pitch")
         if kind not in ("pitch", "warmup"):
             raise ValueError("unknown pitch kind %r" % kind)
@@ -168,9 +196,62 @@ def clean_truth(name, t):
             o["kind"] = kind
         if p.get("from") == "detector":
             o["from"] = "detector"
+        if p.get("windup") is not None:  # the pitcher's first move from set, before the ball reaches the plate
+            w = round(float(p["windup"]), 3)
+            if not 0 <= w < o["t"]:
+                raise ValueError("windup %.2f isn't before the pitch at %.2f" % (w, o["t"]))
+            o["windup"] = w
+        if p.get("snapped"):  # the time was set on the exact frame, in the snap view
+            o["snapped"] = True
         out["pitches"].append(o)
     out["pitches"].sort(key=lambda p: p["t"])
     return out
+
+
+SEGMENTS = os.path.join(tempfile.gettempdir(), "baseballcam-labeller")
+SEGMENTS_KEPT = 16                   # 15-90 MB each
+_making = threading.Semaphore(2)     # ffmpegs at once
+_segment_locks, _segment_lock = {}, threading.Lock()
+
+
+def segment(name, src, t0, length):
+    """A few seconds of a clip from clip time t0 as a small video in which every frame is a keyframe, at the clip's
+    nominal frame rate: the page can show any frame of it at once, which neither a saved 4K file nor YouTube's player
+    can. Made on request, the newest kept in the temporary folder. Returns its path."""
+    c = bench.clip(name)
+    path = os.path.join(SEGMENTS, "%s-%s-%.4f-%.2f.mp4" % (name, src, t0, length))
+    with _segment_lock:
+        lock = _segment_locks.setdefault(path, threading.Lock())
+    with lock:
+        if os.path.exists(path):
+            os.utime(path)
+            return path
+        os.makedirs(SEGMENTS, exist_ok=True)
+        m = bench.media(name, "video", src)
+        if m.startswith("http") and "#t=" in m:
+            url, frag = m.split("#t=", 1)
+            inp = ["-reconnect", "1", "-reconnect_streamed", "1", "-ss", "%.4f" % (float(frag.split(",")[0]) + t0), "-i", url]
+        else:
+            inp = ["-hwaccel", "videotoolbox", "-ss", "%.4f" % t0, "-i", m]
+        tmp = path + ".part"
+        cmd = [bench.FFMPEG, "-nostdin", "-v", "error", "-y"] + inp + ["-t", "%.4f" % length, "-an",
+               "-vf", "fps=%d,scale='min(1920,iw)':-2" % c["fps"], "-pix_fmt", "yuv420p", "-c:v", "libx264",
+               "-preset", "ultrafast", "-crf", "22", "-g", "1", "-movflags", "+faststart", "-f", "mp4", tmp]
+        with _making:
+            try:
+                r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
+            except subprocess.TimeoutExpired:
+                raise bench.BenchError("ffmpeg took over 2 min for these frames")
+        if r.returncode or not os.path.exists(tmp):
+            raise bench.BenchError(r.stderr.decode(errors="replace").strip()[-300:] or "ffmpeg made no video")
+        os.replace(tmp, path)
+    old = sorted(glob.glob(os.path.join(SEGMENTS, "*.mp4")), key=os.path.getmtime)[:-SEGMENTS_KEPT]
+    for p in old:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return path
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -202,14 +283,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         try:
-            if path in ("/", "/index.html"):
-                body = open(os.path.join(BENCH, "label.html"), "rb").read()
+            if path in ("/", "/index.html", "/pitches"):
+                page = "pitches.html" if path == "/pitches" else "label.html"
+                body = open(os.path.join(BENCH, page), "rb").read()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
+            elif path == "/api/pitch-results":
+                self.send_json({"results": recorded_results(), "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
+                                                           for c in clips()]})
             elif path == "/api/clips":
                 out = []
                 for c in clips():
@@ -227,7 +312,15 @@ class Handler(BaseHTTPRequestHandler):
                 shots = director_shots(name)
                 self.send_json({"truth": truth, "saved": saved is not None, "guesses": len(guesses),
                                 "director": [{"start": g["start"], "end": g["end"]} for g in guesses] or None
-                                if shots is None else shots, "proposals": proposals(name)})
+                                if shots is None else shots, "proposals": proposals(name),
+                                "runs": recorded_runs(name), "plausible": pitches.plausible_sections(name)})
+            elif path.startswith("/segment/"):
+                name = self.clip_from("/segment/")
+                if name is None:
+                    return
+                q = {k: v[0] for k, v in parse_qs(self.path.partition("?")[2]).items()}
+                src = "stream" if q.get("src") == "stream" else "files"
+                self.send_video(segment(name, src, max(0.0, float(q.get("t0", 0))), min(10.0, max(0.5, float(q.get("len", 4))))))
             elif path.startswith("/video/"):
                 name = self.clip_from("/video/")
                 if name is None:
@@ -241,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.fail(404, "not found")
         except (BrokenPipeError, ConnectionResetError):
             pass  # the browser gave up on a request (normal while seeking)
+        except (bench.BenchError, ValueError, OSError) as e:
+            self.fail(500, str(e))
 
     def do_PUT(self):
         path = self.path.split("?", 1)[0]

@@ -1427,7 +1427,7 @@ runs on the phone.
 
 [AlgorithmEvolution.md](AlgorithmEvolution.md) logs every change to detection, roles and the director, the test
 videos, and what each change did to the results. The test bench ([Tools/Bench](../Tools/Bench/README.md)) scores
-every version of the code against ground truth on 22 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
+every version of the code against ground truth on 32 clips (13.2); [TestResults.md](TestResults.md) has the scores, and CI
 fails a pull request that changes `BaseballCam/Director/` without a recorded run.
 
 - **`score`** compares a run's cuts with a clip's ground truth (`Tools/Bench/truth/<clip>.json`): plays caught and
@@ -1520,8 +1520,8 @@ details that matter:
 
 ### 13.2 The test bench: saved clips or streams, one switch
 
-The bench (`Tools/Bench`) runs the director over 22 ten-minute clips of real games found on YouTube, all filmed from behind home plate (13 to tune,
-9 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
+The bench (`Tools/Bench`) runs the director over 32 ten-minute clips of real games found on YouTube, all filmed from behind home plate (20 to tune,
+12 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
 reads its clips through `bench.py`, so where they come from is one setting:
 
 ```
@@ -1557,9 +1557,19 @@ reaches the plate, from up to three signals:
 - **Mound**: the area around the pitcher goes still and then moves sharply. The motion peaks within about 0.1 s of
   the ball reaching the plate.
 
-By default it combines them: a delivery seen at the mound with a sound within 0.35 s is a confident pitch, timed
-by the sound. It's scored like the labeller (paired within 0.5 s; late and early counted separately, since early
-is worse) and not tuned yet: that needs pitch labels.
+By default it scores every sound: how sharp it is, less how loud it was just before, plus how much the mound moved. The
+best one in each 8 s, if it scores enough, is a pitch.
+
+**Plausibility** comes first: a pitch is only possible while the umpire is there, the pitcher is on the mound, and the
+batter or the catcher is in place (judged over 2 s, from `analysis.jsonl`). Sounds and deliveries outside those stretches
+are dropped. It doesn't ask for batter *and* catcher, since one is often missed or hidden: that held only 36% of the marked pitches,
+against 93%. In a clip where the analysis can't find the umpire or the pitcher, nothing is dropped. On the held-out clips
+this took the detector from 27 of 65 pitches with 19 extras to 32 with 12 (within 2 s).
+
+It's scored like the labeller (paired within 0.5 s unless `--match` says otherwise; late and early counted separately,
+since early is worse). `--record` keeps each run's results and detections. The labeller's *Compare* shows them on the
+timeline, one lane each for vision, radar, sound and combined, plus when a pitch is plausible, for the latest detections
+or any recorded run.
 
 ---
 

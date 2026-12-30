@@ -3,7 +3,12 @@
 
     python3 Tools/Bench/pitches.py                  every clip in clips.tsv
     python3 Tools/Bench/pitches.py SDBM tgW7        named clips
-    python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | both (default)
+    python3 Tools/Bench/pitches.py --signal audio   one signal alone: audio | setup | mound | both | scored (default)
+    python3 Tools/Bench/pitches.py --match 2        a wider scoring window (default 0.5 s, the labeller's)
+    python3 Tools/Bench/pitches.py --match 2 --record "what changed"
+                                                    score every labelled clip by each criterion (sound, vision,
+                                                    radar, combined) and add the results to the history the
+                                                    pitch results page shows (Tools/Bench/pitch_results.jsonl)
     python3 Tools/Bench/pitches.py --holdout tgW7   mark clips not used for tuning (reported apart)
     python3 Tools/Bench/pitches.py --source stream  sound streamed from YouTube instead of the saved clips
                                                     (default: $BENCH_SOURCE, else files; see bench.py)
@@ -20,6 +25,20 @@ Signals (see docs/briefs/pitch-detector.md):
   within ~0.1 s of the ball reaching the plate (seen on tgW7: 50.33 vs 50.35, 30.20 vs 30.22).
 - both: sound plus the best picture signal there is (mound, else setup). A sound within PAIR_WINDOW of a
   delivery is confident and timed by the sound; either alone is weaker.
+- radar: the radar's pitch readings ($BENCH_DIR/radar/<clip>.jsonl, a recording's radar.jsonl with t in clip
+  time), each RADAR_LEAD s later: the radar reads the ball in flight, before it reaches the plate.
+- scored (the default): every sound scored as its prominence, minus PRE_WEIGHT x how far the loudest moment in
+  the 1.5 s before it stands above the background (a pitch's pop follows a quiet wind-up; chatter and throw-backs
+  don't), plus MOTION_WEIGHT x log2 of the mound motion peak in the 1.2 s before it over the clip's median (the
+  delivery). One pitch per SCORED_GAP s, the best scoring at least SCORED_MIN. Without sound, mound deliveries.
+  Tuned on keR0, Tke, QmSA, h3fV, zRQc (Dec 2026) with --match 2, because those clips' marks sit 0.5-1.2 s
+  before the ball reaches the plate. With radar readings for the clip, each reading is a pitch, timed by the
+  best sound in the RADAR_SNAP s after it (else RADAR_LEAD after it), and sounds far from any reading are kept
+  as pitches the radar missed.
+
+Every signal but the radar drops what falls outside the plausible stretches (umpire there, pitcher on the mound, batter
+or catcher in place: plausible_sections), unless the analysis can't see those people in the clip. --no-plausible
+turns that off.
 
 Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
 """
@@ -60,6 +79,23 @@ MOUND_FPS = 30
 MOUND_PEAK = 0.6     # smallest motion peak (mean grey-level change per pixel, 48x36 crop) that can be a delivery
 MOUND_STILL = 0.35   # largest mean motion 2.0-1.2 s before the peak: the pitcher was set
 MATCH = 0.5          # s, scoring window (same as the labeller)
+PRE_WEIGHT = 0.5     # scored: dB taken off per dB the 1.5 s before a sound stands above the background
+MOTION_WEIGHT = 2.0  # scored: points per doubling of mound motion before the sound
+SCORED_MIN = 20.0    # scored: lowest score kept (22 before plausibility took the between-innings sounds out)
+SCORED_GAP = 8.0     # scored: s, one pitch per this much
+READY_WINDOW = 2.0   # s: the roles flicker from frame to frame, so "there" is judged over this long
+READY_SHARE = 0.4    # of those frames
+READY_SEEN = 0.05    # umpire or pitcher found in fewer frames than this: the analysis can't judge the clip ("unseen")
+READY_GAP = 2.0      # s: shorter breaks between plausible stretches are closed
+_plausible = {}      # analysis path -> (mtime, sections); reading an analysis takes about a second
+READY_SLACK = 1.0    # s around a plausible stretch that still counts, as marks and roles are that exact
+USE_PLAUSIBLE = True # --no-plausible turns it off
+NOT_PLAUSIBLE = 100.0  # scored: points off for a sound outside the plausible stretches
+RADAR_DIR = os.path.join(BENCH_DIR, "radar")
+RADAR_LEAD = 0.5     # s from a radar reading to the ball at the plate (60 ft 6 in at 60-80 mph)
+RADAR_SNAP = 1.5     # s after a radar reading where its pitch's sound is looked for
+CRITERIA = ("sound", "vision", "radar", "combined")
+HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pitch_results.jsonl")
 
 
 def clips():
@@ -276,6 +312,48 @@ def deliveries(mot):
 
 # ---------------------------------------------------------------- combine
 
+def plausible_sections(name):
+    """When a pitch is plausible: the umpire, the pitcher on the mound, and the batter at the plate or the catcher, from
+    the newest bench run's analysis. [[start, end], ...], None without an analysis, or "unseen". Batter or catcher, not both: from
+    behind the plate one often hides the other. Asking for umpire, catcher and batter together held only 36% of the
+    marked pitches (keR0, Tke, QmSA, h3fV, zRQc); this holds 93% and rules out 35% of the time (Dec 2026)."""
+    path = analysis_path(name)
+    if not path:
+        return None
+    stamp = os.path.getmtime(path)
+    if path in _plausible and _plausible[path][0] == stamp:
+        return _plausible[path][1]
+    rows, out, lo = [], [], 0
+    sums = [0, 0, 0, 0]  # umpire, pitcher on the mound, batter at the plate, catcher
+    for line in open(path, encoding="utf-8"):
+        d = json.loads(line)
+        s = d.get("features", {}).get("scene", {})
+        rows.append((d["t"], [bool(s.get(k)) for k in ("umpire", "pitcherOnMound", "batterAtPlate", "catcher")]))
+        t, seen = rows[-1]
+        sums = [a + b for a, b in zip(sums, seen)]
+        while rows[lo][0] < t - READY_WINDOW:
+            sums = [a - b for a, b in zip(sums, rows[lo][1])]
+            lo += 1
+        u, p, b, c = (x / float(len(rows) - lo) >= READY_SHARE for x in sums)
+        if u and p and (b or c):
+            start = max(0.0, t - READY_WINDOW / 2)
+            if out and start - out[-1][1] <= READY_GAP:
+                out[-1][1] = t
+            else:
+                out.append([start, t])
+    out = [[round(a, 1), round(b, 1)] for a, b in out if b - a >= 1.0]
+    if min(sum(r[1][k] for r in rows) for k in (0, 1)) < READY_SEEN * len(rows):
+        out = "unseen"
+    _plausible[path] = (stamp, out)
+    return out
+
+
+def is_plausible(name, t):
+    """False only where the analysis can judge the clip and says no pitch is possible at t, give or take a second."""
+    s = plausible_sections(name) if USE_PLAUSIBLE else None
+    return not isinstance(s, list) or any(a - READY_SLACK <= t <= b + READY_SLACK for a, b in s)
+
+
 def nms(cands, gap):
     """Keep the strongest candidate in each gap-second neighbourhood. cands: [dict with t, score]."""
     kept = []
@@ -285,7 +363,85 @@ def nms(cands, gap):
     return sorted(kept, key=lambda c: c["t"])
 
 
+def radar_pitches(name):
+    """[(t, speed)] of the radar's pitch readings for a clip, or None without a radar log."""
+    path = os.path.join(RADAR_DIR, name + ".jsonl")
+    if not os.path.exists(path):
+        return None
+    out = []
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line:
+            continue
+        r = json.loads(line)
+        if r.get("role") in (None, "pitch"):
+            out.append((float(r["t"]), r.get("speed")))
+    return sorted(out)
+
+
+def scored(name, src):
+    """The 'scored' signal (see the top of the file). Returns (pitches, has sound, has picture)."""
+    import math
+    env = envelope(name, src)
+    mot = mound_motion(name, src)
+    if env and max(env) < 1.0:  # a silent upload streams as digital silence rather than no sound
+        env = None
+    radar = radar_pitches(name)
+    if not env:
+        if radar:
+            return ([{"t": round(t + RADAR_LEAD, 2), "score": 0.8, "why": "radar %s, no sound" % sp}
+                     for t, sp in radar], False, bool(mot))
+        dels = deliveries(mot) if mot else []
+        return ([{"t": round(t, 2), "score": round(min(0.6, 0.2 + pk / 5.0), 2),
+                  "why": "delivery, no sound (mound motion peak %.1f)" % pk} for t, pk, _ in dels if is_plausible(name, t)],
+                False, bool(mot))
+    bg = background(env)
+    med = 0.01
+    if mot:
+        v = sorted(mot)
+        med = max(v[len(v) // 2], 0.01)
+    cands, every = [], []
+    for t, prom in audio_onsets(env):
+        i = int(t * FPS)
+        pre = max(0.0, max(env[max(0, i - int(1.5 * FPS)):i - 5]) - bg[i]) if i > int(1.5 * FPS) + 10 else 0.0
+        mo = 0.0
+        if mot:
+            w = mot[max(0, int((t - 1.2) * MOUND_FPS)):int(t * MOUND_FPS) + 1]
+            mo = math.log(max(max(w) / med if w else 1.0, 0.5), 2)
+        sc = prom - PRE_WEIGHT * pre + MOTION_WEIGHT * mo - (0 if is_plausible(name, t) else NOT_PLAUSIBLE)
+        every.append((t, sc))
+        if sc >= SCORED_MIN:
+            cands.append({"t": round(t, 2), "score": round(min(1.0, sc / 50.0), 2), "raw": round(sc, 1),
+                          "why": "pop %.0f dB, %.0f dB before, mound x%.1f" % (prom, pre, 2 ** mo)})
+    for c in cands:
+        c["_s"] = c["raw"]
+    kept = []
+    for c in sorted(cands, key=lambda c: -c["_s"]):
+        if all(abs(c["t"] - k["t"]) >= SCORED_GAP for k in kept):
+            kept.append(c)
+    for c in kept:
+        del c["_s"]
+    if radar:  # each radar reading is a pitch; the sound only times it
+        fused = []
+        for t, sp in radar:
+            near = [(sc, u) for u, sc in every if t <= u <= t + RADAR_SNAP]
+            if near:
+                sc, u = max(near)
+                fused.append({"t": round(u, 2), "score": 1.0, "why": "radar %s + sound %.0f" % (sp, sc)})
+            else:
+                fused.append({"t": round(t + RADAR_LEAD, 2), "score": 0.8, "why": "radar %s, no sound" % sp})
+        fused += [c for c in kept if all(abs(c["t"] - (t + RADAR_LEAD)) >= SCORED_GAP for t, _ in radar)]
+        kept = fused
+    return sorted(kept, key=lambda c: c["t"]), True, bool(mot)
+
+
 def detect(name, signal, src):
+    if signal == "scored":
+        return scored(name, src)
+    if signal == "radar":
+        r = radar_pitches(name)
+        return ([{"t": round(t + RADAR_LEAD, 2), "score": 0.9, "why": "radar %s" % sp} for t, sp in r or []],
+                False, False)
     env = envelope(name, src) if signal in ("audio", "both") else None
     onsets = audio_onsets(env) if env else []
     mot = mound_motion(name, src) if signal in ("mound", "both") else None
@@ -339,10 +495,30 @@ def detect(name, signal, src):
             if k not in used:
                 cands.append({"t": round(ot, 2), "score": round(min(0.55, prom / 50.0), 2),
                               "why": "audio pop %.0f dB, no set-up break" % prom})
+    cands = [c for c in cands if is_plausible(name, c["t"])]
     return nms(cands, MIN_GAP), bool(env), bool(dels) or breaks is not None
 
 
 # ---------------------------------------------------------------- scoring
+
+def by_criterion(name, combined, src):
+    """Each criterion's detections: sound, vision (mound motion, else set-up breaks), radar, and `combined`, a signal."""
+    vision = detect(name, "mound", src)[0] or detect(name, "setup", src)[0]
+    return {"sound": detect(name, "audio", src)[0], "vision": vision, "radar": detect(name, "radar", src)[0],
+            "combined": detect(name, combined, src)[0]}
+
+
+def available(name, src):
+    """Which criteria this clip has data for."""
+    env = envelope(name, src)
+    return {"sound": bool(env) and max(env) >= 1.0, "radar": radar_pitches(name) is not None,
+            "vision": analysis_path(name) is not None, "combined": True}
+
+
+def set_match(m):
+    global MATCH
+    MATCH = m
+
 
 def score(truth, det):
     """Same rule as the labeller: each marked pitch pairs with the nearest unused detected one within MATCH s,
@@ -378,15 +554,26 @@ def fmt_err(errs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clips", nargs="*")
-    ap.add_argument("--signal", default="both", choices=("audio", "setup", "mound", "both"))
+    ap.add_argument("--signal", default="scored", choices=("audio", "setup", "mound", "both", "scored", "radar"))
     ap.add_argument("--holdout", nargs="*", default=None,
                     help="clips reported apart as held out (default: the test clips in split.tsv)")
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
     ap.add_argument("--source", choices=bench.SOURCES, default=None)
+    ap.add_argument("--record", metavar="NOTE",
+                    help="score every labelled clip by each criterion and add it to the results history; "
+                         "--signal is what counts as 'combined'")
+    ap.add_argument("--match", type=float, default=MATCH,
+                    help="scoring window in s (default %.1f, the labeller's rule)" % MATCH)
+    ap.add_argument("--no-plausible", action="store_true", help="keep detections when no pitch is plausible")
     a = ap.parse_args()
+    global USE_PLAUSIBLE
+    USE_PLAUSIBLE = not a.no_plausible
+    set_match(a.match)
     src = bench.source(a.source)
     if a.holdout is None:
         a.holdout = [n for n, kind in bench.split().items() if kind == "test"]
+    if a.record is not None:
+        return record(a)
     names = a.clips or clips()
     os.makedirs(OUT_DIR, exist_ok=True)
     print("%-6s %-5s %-5s %6s %5s %6s %5s %6s %6s %9s" % ("clip", "sound", "setup", "marked", "found", "missed",
@@ -401,7 +588,10 @@ def main():
                              % (name, name))
         det, has_audio, has_setup = detect(name, a.signal, src)
         with open(os.path.join(OUT_DIR, name + ".json"), "w", encoding="utf-8") as f:
-            json.dump({"clip": name, "signal": a.signal, "source": src, "pitches": det}, f, indent=1)
+            have = available(name, src)
+            json.dump({"clip": name, "signal": a.signal, "source": src, "pitches": det,
+                       "criteria": {c: [d["t"] for d in dets] if have[c] else None
+                                    for c, dets in by_criterion(name, a.signal, src).items()}}, f, indent=1)
         truth = {}
         try:
             truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
@@ -430,6 +620,49 @@ def main():
             med, p90, le = fmt_err(t[4])
             print("%-18s %6d %5d %6d %5d %6s %6s %9s   found %.0f%%" % (
                 "total " + k, t[0], t[1], t[2], t[3], med, p90, le, 100.0 * t[1] / t[0]))
+
+
+def record(a):
+    """Scores every labelled clip by each criterion and appends one line per clip and criterion to HISTORY.
+    Each clip is read from its saved file when there is one, else streamed (unless --source says otherwise)."""
+    import datetime
+    stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    here = os.path.dirname(os.path.abspath(__file__))
+    git = lambda *args: subprocess.run(["git", "-C", here] + list(args), stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL).stdout.decode().strip()
+    commit = git("rev-parse", "--short", "HEAD")
+    dirty = bool(git("status", "--porcelain", "--", os.path.abspath(__file__)))
+    rows = []
+    for name in a.clips or clips():
+        try:
+            truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not truth.get("pitches"):
+            continue
+        src = a.source or ("files" if bench.video_path(name) else "stream")
+        env = envelope(name, src)
+        minutes = round(len(env) / FPS / 60.0, 2) if env else round(bench.clip(name).get("duration", 600) / 60.0, 2)
+        have, dets = available(name, src), by_criterion(name, a.signal, src)
+        for crit in CRITERIA:
+            det = dets[crit]
+            n, found, missed, extra, errs = score(truth, det)
+            a_err = sorted(abs(e) for e in errs)
+            rows.append({
+                "run": stamp, "commit": commit, "dirty": dirty, "note": a.record, "match": MATCH, "source": src,
+                "clip": name, "set": "test" if name in a.holdout else "tune", "criterion": crit,
+                "available": have[crit], "marked": n, "found": found, "missed": len(missed), "extra": extra,
+                "detected": len(det), "minutes": minutes, "times": [d["t"] for d in det],
+                "errMedian": round(a_err[len(a_err) // 2], 3) if a_err else None,
+                "errP90": round(a_err[min(len(a_err) - 1, int(0.9 * len(a_err)))], 3) if a_err else None,
+                "late": sum(1 for e in errs if e > 0.04), "early": sum(1 for e in errs if e < -0.04)})
+            print("%-6s %-8s %3d/%-3d found, %s extra%s" % (name, crit, found, n, "-" if extra is None else extra,
+                                                             "" if have[crit] else " (no data)"))
+    with open(HISTORY, "a", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, sort_keys=True) + "\n")
+    print("Added %d results to %s (run %s). See them on the labeller's Pitch results page." % (
+        len(rows), os.path.relpath(HISTORY), stamp))
 
 
 if __name__ == "__main__":

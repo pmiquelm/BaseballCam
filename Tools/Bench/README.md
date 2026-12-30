@@ -7,13 +7,15 @@ code.
 | File | What it is |
 | --- | --- |
 | `clips.tsv` | The test set: clip name, YouTube id, start and length, camera |
-| `split.tsv` | Which clips tune the detectors (13) and which are held out to test them (9) |
+| `split.tsv` | Which clips tune the detectors (20) and which are held out to test them (12) |
 | `truth/<clip>.json` | Ground truth for a clip, marked by a person |
 | `bench.py` | What every tool shares: the clip list, each clip's time base, and the switch between saved files and YouTube streams |
+| `scan.sh` | Runs `directorlab pitchscan` over every clip (ball candidates, motion and pitcher's pose, frame by frame) for the next pitch detector; resumable, about 20 minutes a clip |
 | `clip0.tsv` | Where clip time 0 really is on YouTube, for clips saved before cuts were exact (`align.py` measures it) |
 | `fetch.sh` | Saves clips into `~/DirectorLab/videos/clips/` (video is never committed); only needed to work from files |
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
+| `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (sound, vision, radar, combined), added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
 | `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
@@ -104,7 +106,8 @@ and its stream share one time base.
 - `pitches`: every pitch, at the moment the ball reaches the plate (into the mitt, off the bat, past the catcher).
   `kind: "warmup"` = a pitch with no batter. `from: "detector"` = accepted from the pitch detector's proposal
   rather than marked by hand (left out when measuring the detector's timing). `pitchesComplete`: every pitch in
-  the clip is marked, so a detector pitch that matches none is a false one.
+  the clip is marked, so a detector pitch that matches none is a false one. `windup`: the pitcher's first move from
+  set. `snapped: true`: `t` was set on the exact frame, not by reaction while watching.
 
 ### The labelling page
 
@@ -130,6 +133,12 @@ Two passes per clip work best:
 
 While comparing: `N` jumps to the detector's next pitch you haven't marked, `M` to one it missed, `A` accepts its
 pitch.
+
+**Fine-tune the pitches** (`F`), once they're marked: the picture fills the window and steps frame by frame. `←` `→`
+one frame (hold to run, `⇧` for ten), `Enter` sets the moment it asks for (first the windup start, then the ball in
+the mitt or on the bat) and goes on to the next; `1` and `2` set either one directly. `[` `]` change pitch, `\` goes
+to the next one not done, `Space` plays slowly, `Z` undoes, `F` closes. The exact frames come from a short video
+`label.py` cuts around each pitch, saved or streamed, kept in the temporary folder (the newest 16).
 
 Then commit the truth files and run the bench again (it only re-scores).
 

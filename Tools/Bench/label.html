@@ -10,6 +10,7 @@
     --accent: #1f6feb; --play: #1a7f37; --live: #9a6700; --neutral: #6e7781; --todo: #bf8700; --bad: #cf222e;
     --pitch: #8250df; --prop: #6e7781;
     --steal: #bc4c00; --wild: #bf3989; --pickoff: #0e7490; --walk: #0969da;
+    --sound: #257de0; --vision: #f47230; --radar: #00b894; --combined: #f2a600;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -17,6 +18,7 @@
       --accent: #58a6ff; --play: #3fb950; --live: #d29922; --neutral: #8b949e; --todo: #e3b341; --bad: #f85149;
       --pitch: #bc8cff; --prop: #8b949e;
       --steal: #f0883e; --wild: #f778ba; --pickoff: #39c5cf; --walk: #58a6ff;
+      --sound: #338ced; --vision: #e76624; --radar: #00a888; --combined: #d28e05;
     }
   }
   * { box-sizing: border-box; }
@@ -24,10 +26,14 @@
   header { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   header h1 { font-size: 17px; margin: 0 8px 0 0; }
   select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 320px; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 10px 16px; }
+  /* The video fills its column at its own shape, so no black bars. The column is as wide as leaves the timeline on the
+     screen (--below: everything above and below the picture), and the side panel takes the rest. */
+  :root { --ar: 1.7778; --below: 205px; }
+  body.cmp { --below: 322px; }
+  main { display: grid; grid-template-columns: minmax(0, max(640px, calc((100vh - var(--below)) * var(--ar)))) minmax(340px, 1fr); gap: 16px; padding: 10px 16px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  video { width: 100%; max-height: max(240px, calc(100vh - 420px)); background: #000; border-radius: 8px; display: block; }
-  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: max(240px, calc(100vh - 420px)); background: #000; border-radius: 8px; overflow: hidden; }
+  video { width: 100%; aspect-ratio: var(--ar); background: #000; border-radius: 8px; display: block; }
+  #ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
   #ytwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   #ytcover { position: absolute; inset: 0; cursor: pointer; }  /* keeps clicks (and so the keyboard) on this page */
   [hidden] { display: none !important; }
@@ -36,20 +42,54 @@
   button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
   .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
-  .timeline { position: relative; height: 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; cursor: pointer; overflow: hidden; }
+  .tlwrap { display: grid; grid-template-columns: 76px minmax(0, 1fr); margin-top: 10px; }
+  .tllabels { position: relative; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .tllabels span { position: absolute; left: 0; }
+  .tllabels .you { top: 9px; }
+  .tllabels .lane { font-size: 10px; line-height: 18px; display: flex; align-items: center; gap: 5px; }
+  .tllabels .lane i { width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
+  .timeline { position: relative; height: 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
   .timeline .seg { position: absolute; top: 2px; height: 17px; min-width: 13px; border-radius: 3px; color: var(--panel); font: 700 11px/17px system-ui, sans-serif; text-align: center; overflow: hidden; }
-  .timeline.compare { height: 60px; }
-  .timeline .auto { position: absolute; top: 41px; height: 16px; min-width: 3px; border-radius: 3px; background: var(--neutral); }
-  .timeline .auto.alone { background: var(--bad); }
+  .timeline.compare { height: 149px; }  /* You 34, then six lanes of 19 */
+  .timeline .plaus { position: absolute; height: 13px; border-radius: 2px; }
+  .timeline .plaus.yes, .legend i.yes { background: var(--play); opacity: .55; }
+  .timeline .plaus.no, .legend i.no { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
+  .timeline .divider { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+  .timeline .nodata { position: absolute; left: 8px; font-size: 11px; line-height: 18px; color: var(--muted); }
+  .timeline .auto { position: absolute; top: 37px; height: 13px; min-width: 3px; border-radius: 3px; background: var(--prop); opacity: .55; }
+  .timeline .auto.alone { background: transparent; opacity: 1; border: 2px solid var(--bad); }
+  .timeline .windup { position: absolute; top: 24px; height: 2px; background: var(--pitch); opacity: .45; }
+  table.crit { border-collapse: collapse; margin: 6px 0 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  table.crit th { font-weight: 400; color: var(--muted); text-align: left; }
+  table.crit td, table.crit th { padding: 1px 14px 1px 0; }
+  table.crit i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--k); margin-right: 5px; }
   #autoStats a { color: var(--accent); cursor: pointer; }
   .timeline .seg.todo { background: transparent; color: var(--ink); border: 2px dashed var(--todo); line-height: 13px; }
   .timeline .seg.sel { outline: 2px solid var(--accent); z-index: 1; }
   .timeline .tick { position: absolute; width: 2px; }
-  .timeline .tick.human { top: 21px; height: 8px; background: var(--pitch); }
-  .timeline .tick.warmup { top: 21px; height: 8px; background: var(--neutral); }
-  .timeline .tick.prop { top: 30px; height: 7px; background: var(--prop); opacity: .7; }
-  .timeline .tick.miss { top: 21px; height: 8px; background: var(--bad); }
-  .timeline .tick.extra { top: 30px; height: 7px; background: var(--bad); opacity: 1; }
+  .timeline .tick.human { top: 21px; height: 9px; background: var(--pitch); }
+  .timeline .tick.human.snapped { width: 3px; }
+  .timeline .tick.warmup { top: 21px; height: 9px; background: var(--neutral); }
+  .timeline .tick.prop, .timeline .tick.extra, .timeline .tick.miss { height: 13px; }
+  .timeline .tick.prop { width: 3px; background: var(--k); }
+  .timeline .tick.extra { background: var(--bad); }
+  .timeline .tick.miss { width: 6px; margin-left: -2px; background: transparent; border: 2px solid var(--bad); border-radius: 2px; }
+  .snap { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+  .snap[hidden] { display: none; }
+  /* Fine-tuning: its buttons take over the top bar and the picture gets the rest of the window. Compare (C) adds the timeline. */
+  body.snapping header > :not(#snap):not(#status), body.snapping .clips, body.snapping aside,
+  body.snapping section > :not(#screen):not(.tlwrap), body.snapping:not(.cmp) .tlwrap { display: none; }
+  body.snapping { --below: 63px; }
+  body.snapping.cmp { --below: 222px; }
+  body.snapping main { grid-template-columns: min(100%, calc((100vh - var(--below)) * var(--ar))); justify-content: center; padding: 5px 0; }
+  /* Text that comes and goes gets fixed room, so nothing on the page moves when it changes. */
+  .snap .val { display: inline-block; min-width: 78px; text-align: left; opacity: .8; font-variant-numeric: tabular-nums; }
+  #snapProgress { min-width: 100px; font-variant-numeric: tabular-nums; }
+  header .status { flex: 1 0 120px; width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #screen { position: relative; }
+  #segVideo { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+  #screenTag { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 7px; background: rgba(0,0,0,.72); color: #fff; font-size: 14px; line-height: 1.4; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #screenTag .ok { color: #7ee787; }
   .timeline .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
   .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .legend i { display: inline-block; width: 10px; height: 8px; margin: 0 3px 0 10px; vertical-align: middle; }
@@ -91,17 +131,34 @@
 <body>
 <header>
   <h1>Ground truth labeller</h1>
+  <a href="/pitches" style="color:var(--accent);font-size:13px;white-space:nowrap">Pitch results →</a>
   <span id="overall" class="muted"></span>
   <label>Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
   <button id="compare" aria-pressed="false"><b>C</b> compare with the auto labels</button>
+  <label id="runPick" hidden>Detector run <select id="run" style="min-width:0;max-width:270px"></select></label>
+  <div class="snap" id="snap" hidden>
+    <button id="ffBack" title="One frame back (hold to run, Shift for ten)"><b>←</b> frame</button>
+    <button id="ffFwd" title="One frame on (hold to run, Shift for ten)">frame <b>→</b></button>
+    <button id="setWindup" title="The windup starts on this frame"><b>1</b> windup <span class="val" id="windupVal"></span></button>
+    <button id="setMitt" title="The ball is in the mitt or on the bat on this frame"><b>2</b> mitt or bat <span class="val" id="mittVal"></span></button>
+    <button id="snapPrev"><b>[</b> previous</button><button id="snapNext"><b>]</b> next</button>
+    <button id="snapNextTodo"><b>\</b> next not done</button>
+    <button id="snapClose"><b>F</b> close</button>
+    <span class="muted" id="snapProgress"></span>
+  </div>
   <span id="status" class="status muted"></span>
 </header>
 <nav class="clips" id="clips" aria-label="Clips"></nav>
 <main>
   <section>
-    <video id="video" controls playsinline preload="auto"></video>
-    <div id="ytwrap" hidden></div>
-    <div class="timeline" id="timeline"><div class="head" id="head"></div></div>
+    <div id="screen">
+      <video id="video" controls playsinline preload="auto"></video>
+      <div id="ytwrap" hidden></div>
+      <video id="segVideo" muted playsinline preload="auto" hidden></video>
+      <div id="screenTag" hidden></div>
+    </div>
+    <div class="tlwrap"><div class="tllabels" aria-hidden="true"><span class="you">You</span><div id="laneLbls" hidden></div></div>
+      <div class="timeline" id="timeline"><div class="head" id="head"></div></div></div>
     <div class="legend" id="legend"></div>
     <div class="bar">
       <span class="time" id="now">0:00.0</span>
@@ -114,6 +171,7 @@
       <button id="markWarmup"><b>W</b> warm-up</button>
       <button id="delPitch"><b>X</b> delete pitch</button>
       <button id="acceptProp" hidden><b>A</b> accept detector's</button>
+      <button id="snapBtn"><b>F</b> fine-tune pitches</button>
       <button id="undo"><b>Z</b> undo</button>
     </div>
     <div class="current" id="current">
@@ -148,12 +206,17 @@
         <div><kbd>S</kbd> new play here</div><div><kbd>B</kbd> / <kbd>E</kbd> selected play begins / ends here</div>
         <div><kbd>1</kbd>–<kbd>6</kbd> what the play was</div><div><kbd>Enter</kbd> next play without a type</div>
         <div><kbd>J</kbd><kbd>K</kbd> previous / next play</div><div><kbd>⌫</kbd> delete selected play</div>
+        <div><kbd>F</kbd> fine-tune pitches (windup + ball in mitt)</div><div><kbd>[</kbd><kbd>]</kbd> previous / next pitch, <kbd>\</kbd> next not done</div>
         <div>While comparing: <kbd>A</kbd> accept detector's pitch</div><div><kbd>N</kbd><kbd>⇧N</kbd> its next / prev. pitch you didn't mark, <kbd>M</kbd> next one it missed</div>
       </div>
     </details>
     <details>
       <summary>What to mark</summary>
       <div class="muted">
+        <p>Each pitch has two moments, set exactly in the fine-tune view (<kbd>F</kbd>): the <b>windup start</b>
+        (the pitcher's first move from set: hands separating or the front leg starting up) and the <b>ball in the
+        mitt or off the bat</b>. Mark pitches first with <kbd>P</kbd> while watching, then go through them with
+        <kbd>F</kbd>.</p>
         <p><b>Pitch</b> = the moment the ball reaches the plate: into the mitt, off the bat, or past the catcher.
         You'll usually hear it. Press <kbd>P</kbd> on the sound; while the video plays, the time is moved back
         for your reaction (0.2 s × speed). To fix one, pause on the right frame and press <kbd>P</kbd> again:
@@ -165,8 +228,10 @@
         <p>The director must go wide for a ball in play, steal, wild pitch or pickoff. For a walk or <i>not sure</i>
         it may or may not.</p>
         <p>A <b>dashed “?”</b> play is one you marked but haven't said what it was: <kbd>1</kbd>–<kbd>6</kbd>.</p>
-        <p>Only your own labels are shown. <kbd>C</kbd> adds what the director and the pitch detector did, to
-        compare. Label the clip first, so their guesses don't steer yours.</p>
+        <p>The timeline's top lane (<b>You</b>) is only what you marked, always in the same colours. <kbd>C</kbd>
+        adds a lane each for the <b>director</b>'s wide shots, for when a pitch is <b>plausible</b>, and for the pitches found by <b>vision</b>, <b>radar</b>,
+        <b>sound</b> and all <b>combined</b> (choose the <b>detector run</b> at the top: the latest, or any recorded one); red outlines
+        there show where it disagrees with you. Label the clip first, so their guesses don't steer yours.</p>
         <p>Everything saves by itself into <code>Tools/Bench/truth/</code>.</p>
       </div>
     </details>
@@ -232,6 +297,7 @@ function setPlayer(c) {
   if (video !== videoEl) { video.destroy(); video = videoEl; }
   if (usesStream(c)) {
     videoEl.pause(); videoEl.removeAttribute("src"); videoEl.load(); videoEl.hidden = true; $("ytwrap").hidden = false;
+    document.documentElement.style.setProperty("--ar", "1.7778");
     video = new YouTubePlayer($("ytwrap"), c);
   } else {
     $("ytwrap").hidden = true; $("ytwrap").innerHTML = ""; videoEl.hidden = false;
@@ -255,22 +321,29 @@ const toCheck = () => truth ? truth.plays.filter(unchecked).length : 0;
 $("kinds").innerHTML = Object.entries(KINDS).filter(([k]) => k !== "live")
   .map(([k, v]) => `<button data-kind="${k}" style="--k:${v.color}" disabled><b>${v.key}</b> ${v.name}</button>`).join("");
 function drawLegend() {
-  $("legend").innerHTML = 'Top: your plays, by number. Bottom:<i style="background:var(--pitch)"></i>your pitches <i style="background:var(--neutral)"></i>warm-ups'
-    + (compare ? '<br>Compare:<i style="background:var(--bad)"></i>pitch the detector missed, or a guess that matches none of your labels <i style="background:var(--neutral)"></i>other auto pitches and wide shots' : "");
+  $("legend").innerHTML = '<b>You:</b> plays, by number <i style="background:var(--pitch)"></i>pitches (thick = set to the frame; thin line before = from windup start) <i style="background:var(--neutral)"></i>warm-ups'
+    + (compare ? '<br><b>Detectors:</b> a mark in the lane\'s colour is a detection <i style="border:2px solid var(--bad);width:6px;height:9px"></i>a pitch of yours it missed (Director: a wide shot during no play of yours) <i style="background:var(--bad);width:3px"></i>a pitch it found that you didn\'t mark'
+      + '<br><b>Plausible:</b><i class="yes"></i>umpire, pitcher on the mound, and hitter or catcher in place <i class="no"></i>not plausible' : "");
 }
 const REACTION = 0.2;   // seconds of reaction time taken off a pitch or play start marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
+const LANES = [["vision", "Vision"], ["radar", "Radar"], ["sound", "Sound"], ["combined", "Combined"]];   // one timeline lane each
+const LANE_TOP = 35, LANE_H = 19;   // the first lane (the director's; then plausible, then LANES) and each lane's height, px
 const MOVE = 0.6;       // pressing P within this of a pitch moves it instead of adding one
 let clips = [], clip = null;      // clip = the entry from clips.tsv
 let truth = null, proposals = [], sel = -1;
 let director = null, compare = false;   // the auto labels, drawn only while comparing
+let noPlausible = "";            // why there is no plausible row
+let plausible = null;            // [start, end] stretches when a pitch is plausible (label.py); null = no analysis
+let lanes = {};                  // each criterion's detection times in the chosen run; null = no data. proposals = lanes.combined
+let latest = null, runs = [], matchWin = MATCH;   // the newest detections; the recorded runs with this clip; the scoring window in use
 let hasDetector = false, dirty = false, saving = false, saveTimer = null, undoStack = [];
 
 function tc(t) { if (!isFinite(t)) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, "0")}`; }
 function r1(t) { return Math.round(t * 10) / 10; }
 function r2(t) { return Math.round(t * 100) / 100; }
 function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 1400); }
-function status(msg, cls = "muted") { $("status").className = "status " + cls; $("status").textContent = msg; }
+function status(msg, cls = "muted") { $("status").className = "status " + cls; $("status").textContent = $("status").title = msg; }
 
 // ---- clips and loading ----
 async function loadClips() {
@@ -278,8 +351,27 @@ async function loadClips() {
   clips = r.clips;
   src = localStorage.getItem("label.src") || r.source || "files";
   $("src").value = src;
-  const last = localStorage.getItem("label.clip");
-  await openClip((clips.find(c => c.name === last) || clips[0]).name);
+  const q = new URLSearchParams(location.search);
+  const asked = q.get("clip"), last = localStorage.getItem("label.clip");
+  const name = (clips.find(c => c.name === asked) || clips.find(c => c.name === last) || clips[0]).name;
+  if (asked === name && q.get("t") != null) localStorage.setItem("label.pos." + name, q.get("t"));
+  if (q.get("compare") === "1") compare = true;
+  if (q.get("run")) { localStorage.setItem("label.run", q.get("run")); }
+  if (asked) history.replaceState(null, "", "/");
+  await openClip(name);
+}
+// Which detections the lanes show: the newest, or a recorded run's, scored with that run's window.
+// The choice is kept from clip to clip; a clip without that run shows its newest detections.
+function pickRun() {
+  const run = runs.find(x => x.run === localStorage.getItem("label.run"));
+  const opt = (value, text, on) => new Option(text, value, false, on);
+  $("run").replaceChildren(opt("", "latest detections", !run),
+    ...runs.map(x => opt(x.run, `${x.run.slice(5, 16).replace("T", " ")} · ${x.note}`, x === run)));
+  $("run").title = run ? run.note : "";
+  const from = run ? run.times : latest;
+  lanes = Object.fromEntries(LANES.map(([k]) => [k, from[k] ? [...from[k]].sort((a, b) => a - b) : null]));
+  hasDetector = !!lanes.combined; matchWin = run ? run.match : MATCH;
+  proposals = lanes.combined || [];
 }
 function clipState(c) {
   const t = c.truth;
@@ -307,10 +399,13 @@ function drawClips() {
   $("overall").textContent = `${done} of ${clips.length} clips done`;
 }
 async function openClip(name) {
+  closeSnap();
   await flush();
   const r = await fetch("/api/clip/" + encodeURIComponent(name)).then(r => r.json());
   clip = clips.find(c => c.name === name);
-  truth = r.truth; proposals = (r.proposals && r.proposals.pitches || []).map(p => p.t).sort((a, b) => a - b);
+  truth = r.truth; latest = r.proposals ? { ...r.proposals.criteria, combined: r.proposals.pitches.map(p => p.t) } : {}; runs = r.runs || []; plausible = Array.isArray(r.plausible) ? r.plausible : null;
+  noPlausible = r.plausible === "unseen" ? "can't tell: the analysis hardly ever finds the umpire or the pitcher here" : "no bench run for this clip yet";
+  pickRun();
   director = r.director; sel = -1; undoStack = []; dirty = false;
   drawClips();
   localStorage.setItem("label.clip", name);
@@ -325,7 +420,6 @@ async function openClip(name) {
   status(r.guesses ? `Loaded. ${r.guesses} unconfirmed director guesses in the old file are left out` : r.saved ? "Loaded" : "Nothing labelled yet", "muted");
   if (usesStream(clip) && !clip.exact)
     status(`Playing from YouTube, but where this saved clip starts on YouTube isn't measured yet (python3 Tools/Bench/align.py ${name}): times may be off by a few seconds. Use the saved file to label.`, "warn");
-  hasDetector = !!r.proposals;
   render();
 }
 $("src").onchange = e => {
@@ -374,13 +468,13 @@ window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = 
 
 // ---- pitches ----
 function pitches() { return truth ? truth.pitches : []; }
-// Pairs marked pitches (and warm-ups) with the detector's, nearest first within MATCH.
-function match() {
+// Pairs marked pitches (and warm-ups) with a lane's detections, nearest first within the scoring window.
+function match(times = proposals) {
   const marked = pitches().map((p, i) => ({ t: p.t, i, kind: p.kind || "pitch" }));
   const pairs = [];
-  for (const m of marked) for (let j = 0; j < proposals.length; j++) {
-    const d = Math.abs(proposals[j] - m.t);
-    if (d <= MATCH) pairs.push({ d, i: m.i, j });
+  for (const m of marked) for (let j = 0; j < times.length; j++) {
+    const d = Math.abs(times[j] - m.t);
+    if (d <= matchWin) pairs.push({ d, i: m.i, j });
   }
   pairs.sort((a, b) => a.d - b.d);
   const mi = new Map(), pj = new Map();
@@ -394,7 +488,11 @@ function markPitch(kind) {
   const t = r2(pressTime());
   snapshot();
   const near = nearestPitch(t, MOVE);
-  if (near >= 0) { truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}) }; toast(`Pitch moved to ${tc(t)}`); }
+  if (near >= 0) {
+    const old = truth.pitches[near];
+    truth.pitches[near] = { t, ...(kind === "warmup" ? { kind } : {}), ...(old.windup != null && old.windup < t && kind !== "warmup" ? { windup: old.windup } : {}) };
+    toast(`Pitch moved to ${tc(t)}`);
+  }
   else { truth.pitches.push({ t, ...(kind === "warmup" ? { kind } : {}) }); toast(kind === "warmup" ? `Warm-up at ${tc(t)}` : `Pitch at ${tc(t)}`); }
   truth.pitches.sort((a, b) => a.t - b.t);
   touch();
@@ -524,6 +622,7 @@ function render() {
   document.querySelectorAll("[data-kind]").forEach(b => { b.disabled = !cur; b.classList.toggle("on", !!cur && !open && cur.kind === b.dataset.kind); });
   $("compare").classList.toggle("on", compare); $("compare").setAttribute("aria-pressed", compare);
   $("acceptProp").hidden = !compare;
+  $("runPick").hidden = !compare;
   drawLegend(); renderPitchStats(); renderAutoStats(); drawTimeline();
 }
 // The director against your plays, by the bench's rule (Score.swift): a wide shot from 1 s before to 2 s after a play belongs to it.
@@ -552,22 +651,32 @@ function renderPitchStats() {
   if (!hasDetector) {
     html += `<br><span class="muted">No detector run for this clip yet (Tools/Bench/pitches.py).</span>`;
   } else {
-    const { mi, pj } = match();
-    const found = real.filter(p => mi.has(ps.indexOf(p))).length;
-    const extra = proposals.filter((t, j) => !pj.has(j)).length;
-    const offs = [...mi].filter(([i]) => (ps[i].kind || "pitch") === "pitch" && ps[i].from !== "detector").map(([i, j]) => proposals[j] - ps[i].t).sort((a, b) => a - b);
-    const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
-    html += `<br>Detector: <b>${proposals.length}</b> proposed`;
-    if (real.length) html += ` · found <b>${found}</b> of ${real.length} (${Math.round(100 * found / real.length)}%)`;
-    html += truth.pitchesComplete ? ` · <span class="${extra ? "warn" : ""}">${extra} extra</span>` : ` · ${extra} you haven't marked`;
-    if (med !== null) html += `<br><span class="muted">timing: median ${med >= 0 ? "+" : ""}${med.toFixed(2)} s from yours</span>`;
+    html += `<table class="crit"><tr><th></th><th>found</th><th>${truth.pitchesComplete ? "extra" : "not marked"}</th><th>timing</th></tr>`;
+    for (const [k, name] of LANES) {
+      const head = `<tr><td style="--k:var(--${k})"><i></i>${name}</td>`, times = lanes[k];
+      if (!times) { html += head + `<td colspan="3" class="muted">no data</td></tr>`; continue; }
+      const { mi, pj } = match(times);
+      const found = real.filter(p => mi.has(ps.indexOf(p))).length, extra = times.length - pj.size;
+      const offs = [...mi].filter(([i]) => (ps[i].kind || "pitch") === "pitch" && ps[i].from !== "detector").map(([i, j]) => times[j] - ps[i].t).sort((a, b) => a - b);
+      const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
+      html += head + `<td>${real.length ? `<b>${found}</b> of ${real.length}` : "–"}</td><td class="${truth.pitchesComplete && extra ? "warn" : ""}">${extra}</td>`
+        + `<td>${med === null ? "–" : (med >= 0 ? "+" : "") + med.toFixed(2) + " s"}</td></tr>`;
+    }
+    html += `</table>`;
+    if (plausible) {
+      const inside = real.filter(p => isPlausible(p.t)).length, total = plausible.reduce((s, [a, b]) => s + b - a, 0), len = video.duration || clip.duration;
+      html += `Plausible: ${real.length ? `holds <b>${inside}</b> of ${real.length} pitches, ` : ""}${Math.round(100 * total / len)}% of the clip<br>`;
+    }
+    html += `<span class="muted">Counted within ±${matchWin} s. Timing: median, from your marks.</span>`;
   }
   $("pitchStats").innerHTML = html;
 }
+// Inside a plausible stretch, give or take a second for how exactly the pitch is marked.
+function isPlausible(t) { return !plausible || plausible.some(([a, b]) => t >= a - 1 && t <= b + 1); }
 function drawTimeline() {
   const tl = $("timeline"), d = video.duration;
-  tl.classList.toggle("compare", compare);
-  tl.querySelectorAll(".seg, .tick, .auto").forEach(e => e.remove());
+  tl.classList.toggle("compare", compare); document.body.classList.toggle("cmp", compare);
+  tl.querySelectorAll(".seg, .tick, .auto, .windup, .divider, .nodata").forEach(e => e.remove());
   if (!isFinite(d) || !truth) return;
   const add = (cls, t, extraStyle) => { const s = document.createElement("div"); s.className = cls; s.style.left = (100 * t / d) + "%"; if (extraStyle) Object.assign(s.style, extraStyle); tl.appendChild(s); };
   truth.plays.forEach((p, i) => {
@@ -576,13 +685,159 @@ function drawTimeline() {
     const el = tl.lastChild; el.textContent = open ? "?" : KINDS[p.kind].key; el.title = `${tc(p.start)} ${open ? "What was it?" : KINDS[p.kind].name}`;
     el.onclick = e => { e.stopPropagation(); select(i); };
   });
-  const { mi, pj } = match();
-  pitches().forEach((p, i) => add("tick " + (p.kind === "warmup" ? "warmup" : compare && hasDetector && !mi.has(i) ? "miss" : "human"), p.t));
+  pitches().forEach(p => {
+    if (p.windup != null && p.kind !== "warmup") add("windup", p.windup, { width: 100 * (p.t - p.windup) / d + "%" });
+    add("tick " + (p.kind === "warmup" ? "warmup" : "human" + (p.snapped ? " snapped" : "")), p.t);
+  });
+  $("laneLbls").hidden = !compare;
   if (!compare) return;
   const { alone } = matchDirector();
   for (const a of director || []) add("auto" + (alone.includes(a) ? " alone" : ""), a.start, { width: 100 * (a.end - a.start) / d + "%" });
-  proposals.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t));
+  add("divider", 0, { top: LANE_TOP - 1 + "px" });
+  const pTop = LANE_TOP + LANE_H, pAt = { top: pTop + 2 + "px" };
+  add("divider", 0, { top: pTop - 1 + "px" });
+  if (!plausible) { add("nodata", 0, { left: "8px", top: pTop + "px" }); tl.lastChild.textContent = noPlausible; }
+  else {
+    const part = (cls, a, b, why) => { if (b > a) { add("plaus " + cls, a, { ...pAt, width: 100 * (b - a) / d + "%" }); tl.lastChild.title = `${tc(a)} → ${tc(b)} ${why}`; } };
+    let end = 0;
+    for (const [a, b] of plausible) { part("no", end, a, "not plausible"); part("yes", a, b, "a pitch is plausible"); end = b; }
+    part("no", end, d, "not plausible");
+    pitches().forEach(p => { if (p.kind !== "warmup" && !isPlausible(p.t)) add("tick miss", p.t, pAt); });
+  }
+  LANES.forEach(([k], n) => {
+    const top = LANE_TOP + LANE_H * (n + 2), times = lanes[k], at = { top: top + 2 + "px" };
+    add("divider", 0, { top: top - 1 + "px" });
+    if (!times) { add("nodata", 0, { left: "8px", top: top + "px" }); tl.lastChild.textContent = "no data"; return; }
+    const { mi, pj } = match(times);
+    times.forEach((t, j) => add("tick " + (truth.pitchesComplete && !pj.has(j) ? "extra" : "prop"), t, { ...at, ...(truth.pitchesComplete && !pj.has(j) ? {} : { background: `var(--${k})` }) }));
+    pitches().forEach((p, i) => { if (p.kind !== "warmup" && !mi.has(i)) add("tick miss", p.t, at); });
+  });
 }
+$("laneLbls").innerHTML = [["prop", "Director"], ["play", "Plausible"], ...LANES].map(([k, name], n) => `<span class="lane" style="top:${LANE_TOP + LANE_H * n}px;--k:var(--${k})"><i></i>${name}</span>`).join("");
+
+// ---- fine-tune: step through a pitch frame by frame on the big screen and set its two moments ----
+// Stepping starts on the clip's own player, and moves to a short video of exact frames (label.py, segment) once that's made.
+let snapOpen = false, snapPitch = null;       // the pitch being fine-tuned
+let aim = "windup";                           // the moment asked for: windup or mitt
+let frameNo = 0, seg = null, segNo = 0;       // the frame shown (clip time x fps); the exact frames { url, first, last, ready }
+const SEG_BEFORE = 2.6, SEG_AFTER = 1.8, SLOW = 0.25;
+const segEl = $("segVideo");
+function realPitches() { return pitches().filter(p => p.kind !== "warmup"); }
+function fps() { return (clip && clip.fps) || 30; }
+function snapDone(p) { return p.snapped && p.windup != null; }
+function inSeg(k = frameNo) { return !!seg && seg.ready && k >= seg.first && k <= seg.last; }
+function toggleSnap() {
+  if (!truth) return;
+  if (snapOpen) return closeSnap();
+  const ps = realPitches();
+  if (!ps.length) return toast("Mark pitches first (P)");
+  snapOpen = true; video.pause(); videoEl.controls = false;
+  $("snap").hidden = $("screenTag").hidden = false; document.body.classList.add("snapping"); scrollTo(0, 0);
+  openPitch(ps.find(p => p.t >= video.currentTime - 1) || ps[ps.length - 1]);
+}
+function closeSnap() {
+  if (!snapOpen) return;
+  segEl.pause(); video.pause(); dropSeg(); snapOpen = false; snapPitch = null; videoEl.controls = true;
+  $("snap").hidden = $("screenTag").hidden = true; document.body.classList.remove("snapping");
+  video.playbackRate = +(localStorage.getItem("label.rate") || 2);
+  if (truth) video.currentTime = frameNo / fps();
+}
+function dropSeg() { segNo++; seg = null; segEl.hidden = true; segEl.removeAttribute("src"); segEl.load(); }
+function segFor(p) {
+  const f = fps(), first = Math.max(0, Math.floor((p.t - SEG_BEFORE) * f)), n = Math.round((SEG_BEFORE + SEG_AFTER) * f);
+  return { first, last: first + n - 1, ready: false,
+           url: `/segment/${encodeURIComponent(clip.name)}?src=${usesStream(clip) ? "stream" : "files"}&t0=${(first / f).toFixed(4)}&len=${(n / f).toFixed(4)}` };
+}
+function openPitch(p) {
+  segEl.pause(); video.pause(); dropSeg(); snapPitch = p;
+  const mine = segNo, s = seg = segFor(p);
+  aimAt(p.windup == null || p.snapped ? "windup" : "mitt");
+  segEl.onloadeddata = () => {
+    if (mine !== segNo) return;
+    s.last = Math.min(s.last, s.first + Math.round(segEl.duration * fps()) - 1);
+    s.ready = true; if (!video.paused) frameNo = Math.round(video.currentTime * fps()); video.pause(); show(frameNo);
+    const ps = realPitches(), i = ps.indexOf(p), next = [...ps.slice(i + 1), ...ps.slice(0, Math.max(0, i))].find(q => !snapDone(q));
+    if (next) fetch(segFor(next).url, { headers: { Range: "bytes=0-0" } }).catch(() => {});   // have the next pitch's ready
+  };
+  segEl.onerror = () => { if (mine === segNo) { seg = null; segEl.hidden = true; toast("Couldn't make the exact frames: stepping on the clip itself"); drawSnap(); } };
+  segEl.src = s.url;
+}
+// Goes to where the moment asked for is, or probably is. Marks from before this view sit near the delivery, so look later for the mitt.
+function aimAt(which) {
+  aim = which; const p = snapPitch;
+  const t = which === "mitt" ? (p.snapped ? p.t : p.t + 0.6) : p.windup != null ? p.windup : p.t - (p.snapped ? 1.4 : 0.8);
+  show(Math.round(Math.max(0, t) * fps()));
+}
+// Seeks to the middle of a frame, so rounding never lands on its neighbour. While a key is held, only the newest frame is sought.
+function show(k) {
+  frameNo = Math.max(0, Math.min(k, Math.floor(((clip && clip.duration) || 600) * fps())));
+  if (inSeg()) {
+    segEl.hidden = false; segEl.pause();
+    if (!segEl.seeking) segEl.currentTime = (frameNo - seg.first + 0.5) / fps();
+  } else {
+    segEl.hidden = true; video.pause();
+    if (!video.seeking) video.currentTime = (frameNo + 0.5) / fps();
+  }
+  drawSnap(); showTime(frameNo / fps());
+}
+segEl.onseeked = () => { if (snapOpen && inSeg() && segEl.paused && Math.floor(segEl.currentTime * fps() + 1e-3) + seg.first !== frameNo) show(frameNo); };
+videoEl.onseeked = () => { if (snapOpen && !inSeg() && video === videoEl && video.paused && Math.floor(video.currentTime * fps() + 1e-3) !== frameNo) show(frameNo); };
+segEl.ontimeupdate = () => { if (snapOpen && !segEl.paused && seg) { frameNo = seg.first + Math.floor(segEl.currentTime * fps() + 1e-3); drawSnap(); showTime(frameNo / fps()); } };
+segEl.onclick = () => snapPlay();
+function stepFrame(n) {
+  if (!segEl.paused && seg) frameNo = seg.first + Math.floor(segEl.currentTime * fps() + 1e-3);
+  else if (!video.paused) frameNo = Math.floor(video.currentTime * fps() + 1e-3);
+  show(frameNo + n);
+}
+function snapPlay() {
+  const el = inSeg() ? segEl : video;
+  if (!el.paused) return stepFrame(0);
+  el.playbackRate = SLOW; el.play();
+}
+function snapGo(dir, todoOnly) {
+  const ps = realPitches(); if (!ps.length) return closeSnap();
+  let i = ps.indexOf(snapPitch);
+  for (let k = 0; k < ps.length; k++) {
+    i = (i + dir + ps.length) % ps.length;
+    if (!todoOnly || !snapDone(ps[i])) return openPitch(ps[i]);
+  }
+  toast("Every pitch is done ✓"); drawSnap();
+}
+function setMoment(which) {
+  stepFrame(0);
+  const p = snapPitch, t = Math.round(1000 * frameNo / fps()) / 1000;
+  if (which === "windup") {
+    if (p.snapped && t >= p.t) return toast("The windup starts before the ball reaches the plate");
+    snapshot(); p.windup = t; if (t >= p.t) p.t = t + 0.6;   // an early mark: moved until the ball's frame is set
+  } else {
+    if (p.windup != null && t <= p.windup) return toast("That's before the windup start");
+    snapshot(); p.t = t; p.snapped = true; delete p.from; truth.pitches.sort((a, b) => a.t - b.t);
+  }
+  touch();
+  if (snapDone(p)) { toast("Pitch done ✓"); snapGo(1, true); } else aimAt(which === "windup" ? "mitt" : "windup");
+}
+function snapUndo() {  // undo rebuilds the pitches: go back to the one it changed
+  const i = realPitches().indexOf(snapPitch), before = realPitches().map(p => JSON.stringify(p));
+  undo();
+  const ps = realPitches(), changed = ps.findIndex((p, k) => JSON.stringify(p) !== before[k]);
+  if (ps.length) openPitch(ps[changed >= 0 ? changed : Math.min(i, ps.length - 1)]); else closeSnap();
+}
+function drawSnap() {
+  if (!snapOpen || !snapPitch) return;
+  const ps = realPitches(), p = snapPitch, f = fps(), ok = s => `<span class="ok">${s}</span>`;
+  const at = which => which === "windup" ? p.windup : p.snapped ? p.t : null;
+  const off = at(aim) == null ? "" : (n => n ? ` · ${n > 0 ? "+" : ""}${n} f from the one set` : " · " + ok("the one set ✓"))(frameNo - Math.round(at(aim) * f));
+  $("screenTag").innerHTML = `<b>Pitch ${ps.indexOf(p) + 1} of ${ps.length}</b> · ${tc2(frameNo / f)}${off}<br>${aim === "windup" ? "Find the <b>windup start</b>: hands separating or front leg starting up" : "Find the <b>ball in the mitt or on the bat</b>"}, then Enter`
+    + (seg && !seg.ready ? `<br><span style="opacity:.75">getting exact frames${usesStream(clip) ? " from YouTube" : ""}…</span>` : "");
+  $("windupVal").textContent = p.windup != null ? `${tc2(p.windup)} ✓` : ""; $("mittVal").textContent = p.snapped ? `${tc2(p.t)} ✓` : "";
+  $("setWindup").classList.toggle("on", aim === "windup"); $("setMitt").classList.toggle("on", aim === "mitt");
+  $("snapProgress").textContent = `${ps.filter(snapDone).length} of ${ps.length} done`;
+}
+function tc2(t) { const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; }
+$("snapBtn").onclick = toggleSnap; $("snapClose").onclick = toggleSnap;
+$("ffBack").onclick = () => stepFrame(-1); $("ffFwd").onclick = () => stepFrame(1);
+$("setWindup").onclick = () => setMoment("windup"); $("setMitt").onclick = () => setMoment("mitt");
+$("snapPrev").onclick = () => snapGo(-1); $("snapNext").onclick = () => snapGo(1); $("snapNextTodo").onclick = () => snapGo(1, true);
 
 // ---- controls ----
 function markRate(rate) { document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", +x.dataset.rate === rate)); }
@@ -591,8 +846,10 @@ function setRate(rate) {
   video.playbackRate = rate; localStorage.setItem("label.rate", rate); markRate(rate);
 }
 $("markPitch").onclick = () => markPitch("pitch"); $("markWarmup").onclick = () => markPitch("warmup");
-$("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = undo;
-$("markStart").onclick = newPlay; $("fixStart").onclick = startHere; $("markEnd").onclick = endHere; $("next").onclick = next; $("compare").onclick = toggleCompare; $("del").onclick = del;
+$("delPitch").onclick = deletePitch; $("acceptProp").onclick = acceptProposal; $("undo").onclick = () => snapOpen ? snapUndo() : undo();
+$("markStart").onclick = newPlay; $("fixStart").onclick = startHere; $("markEnd").onclick = endHere; $("next").onclick = next; $("compare").onclick = toggleCompare;
+$("run").onchange = e => { localStorage.setItem("label.run", e.target.value); e.target.blur(); pickRun(); render(); };
+ $("del").onclick = del;
 $("complete").onchange = e => { snapshot(); truth.complete = e.target.checked; e.target.blur(); touch(); };
 $("pitchesComplete").onchange = e => { snapshot(); truth.pitchesComplete = e.target.checked; e.target.blur(); touch(); };
 document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => kind(b.dataset.kind));
@@ -604,15 +861,23 @@ $("timeline").onclick = e => {
   if (isFinite(video.duration)) video.currentTime = video.duration * (e.clientX - r.left) / r.width;
 };
 let lastPosSave = 0;
+function showTime(t) {
+  $("now").textContent = tc(t);
+  if (isFinite(video.duration)) $("head").style.left = (100 * t / video.duration) + "%";
+}
 function onTime() {
-  $("now").textContent = tc(video.currentTime);
-  if (isFinite(video.duration)) $("head").style.left = (100 * video.currentTime / video.duration) + "%";
+  if (snapOpen) {
+    if (!inSeg() && !video.paused) { frameNo = Math.floor(video.currentTime * fps() + 1e-3); drawSnap(); showTime(frameNo / fps()); }
+    return;
+  }
+  showTime(video.currentTime);
   if (clip && Date.now() - lastPosSave > 2000) { localStorage.setItem("label.pos." + clip.name, video.currentTime); lastPosSave = Date.now(); }
 }
 videoEl.ontimeupdate = onTime;
+videoEl.addEventListener("loadedmetadata", () => { if (videoEl.videoWidth) document.documentElement.style.setProperty("--ar", (videoEl.videoWidth / videoEl.videoHeight).toFixed(4)); });
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" && e.target.type === "text" || e.target.tagName === "SELECT") return;
-  if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); } return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) { if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); snapOpen ? snapUndo() : undo(); } return; }
   const k = e.key, frame = 1 / ((clip && clip.fps) || 30);
   const keys = {
     " ": () => video.paused ? video.play() : video.pause(),
@@ -623,9 +888,17 @@ document.addEventListener("keydown", e => {
     p: () => markPitch("pitch"), w: () => markPitch("warmup"), x: deletePitch, a: acceptProposal,
     n: () => jumpProposal(e.shiftKey ? -1 : 1), m: jumpMissed, z: undo,
     s: newPlay, b: startHere, e: endHere, Enter: next, c: toggleCompare, j: () => step(-1), k: () => step(1), Backspace: del, Delete: del,
+    f: toggleSnap,
     ...Object.fromEntries(Object.entries(KINDS).filter(([k]) => k !== "live").map(([k, v]) => [v.key, () => kind(k)])),
   };
-  const f = keys[k.length === 1 ? k.toLowerCase() : k];
+  const by = e.shiftKey ? 10 : 1;
+  const snapKeys = {
+    ArrowLeft: () => stepFrame(-by), ArrowRight: () => stepFrame(by), ",": () => stepFrame(-1), ".": () => stepFrame(1),
+    " ": snapPlay, 1: () => setMoment("windup"), 2: () => setMoment("mitt"), Enter: () => setMoment(aim),
+    "[": () => snapGo(-1), "]": () => snapGo(1), "\\": () => snapGo(1, true), z: snapUndo, c: toggleCompare, f: closeSnap, Escape: closeSnap,
+  };
+  if (e.repeat && !["ArrowLeft", "ArrowRight", ",", "."].includes(k) && snapOpen) return e.preventDefault();
+  const f = (snapOpen ? snapKeys : keys)[k.length === 1 ? k.toLowerCase() : k];
   if (f) { e.preventDefault(); e.stopPropagation(); f(); }
 }, true);  // capture: before the video's own keyboard shortcuts
 loadClips().catch(err => { $("summary").innerHTML = `<span class="warn">Can't reach the labeller (${err.message}). Start it with Tools/Bench/Label.command.</span>`; });
