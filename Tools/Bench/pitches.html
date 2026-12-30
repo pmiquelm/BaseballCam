@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- The bar behind an iPhone's clock takes these colours, and the page's own background: keep them equal to --bg. -->
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f6f3">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121212">
 <title>Pitch detection results</title>
 <style>
   .viz-root {
@@ -29,6 +33,8 @@
     --good: #0aac23; --good-text: #3fb950; --critical: #eb6263; --neutral: #383838;
   }
   * { box-sizing: border-box; }
+  html, body { background: #f6f6f3; }
+  @media (prefers-color-scheme: dark) { html, body { background: #121212; } }
   body { margin: 0; }
   .viz-root { min-height: 100vh; background: var(--bg); color: var(--text-primary);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; padding: 20px 28px 60px; }
@@ -47,7 +53,7 @@
   .tile .name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
   .tile .hero { font-size: 32px; font-weight: 600; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
-  .tile .sub { color: var(--text-secondary); font-size: 12px; }
+  .tile .sub { color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
   .tile.nodata .hero { color: var(--text-secondary); font-size: 18px; font-weight: 500; }
   .goal { font-size: 12px; font-weight: 600; }
   .goal.met { color: var(--good-text); }
