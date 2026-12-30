@@ -770,6 +770,8 @@ def record(a):
     changed = [l for l in git("status", "--porcelain", "--", here).splitlines() if l.endswith(".py")]
     common = {"run": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
               "dirty": bool(changed), "note": a.record, "marks": history.marks()[1]}
+    if a.clips:
+        common["partial"] = True  # only some clips, so the results page leaves it out of the comparison over time
     names = []
     for name in a.clips or clips():
         try:

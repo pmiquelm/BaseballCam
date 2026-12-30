@@ -150,7 +150,8 @@ const PUBLISHED = window.PITCH_RESULTS || null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const pct = x => x == null ? "–" : Math.round(100 * x) + "%";
-let history = [], results = [], clipInfo = {}, runs = [], exactClips = new Set();
+let history = [], results = [], clipInfo = {}, runs = [], exactClips = new Set(), marked = [], shared = [];
+const names = l => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1];
 
 // The history as scored within the chosen window. A run holds several windows ("at"), an older one only its own.
 function windowsOf(run) {
@@ -225,7 +226,10 @@ function render() {
   const rows = runRows(run, set);
   CRITERIA = ALL.filter(c => results.some(r => r.run === run && r.criterion === c.key));
   const first = results.find(r => r.run === run);
-  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · scored within ±${first.match} s` : "";
+  // A clip marked after a run was made has no detections there: it isn't counted, rather than counted as missed.
+  const has = new Set(results.filter(r => r.run === run).map(r => r.clip)), lacks = marked.filter(c => !has.has(c));
+  const only = first && lacks.length ? ` · <b>covers ${has.size} of the ${marked.length} marked clips</b>: ${esc(names(lacks))} ${lacks.length > 1 ? "aren't" : "isn't"} in this run and ${lacks.length > 1 ? "don't" : "doesn't"} count as missed` : "";
+  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · scored within ±${first.match} s${only}` : "";
   if (!rows.length) { $("content").innerHTML = `<div class="panel empty">No results for these clips in this run.</div>`; return; }
   let html = "";
 
@@ -285,16 +289,17 @@ function render() {
   html += `</tbody></table></div>`;
 
   // Over time
-  html += `<h2>Over time</h2><div class="controls" style="margin-top:4px"><label>Clip <select id="trendClip"><option value="">all clips (${setName(set)})</option>${
-    [...new Set(results.map(r => r.clip))].map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
+  html += `<h2>Over time</h2><div class="controls" style="margin-top:4px"><label>Clip <select id="trendClip"><option value="">shared clips (${setName(set)})</option>${
+    marked.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
     <span class="muted small">One point per recorded run scored within ±${$("win").value} s, oldest on the left. Hover or tap for values.</span></div>
+    <div class="muted small">Runs are compared only on the ${shared.length} clips they all share: ${esc(names(shared))}. So these numbers can differ from the ones above. Pick a clip to see only that one.</div>
     <div class="panel"><div class="charts">
       <div class="chart" id="chFound"><h3>Pitches found</h3></div>
       <div class="chart" id="chFalse"><h3>False triggers per 10 minutes</h3></div>
     </div><div class="legend">${ALL.filter(c => results.some(r => r.criterion === c.key)).map(c => `<span><i class="swatch" style="background:${c.color}"></i>${c.name}</span>`).join("")}<span>· dashed line: ${pct(GOAL)} goal</span></div></div>`;
 
   // Runs table (the table view of the trend)
-  html += `<h2>Runs</h2><div class="panel tablewrap" id="runsTable"></div>`;
+  html += `<h2>Runs</h2><div class="muted small" id="runsNote"></div><div class="panel tablewrap" id="runsTable"></div>`;
   $("content").innerHTML = html;
   const prev = sessionStorage.getItem("trendClip") || "";
   if ([...$("trendClip").options].some(o => o.value === prev)) $("trendClip").value = prev;
@@ -304,8 +309,9 @@ function render() {
 
 function trendData() {
   const set = $("set").value, clip = $("trendClip").value;
-  return runs.map(run => {
-    const rows = results.filter(r => r.run === run && (clip ? r.clip === clip : inSet(r, set))).map(r => pick(r, set));
+  const has = r => clip ? r.clip === clip : !r.partial && shared.includes(r.clip);
+  return runs.filter(run => results.some(r => r.run === run && has(r))).map(run => {
+    const rows = results.filter(r => r.run === run && has(r) && (clip || inSet(r, set))).map(r => pick(r, set));
     const first = results.find(r => r.run === run);
     const out = { run, note: first.note, commit: first.commit, match: first.match };
     for (const c of CRITERIA) out[c.key] = sum(rows.filter(r => r.criterion === c.key));
@@ -327,6 +333,9 @@ function trends() {
     }).join("")}</tr>`;
   }
   $("runsTable").innerHTML = t + `</tbody></table>`;
+  const out = runs.length - data.length, clip = $("trendClip").value;
+  $("runsNote").textContent = clip ? `Only ${clip}.${out ? ` ${out} run${out > 1 ? "s don't" : " doesn't"} have it.` : ""}`
+    : `Only the ${shared.length} shared clips (${setName($("set").value)}).${out ? ` ${out} run${out > 1 ? "s that cover" : " that covers"} only some clips ${out > 1 ? "are" : "is"} left out.` : ""}`;
 }
 
 function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); }
@@ -408,6 +417,10 @@ async function load() {
   const newest = {};
   for (const x of history) if (x.exact != null && !(newest[x.clip]?.run > x.run)) newest[x.clip] = x;
   exactClips = new Set(Object.values(newest).filter(x => x.exactAt || x.exact >= x.marked / 2).map(x => x.clip));
+  marked = [...new Set(history.map(x => x.clip))];
+  const full = [...new Set(history.filter(x => !x.partial).map(x => x.run))];
+  const pairs = new Set(history.map(x => x.run + " " + x.clip));
+  shared = marked.filter(c => full.every(run => pairs.has(run + " " + c)));
   const allExact = !!now && now.exact === now.pitches;   // then "exact marks only" is every clip
   if (allExact) $("exactOnly").remove();
   if (!all.length) {
