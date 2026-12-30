@@ -107,7 +107,6 @@ CRITERIA = ("delivery", "ball", "pop", "sound", "vision", "radar", "combined")
 WINDOWS = (0.25, 0.5, 2.0)  # s: --record scores within each
 FUSED_MIN = 0.5      # fused: lowest score kept (0 = as likely as not on the tuning clips' own candidates)
 SOLO_MIN = {"delivery": 0.0, "ball": 0.0, "pop": 0.0}
-SOLO_GAP = 4.0       # s: the gap between pitches for ball or pop alone, which hear and see throws in between too
 _signals = {}        # clip -> its learned signals
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pitch_results.jsonl")
 
@@ -472,7 +471,7 @@ def learned(name, src, use):
         out.append(d)
     kept = []
     for d in sorted(out, key=lambda d: -d["_s"]):
-        if all(abs(d["t"] - k["t"]) >= (SOLO_GAP if use in (("ball",), ("pop",)) else SCORED_GAP) for k in kept):
+        if all(abs(d["t"] - k["t"]) >= SCORED_GAP for k in kept):
             kept.append(d)
     for d in kept:
         del d["_s"]

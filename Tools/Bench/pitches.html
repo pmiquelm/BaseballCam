@@ -362,7 +362,7 @@ async function load() {
     const f = history.find(x => x.run === run);
     return `<option value="${esc(run)}">${esc(run.replace("T", " ").slice(0, 16))} · ${esc(f.note)}</option>`;
   }).join("");
-  $("set").value = sessionStorage.getItem("set") || "all";
+  $("set").value = sessionStorage.getItem("set") || (exactClips.size ? "exact" : "all");
   // Keep the window when the run has it, else take the run's own.
   const pickWindow = want => {
     const have = windowsOf($("run").value), w = have.includes(want) ? want : have.includes(0.5) ? 0.5 : have[0];
