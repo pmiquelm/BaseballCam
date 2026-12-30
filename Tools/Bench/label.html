@@ -677,7 +677,7 @@ function isPlausible(t) { return !plausible || plausible.some(([a, b]) => t >= a
 function drawTimeline() {
   const tl = $("timeline"), d = video.duration;
   tl.classList.toggle("compare", compare); document.body.classList.toggle("cmp", compare);
-  tl.querySelectorAll(".seg, .tick, .auto, .windup, .divider, .nodata").forEach(e => e.remove());
+  tl.querySelectorAll(".seg, .tick, .auto, .windup, .plaus, .divider, .nodata").forEach(e => e.remove());
   if (!isFinite(d) || !truth) return;
   const add = (cls, t, extraStyle) => { const s = document.createElement("div"); s.className = cls; s.style.left = (100 * t / d) + "%"; if (extraStyle) Object.assign(s.style, extraStyle); tl.appendChild(s); };
   truth.plays.forEach((p, i) => {
