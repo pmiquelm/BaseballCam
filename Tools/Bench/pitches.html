@@ -82,12 +82,16 @@
   .empty { padding: 30px; text-align: center; color: var(--text-secondary); }
   code { font-size: 12px; }
   .what { min-width: 200px; }
+  .options .base td { font-weight: 600; background: var(--neutral); }
+  .options tbody th { padding-top: 14px; }
+  .options td.num { white-space: nowrap; }
   @media (max-width: 600px) {
     .viz-root { padding: 14px 12px 40px; }
     .panel { padding: 12px; }
     .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .tile .hero { font-size: 26px; }
     .tile.nodata .hero { font-size: 16px; }
+    .options th, .options td { padding: 6px 5px; }
     select { font-size: 16px; }  /* smaller, and iPhones zoom in when it's tapped */
   }
 </style>
@@ -124,6 +128,18 @@ const ALL = [
   { key: "vision",   name: "Mound motion", color: "var(--series-2)", what: "Movement around the mound" },
   { key: "radar",    name: "Radar",    color: "var(--series-3)", what: "Pocket Radar pitch readings" },
   { key: "combined", name: "Combined", color: "var(--series-4)", what: "What the detector proposes, all signals together" },
+];
+// The options of ideas.py, in one table of their own ("opt:" + name in the history); `needs` is what a live version would take.
+const OPTIONS = [
+  { group: "One signal alone", rows: [
+    ["delivery", "Delivery"], ["opt:@follow", "Delivery, following the camera"], ["opt:@fine", "Delivery, 30 poses a second"],
+    ["ball", "Ball"], ["opt:@ball-follow", "Ball, following the camera"], ["opt:@ball2", "Ball, finder for grainy video"], ["pop", "Pop"], ["opt:@plate", "Plate: batter, catcher, umpire"]] },
+  { group: "All signals together", rows: [
+    ["opt:before", "Before the learned signals"], ["combined", "Combined"]] },
+  { group: "Combined, plus one idea", rows: [
+    ["opt:follow", "+ following the camera"], ["opt:fine", "+ 30 poses a second"], ["opt:ball2", "+ ball finder for grainy video"],
+    ["opt:plate", "+ plate"], ["opt:learn", "+ learning from the whole clip"], ["opt:live", "+ learning, looking only back"],
+    ["opt:rhythm", "+ rhythm of the game"]] },
 ];
 let CRITERIA = ALL;   // the ones the chosen run has
 const GOAL = 0.95;
@@ -170,8 +186,36 @@ function sum(rows) {  // one criterion over some clips
            med: meds.length ? meds[meds.length >> 1] : null, late, early };
 }
 
+// "Exact marks only": newer runs keep a score against just those marks, so a clip with some of them counts for those.
+function pick(r, set) {
+  const e = set === "exact" && r.exactAt && r.exactAt[r.match];
+  return e ? { ...r, ...e, marked: r.exact } : r;
+}
 function runRows(run, set) {
-  return results.filter(r => r.run === run && inSet(r, set));
+  return results.filter(r => r.run === run && inSet(r, set)).map(r => pick(r, set));
+}
+
+function optionTable(run, set) {
+  const have = new Set(results.filter(r => r.run === run).map(r => r.criterion));
+  if (![...have].some(k => k.startsWith("opt:"))) return "";
+  const rows = runRows(run, set), known = new Set(OPTIONS.flatMap(g => g.rows.map(r => r[0])));
+  const rest = [...have].filter(k => k.startsWith("opt:") && !known.has(k)).map(k => [k, "+ " + k.slice(4).split("+").map(o => ({
+    follow: "following", fine: "30 poses", ball2: "ball finder", learn: "learning", live: "learning back" })[o] || o).join(", ")]);
+  const base = sum(rows.filter(r => r.criterion === "combined"));
+  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. A difference of one or two pitches from Combined is noise.</div>
+    <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th></tr></thead><tbody>`;
+  for (const g of [...OPTIONS, { group: "Combined, plus several ideas", rows: rest }]) {
+    const mine = g.rows.filter(([k]) => have.has(k));
+    if (mine.length) t += `<tr><th colspan="4">${g.group}</th></tr>`;
+    for (const [k, name] of mine) {
+      const s = sum(rows.filter(r => r.criterion === k));
+      const diff = s && base && k !== "combined" && g.group.startsWith("Combined") ? s.found - base.found : 0;
+      t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${esc(name)}</td>` + (s
+        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td></tr>`
+        : `<td class="num muted" colspan="3">no data</td></tr>`);
+    }
+  }
+  return t + `</tbody></table></div>`;
 }
 
 function render() {
@@ -217,6 +261,8 @@ function render() {
   }
   html += `</tbody></table></div>`;
 
+  html += optionTable(run, set);
+
   // Per video
   const clips = [...new Set(rows.map(r => r.clip))];
   html += `<h2>Per video</h2><div class="muted small">${PUBLISHED ? "Click a clip to watch it on YouTube, from where the clip starts." : "Click a clip to open it in the labeller with the detector shown."} Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
@@ -257,7 +303,7 @@ function render() {
 function trendData() {
   const set = $("set").value, clip = $("trendClip").value;
   return runs.map(run => {
-    const rows = results.filter(r => r.run === run && (clip ? r.clip === clip : inSet(r, set)));
+    const rows = results.filter(r => r.run === run && (clip ? r.clip === clip : inSet(r, set))).map(r => pick(r, set));
     const first = results.find(r => r.run === run);
     const out = { run, note: first.note, commit: first.commit, match: first.match };
     for (const c of CRITERIA) out[c.key] = sum(rows.filter(r => r.criterion === c.key));
@@ -353,7 +399,7 @@ async function load() {
   const all = [...new Set(history.map(x => x.run))].sort();
   const newest = {};
   for (const x of history) if (x.exact != null && !(newest[x.clip]?.run > x.run)) newest[x.clip] = x;
-  exactClips = new Set(Object.values(newest).filter(x => x.exact >= x.marked / 2).map(x => x.clip));
+  exactClips = new Set(Object.values(newest).filter(x => x.exactAt || x.exact >= x.marked / 2).map(x => x.clip));
   if (!all.length) {
     $("content").innerHTML = `<div class="panel empty">No results yet. Run <code>python3 Tools/Bench/pitches.py --record "what changed"</code>.</div>`;
     return;

@@ -1,4 +1,5 @@
 import CoreImage
+import AVFoundation
 import Foundation
 import Vision
 
@@ -31,6 +32,9 @@ enum PitchScan {
         var poseOnCPU = false      // Vision's pose network on the CPU instead of the GPU
         var start: Double = 0      // seconds into the clip
         var length: Double?        // seconds to scan; nil = to the end
+        var wide = false           // the second scan: follow the camera when it moves (o), bodies at the
+                                   // plate (q), and ball candidates against each pixel's own noise (c)
+        var plateRate = 10.0       // wide: plate pose requests a second
     }
 
     // MARK: regions
@@ -77,6 +81,44 @@ enum PitchScan {
         return Regions(mound: mound, plate: plate, corridor: corridor, pitcherHeight: Double(p.height))
     }
 
+    /// How far the camera has moved over time, as a shift of the regions: [(from second, dx, dy)]. Measured from the picture
+    /// itself (every 2 s against the first one), not from the pitcher, whose label jumps to an umpire when he is hidden.
+    /// The regions come from where people stand most of the clip, so a shift is counted from the camera's usual place.
+    /// Only for saved files; a stream isn't followed.
+    static func cameraShifts(_ url: URL, start: Double, length: Double?, pitcherHeight h: Double) async -> [(t: Double, dx: Double, dy: Double)] {
+        guard url.isFileURL, url.fragment == nil else { return [] }
+        let asset = AVURLAsset(url: url)
+        guard let duration = try? await asset.load(.duration) else { return [] }
+        let end = min(duration.seconds, start + (length ?? .infinity))
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.maximumSize = CGSize(width: 640, height: 640)
+        gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        var first: Outline?, seen: [(t: Double, x: Double, y: Double)] = []
+        for t in stride(from: start, to: end, by: 2) {
+            autoreleasepool {
+                guard let img = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil),
+                      let now = Outline(img) else { return }
+                guard let ref = first else { first = now; seen.append((t, 0, 0)); return }
+                if let m = ref.moved(to: now) { seen.append((t, m.0, m.1)) }
+            }
+        }
+        guard seen.count > 10 else { return [] }
+        func med(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+        let x0 = med(seen.map(\.x)), y0 = med(seen.map(\.y))
+        var out: [(t: Double, dx: Double, dy: Double)] = [], now = (0.0, 0.0)
+        for i in seen.indices {   // the median of three, so one bad match doesn't count
+            let near = seen[max(0, i - 1)...min(seen.count - 1, i + 1)]
+            let dx = med(near.map(\.x)) - x0, dy = med(near.map(\.y)) - y0
+            guard abs(dx) < 0.3, abs(dy) < 0.3, hypot(dx * 16 / 9, dy) < 6 * h else { continue }
+            guard hypot((dx - now.0) * 16 / 9, dy - now.1) > h / 6 else { continue }
+            now = (dx, dy)
+            out.append((seen[i].t, dx, dy))
+        }
+        return out
+    }
+
     // MARK: scan
 
     static func run(video url: URL, analysis: URL, out: URL, options: Options, progress: (Double) -> Void) async throws {
@@ -99,14 +141,23 @@ enum PitchScan {
         // Half of the ball's area at the mound, where it is smallest: smaller specks are noise and edges.
         let ballMinArea = max(2, Int(0.5 * .pi / 4 * pow(pitcherPx / 25, 2)))
 
+        var moves = options.wide
+            ? await cameraShifts(url, start: options.start, length: options.length, pitcherHeight: regions.pitcherHeight) : []
+        var shift = (dx: 0.0, dy: 0.0)
+        for m in moves { FileHandle.standardError.write("camera moved at \(m.t) s: \(round3(m.dx)), \(round3(m.dy))\n".data(using: .utf8)!) }
+        let plateEvery = max(1, Int((source.fps / max(0.1, options.plateRate)).rounded()))
+
         let header: [String: Any] = [
-            "pitchscan": 1, "video": url.absoluteString, "fps": source.fps, "size": [size.width, size.height],
+            "pitchscan": options.wide ? 2 : 1, "video": url.absoluteString, "fps": source.fps, "size": [size.width, size.height],
             "regions": ["mound": rect(regions.mound), "plate": rect(regions.plate), "corridor": rect(regions.corridor)],
             "pitcherHeight": regions.pitcherHeight, "corridorScale": corridor.scale, "ballMinArea": ballMinArea, "ballMaxArea": ballMaxArea,
             "fields": ["m": "mound motion: [mean, centroid x, centroid y, top-half mean, bottom-half mean], x/y in the frame",
                        "p": "plate motion: [mean, top-half mean, bottom-half mean]",
                        "b": "ball candidates in the corridor: [[x, y, area px, peak difference, elongation, score]], most ball-like first",
                        "j": "pitcher pose: 15 joints (BodyPose.jointNames) as x, y, confidence in the frame; absent = not run or nobody",
+                       "o": "wide scan: the regions are shifted by [dx, dy] in this frame, following the camera",
+                       "q": "wide scan: bodies in the plate region, each like j",
+                       "c": "wide scan: ball candidates like b, found against a 0.25 s background and each pixel's own noise; peak in tenths of the noise",
                        "g": "global change: most of the frame changed at once (camera shake, exposure)"],
         ]
         file.write(try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]))
@@ -134,6 +185,11 @@ enum PitchScan {
             guard let (t, image) = source.next() else { return false }
             frame += 1
             lap(0)
+            while let m = moves.first, t >= m.t {
+                moves.removeFirst()
+                shift = (m.dx, m.dy)
+                for g in [moundGrid, plateGrid, corridor] { g.shift(m.dx, m.dy, frame: size) }
+            }
             moundGrid.read(image, ctx)
             plateGrid.read(image, ctx)
             corridor.read(image, ctx)
@@ -143,10 +199,21 @@ enum PitchScan {
             if let p = plateGrid.motion() { o["p"] = [p[0], p[3], p[4]].map(round3) }
             let (blobs, global) = corridor.blobs(minArea: ballMinArea, maxArea: ballMaxArea)
             if global { o["g"] = 1 }
+            if options.wide {
+                if shift.dx != 0 || shift.dy != 0 { o["o"] = [round3(shift.dx), round3(shift.dy)] }
+                let quiet = corridor.quietBlobs(fps: source.fps, minArea: ballMinArea, maxArea: ballMaxArea)
+                if !quiet.isEmpty { o["c"] = quiet.map { b in b.map(round3) } }
+            }
             if !blobs.isEmpty { o["b"] = blobs.map { b in b.map(round3) } }
             lap(2)
-            if frame % poseEvery == 0, let j = pitcherPose(image, region: regions.mound, frame: size, request: pose) {
+            if frame % poseEvery == 0, let j = pitcherPose(image, region: moundGrid.region, frame: size, request: pose) {
                 o["j"] = j.map(round3)
+            }
+            if options.wide, frame % plateEvery == 0 {
+                let q = bodies(image, region: plateGrid.region, frame: size, request: pose).filter { b in
+                    stride(from: 2, to: b.count, by: 3).filter { b[$0] > 0.2 }.count >= 6
+                }
+                if !q.isEmpty { o["q"] = q.map { $0.map(round3) } }
             }
             lap(3)
             if let at = options.debugFrameAt, t >= at {
@@ -169,11 +236,25 @@ enum PitchScan {
     /// The pitcher's 15 joints in the frame (top-left, normalised) with confidence, from the body nearest the
     /// mound box's centre; nil if Vision sees nobody.
     private static func pitcherPose(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [Double]? {
+        let cx = Double(region.midX), cy = Double(region.midY)
+        return bodies(image, region: region, frame: frame, request: request).min { a, b in
+            func d(_ j: [Double]) -> Double {
+                let seen = stride(from: 0, to: j.count, by: 3).filter { j[$0] >= 0 }
+                guard !seen.isEmpty else { return 9 }
+                let x = seen.map { j[$0] }.reduce(0, +) / Double(seen.count), y = seen.map { j[$0 + 1] }.reduce(0, +) / Double(seen.count)
+                return hypot(x - cx, y - cy)
+            }
+            return d(a) < d(b)
+        }
+    }
+
+    /// Every body Vision sees in a region: 15 joints in the frame (top-left, normalised) with confidence.
+    private static func bodies(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [[Double]] {
         let ci = CGRect(x: region.minX * frame.width, y: (1 - region.maxY) * frame.height,
                         width: region.width * frame.width, height: region.height * frame.height).integral
         let crop = image.cropped(to: ci).transformed(by: CGAffineTransform(translationX: -ci.minX, y: -ci.minY))
         let handler = VNImageRequestHandler(ciImage: crop, orientation: .up, options: [:])
-        guard (try? handler.perform([request])) != nil, let results = request.results, !results.isEmpty else { return nil }
+        guard (try? handler.perform([request])) != nil, let results = request.results else { return [] }
         let names: [VNHumanBodyPoseObservation.JointName] = [.nose, .neck, .rightShoulder, .rightElbow, .rightWrist,
             .leftShoulder, .leftElbow, .leftWrist, .root, .rightHip, .rightKnee, .rightAnkle, .leftHip, .leftKnee, .leftAnkle]
         func joints(_ o: VNHumanBodyPoseObservation) -> [Double] {
@@ -189,35 +270,113 @@ enum PitchScan {
             }
             return out
         }
-        let cx = Double(region.midX), cy = Double(region.midY)
-        let best = results.map(joints).min { a, b in
-            func d(_ j: [Double]) -> Double {
-                let seen = stride(from: 0, to: j.count, by: 3).filter { j[$0] >= 0 }
-                guard !seen.isEmpty else { return 9 }
-                let x = seen.map { j[$0] }.reduce(0, +) / Double(seen.count), y = seen.map { j[$0 + 1] }.reduce(0, +) / Double(seen.count)
-                return hypot(x - cx, y - cy)
-            }
-            return d(a) < d(b)
+        return results.map(joints)
+    }
+}
+
+/// The edges in a small copy of the frame, to measure how far the camera has turned since another one: patches all over the
+/// picture are looked for nearby, and the shift most of them agree on counts. People move, but they are few patches.
+private struct Outline {
+    let w: Int, h: Int, fine: [Int32]
+    let cw: Int, ch: Int, coarse: [Int32]
+
+    init?(_ image: CGImage) {
+        w = 640; h = 360; cw = 160; ch = 90
+        guard let a = Outline.edges(image, w, h), let b = Outline.edges(image, cw, ch) else { return nil }
+        fine = a; coarse = b
+    }
+
+    static func edges(_ image: CGImage, _ w: Int, _ h: Int) -> [Int32]? {
+        var px = [UInt8](repeating: 0, count: w * h)
+        let ok = px.withUnsafeMutableBytes { p -> Bool in
+            guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.interpolationQuality = .medium
+            c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
         }
-        return best
+        guard ok else { return nil }
+        var out = [Int32](repeating: 0, count: w * h)
+        for y in 1..<(h - 1) {
+            for x in 1..<(w - 1) {
+                let i = y * w + x
+                out[i] = Int32(min(80, abs(Int(px[i + 1]) - Int(px[i - 1])) + abs(Int(px[i + w]) - Int(px[i - w]))))
+            }
+        }
+        return out
+    }
+
+    /// The best place for a patch near (gx, gy) shifts away, with its cost as a share of the usual cost there.
+    private static func find(_ a: [Int32], _ b: [Int32], _ w: Int, _ h: Int, x: Int, y: Int, bw: Int, bh: Int,
+                             gx: Int, gy: Int, rx: Int, ry: Int) -> (dx: Int, dy: Int, share: Double)? {
+        var best = Int.max, bx = 0, by = 0, total = 0, count = 0
+        a.withUnsafeBufferPointer { a in b.withUnsafeBufferPointer { b in
+            for dy in (gy - ry)...(gy + ry) where y + dy >= 0 && y + dy + bh <= h {
+                for dx in (gx - rx)...(gx + rx) where x + dx >= 0 && x + dx + bw <= w {
+                    var c = 0
+                    for j in 0..<bh {
+                        let p = (y + j) * w + x, q = (y + dy + j) * w + x + dx
+                        for i in 0..<bw { c += Int(abs(a[p + i] - b[q + i])) }
+                    }
+                    total += c; count += 1
+                    if c < best { best = c; bx = dx; by = dy }
+                }
+            }
+        } }
+        guard count > 0, total > 0 else { return nil }
+        return (bx, by, Double(best) / (Double(total) / Double(count)))
+    }
+
+    /// (dx, dy) in the frame, y down: where this picture's things are in the other one. nil if the patches don't agree.
+    func moved(to o: Outline) -> (Double, Double)? {
+        var got: [(Int, Int)] = []
+        for y in stride(from: 4, to: ch - 20, by: 14) {
+            for x in stride(from: 4, to: cw - 28, by: 25) {
+                var energy = 0
+                for j in 0..<16 { for i in 0..<24 { energy += Int(coarse[(y + j) * cw + x + i]) } }
+                guard energy > 24 * 16 * 6,
+                      let a = Outline.find(coarse, o.coarse, cw, ch, x: x, y: y, bw: 24, bh: 16, gx: 0, gy: 0, rx: 24, ry: 10),
+                      a.share < 0.7,
+                      let b = Outline.find(fine, o.fine, w, h, x: x * 4, y: y * 4, bw: 96, bh: 64, gx: a.dx * 4, gy: a.dy * 4, rx: 4, ry: 4)
+                else { continue }
+                got.append((b.dx, b.dy))
+            }
+        }
+        guard got.count >= 5 else { return nil }
+        let votes = got.map { g in got.filter { abs($0.0 - g.0) <= 3 && abs($0.1 - g.1) <= 3 } }
+        let most = votes.max { $0.count < $1.count }!
+        guard most.count * 5 >= got.count * 2, most.count >= 4 else { return nil }
+        return (Double(most.map { $0.0 }.reduce(0, +)) / Double(most.count * w), Double(most.map { $0.1 }.reduce(0, +)) / Double(most.count * h))
     }
 }
 
 /// A region of the frame read as 8-bit grey, with the last three frames kept for differencing.
 private final class Gray {
-    let region: CGRect       // top-left normalised
-    let ciRect: CGRect       // in the CIImage (bottom-left origin, pixels)
+    private(set) var region: CGRect       // top-left normalised
+    private var ciRect: CGRect       // in the CIImage (bottom-left origin, pixels)
     let width: Int, height: Int
     let scale: CGFloat
     private var frames: [[UInt8]] = []
+    private let home: CGRect
+    private var still: [Float] = [], noise: [Float] = []   // quietBlobs: each pixel's background and usual change
 
     init(region: CGRect, frame: CGSize, maxWidth: CGFloat) {
         self.region = region
+        home = region
         ciRect = CGRect(x: region.minX * frame.width, y: (1 - region.maxY) * frame.height,
                         width: region.width * frame.width, height: region.height * frame.height).integral
         scale = min(1, maxWidth / max(1, ciRect.width))
         width = max(8, Int((ciRect.width * scale).rounded()))
         height = max(8, Int((ciRect.height * scale).rounded()))
+    }
+
+    /// Moves the region from its first place, by whole pixels and at the same size, and forgets the earlier frames.
+    func shift(_ dx: Double, _ dy: Double, frame: CGSize) {
+        let r = CGRect(x: min(max(0, home.minX + dx), 1 - home.width), y: min(max(0, home.minY + dy), 1 - home.height),
+                       width: home.width, height: home.height)
+        region = r
+        ciRect.origin = CGPoint(x: (r.minX * frame.width).rounded(), y: ((1 - r.maxY) * frame.height).rounded())
+        frames = []; still = []; noise = []
     }
 
     func read(_ image: CIImage, _ ctx: CIContext) {
@@ -284,6 +443,36 @@ private final class Gray {
         var moving = 0
         for v in thr..<256 { moving += hist[v] }
         if moving > n / 4 { return ([], true) }
+        return (label(diff, thr: thr, minArea: minArea, maxArea: maxArea, keep: 12), false)
+    }
+
+    /// Small blobs that differ from the pixel's background of the last 0.25 s by 5 times what it usually changes by (over
+    /// 4 s), so a grainy picture doesn't fill the list. Up to 24, most ball-like first.
+    func quietBlobs(fps: Double, minArea: Int, maxArea: Int) -> [[Double]] {
+        guard let c = frames.last else { return [] }
+        let n = width * height
+        if still.count != n { still = c.map { Float($0) }; noise = [Float](repeating: 4, count: n); return [] }
+        let fast = Float(min(1, 4 / fps)), slow = Float(min(1, 0.25 / fps))
+        var diff = [UInt8](repeating: 0, count: n)
+        var moving = 0
+        c.withUnsafeBufferPointer { c in still.withUnsafeMutableBufferPointer { s in noise.withUnsafeMutableBufferPointer { q in
+            diff.withUnsafeMutableBufferPointer { d in
+                for i in 0..<n {
+                    let v = Float(c[i]), e = abs(v - s[i])
+                    let z = min(255, 10 * e / max(1.5, q[i]))
+                    d[i] = e >= 8 ? UInt8(z) : 0
+                    if d[i] >= 50 { moving += 1 }
+                    s[i] += fast * (v - s[i])
+                    q[i] += slow * (min(e, 40) - q[i])
+                }
+            }
+        } } }
+        if moving > n / 4 { return [] }
+        return label(diff, thr: 50, minArea: minArea, maxArea: maxArea, keep: 24)
+    }
+
+    private func label(_ diff: [UInt8], thr: Int, minArea: Int, maxArea: Int, keep: Int) -> [[Double]] {
+        let n = width * height
         var seen = [Bool](repeating: false, count: n)
         var out: [(score: Double, b: [Double])] = []
         var stack: [Int] = []
@@ -322,7 +511,7 @@ private final class Gray {
             guard score > 0.1 else { continue }
             out.append((score, [fx, fy, Double(area), Double(peak), elongation, score]))
         }
-        return (out.sorted { $0.score > $1.score }.prefix(12).map { $0.b }, false)
+        return out.sorted { $0.score > $1.score }.prefix(keep).map { $0.b }
     }
 
     func writeDebug(to folder: URL, t: Double) throws {

@@ -108,7 +108,7 @@ WINDOWS = (0.25, 0.5, 2.0)  # s: --record scores within each
 FUSED_MIN = 0.5      # fused: lowest score kept (0 = as likely as not on the tuning clips' own candidates)
 SOLO_MIN = {"delivery": 0.0, "ball": 0.0, "pop": 0.0}
 _signals = {}        # clip -> its learned signals
-HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pitch_results.jsonl")
+HISTORY = os.environ.get("PITCH_HISTORY") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "pitch_results.jsonl")
 
 
 def clips():
@@ -153,8 +153,10 @@ def envelope(name, src):
         for i in range(0, len(pcm) - step + 1, step):
             r = audioop.rms(pcm[i:i + step], 2)
             env.append(20 * log10(r + 1.0))
-    with open(cache, "wb") as f:
+    part = "%s.%d" % (cache, os.getpid())   # put in place whole: another process may be reading it
+    with open(part, "wb") as f:
         f.write(env.tobytes())
+    os.replace(part, cache)
     return env if len(env) else None
 
 
@@ -297,8 +299,10 @@ def mound_motion(name, src):
         mot.append(0.0 if prev is None else sum(abs(x - y) for x, y in zip(cur, prev)) / float(F))
         prev = cur
     os.makedirs(CACHE_DIR, exist_ok=True)
-    with open(cache, "wb") as f:
+    part = "%s.%d" % (cache, os.getpid())   # put in place whole: another process may be reading it
+    with open(part, "wb") as f:
         f.write(mot.tobytes())
+    os.replace(part, cache)
     return mot if len(mot) else None
 
 
@@ -624,6 +628,7 @@ def main():
     ap.add_argument("--record", metavar="NOTE",
                     help="score every labelled clip by each criterion and add it to the results history; "
                          "--signal is what counts as 'combined'")
+    ap.add_argument("--options", action="store_true", help="with --record: also every option of ideas.py")
     ap.add_argument("--match", type=float, default=MATCH,
                     help="scoring window in s (default %.1f, the labeller's rule)" % MATCH)
     ap.add_argument("--no-plausible", action="store_true", help="keep detections when no pitch is plausible")
@@ -704,55 +709,99 @@ def windup_error(real, det):
     return round(sorted(e)[len(e) // 2], 3) if e else None
 
 
+def exact_only(truth):
+    """The truth with only its exact marks to find. A loose one counts neither way, like a loose warm-up mark."""
+    return dict(truth, pitches=[p if p.get("snapped") else dict(p, kind="warmup") for p in truth["pitches"]])
+
+
+def in_windows(truth, det):
+    keep, at = MATCH, {}
+    for m in sorted(set(WINDOWS + (MATCH,))):
+        set_match(m)
+        at["%g" % m] = summary(truth, det)
+    set_match(keep)
+    return at
+
+
+def clip_rows(job):
+    """One clip's results: a row per criterion, or the row of one option of ideas.py (criterion "opt:<name>")."""
+    name, option, a, common = job
+    truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
+    src = a.source or ("files" if bench.video_path(name) else "stream")
+    if option:
+        import ideas
+        det = detect(name, "scored", src)[0] if option == "before" else ideas.detect(name, option, src)
+        have, dets = {"opt:" + option: det is not None}, {"opt:" + option: det or []}
+    else:
+        have, dets = available(name, src), by_criterion(name, a.signal, src, a.without)
+    env = envelope(name, src)
+    minutes = round(len(env) / FPS / 60.0, 2) if env else round(bench.clip(name).get("duration", 600) / 60.0, 2)
+    real = [p for p in truth["pitches"] if p.get("kind") != "warmup"]
+    exact = sum(1 for p in real if p.get("snapped"))
+    rows = []
+    for crit in dets if option else CRITERIA:
+        det = dets[crit]
+        row = dict(common, match=MATCH, source=src, clip=name, set="test" if name in a.holdout else "tune", criterion=crit,
+                   available=have[crit], marked=len(real), exact=exact, detected=len(det), minutes=minutes,
+                   times=[d["t"] for d in det], at=in_windows(truth, det))
+        if exact:
+            row["exactAt"] = in_windows(exact_only(truth), det)
+        row.update(row["at"]["%g" % MATCH])
+        if crit in ("delivery", "combined") or option:
+            row["windupMedian"] = windup_error(real, det)
+        rows.append(row)
+    return rows
+
+
 def record(a):
-    """Scores every labelled clip by each criterion and appends one line per clip and criterion to HISTORY.
+    """Scores every labelled clip by each criterion, and by every option of ideas.py if they are trained, and appends one
+    line per clip and criterion to HISTORY ($PITCH_HISTORY: another file; the held-out clips' scores then aren't printed).
     Each clip is read from its saved file when there is one, else streamed (unless --source says otherwise)."""
     import datetime
-    stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    import multiprocessing
     here = os.path.dirname(os.path.abspath(__file__))
     git = lambda *args: subprocess.run(["git", "-C", here] + list(args), stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL).stdout.decode().strip()
-    commit = git("rev-parse", "--short", "HEAD")
-    dirty = bool(git("status", "--porcelain", "--", os.path.abspath(__file__)))
-    rows = []
+    changed = [l for l in git("status", "--porcelain", "--", here).splitlines() if l.endswith(".py")]
+    common = {"run": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
+              "dirty": bool(changed), "note": a.record}
+    names = []
     for name in a.clips or clips():
         try:
-            truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
+            if json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8")).get("pitches"):
+                names.append(name)
         except (OSError, ValueError):
             continue
-        if not truth.get("pitches"):
-            continue
-        src = a.source or ("files" if bench.video_path(name) else "stream")
-        env = envelope(name, src)
-        minutes = round(len(env) / FPS / 60.0, 2) if env else round(bench.clip(name).get("duration", 600) / 60.0, 2)
-        have, dets = available(name, src), by_criterion(name, a.signal, src, a.without)
-        real = [p for p in truth["pitches"] if p.get("kind") != "warmup"]
-        exact = sum(1 for p in real if p.get("snapped"))
-        for crit in CRITERIA:
-            det = dets[crit]
-            main_window, at = MATCH, {}
-            for m in sorted(set(WINDOWS + (MATCH,))):
-                set_match(m)
-                at["%g" % m] = summary(truth, det)
-            set_match(main_window)
-            s = at["%g" % MATCH]
-            row = {
-                "run": stamp, "commit": commit, "dirty": dirty, "note": a.record, "match": MATCH, "source": src,
-                "clip": name, "set": "test" if name in a.holdout else "tune", "criterion": crit,
-                "available": have[crit], "marked": len(real), "exact": exact, "detected": len(det),
-                "minutes": minutes, "times": [d["t"] for d in det], "at": at}
-            row.update(s)
-            if crit in ("delivery", "combined"):
-                row["windupMedian"] = windup_error(real, det)
-            rows.append(row)
-            print("%-6s %-8s %3d/%-3d found, %s extra%s" % (
-                name, crit, s["found"], len(real), "-" if s["extra"] is None else s["extra"],
-                "" if have[crit] else " (no data)"))
+    options = [None]
+    try:
+        import ideas
+        if a.options and os.path.exists(ideas.MODELS):
+            options += ["before"] + [o for o in ideas.EVERY if o != "fused"]
+    except ImportError:
+        pass
+    pool = multiprocessing.Pool(max(1, min(6, (os.cpu_count() or 2) - 1)))
+    rows = [r for rs in pool.map(clip_rows, [(n, o, a, common) for n in names for o in options], 1) for r in rs]
+    pool.close()
     with open(HISTORY, "a", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, sort_keys=True) + "\n")
+    print("Exact marks within 0.25 and 0.5 s, all marks within 2 s: found/marked +false")
+    for kind in ("tune", "test"):
+        if kind == "test" and os.environ.get("PITCH_HISTORY"):
+            print("Held-out clips: scored, not shown (trial history)")
+            continue
+        print({"tune": "Tuning clips", "test": "Held-out clips"}[kind])
+        for crit in sorted(set(r["criterion"] for r in rows), key=lambda c: [r["criterion"] for r in rows].index(c)):
+            of = [r for r in rows if r["criterion"] == crit and r["set"] == kind and r["available"]]
+            cells = []
+            for w in WINDOWS:
+                k = "exactAt" if w < 1 else "at"
+                got = [(r[k]["%g" % w], r["exact"] if w < 1 else r["marked"]) for r in of if k in r]
+                cells.append("%3d/%-3d +%-3d" % (sum(g["found"] for g, _ in got), sum(m for _, m in got),
+                                                sum(g["extra"] or 0 for g, _ in got)))
+            print("  %-22s %s%s" % (crit, "  ".join(cells), "" if of else " (no data)"))
     print("Added %d results to %s (run %s). See them on the labeller's Pitch results page." % (
-        len(rows), os.path.relpath(HISTORY), stamp))
+        len(rows), os.path.relpath(HISTORY), common["run"]))
 
 
 if __name__ == "__main__":

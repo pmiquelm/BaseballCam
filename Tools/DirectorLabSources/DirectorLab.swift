@@ -18,6 +18,8 @@ USAGE
       Every frame at full rate: mound and plate motion, the pitcher's pose, and ball candidates
       between them. Writes pitchscan.jsonl for Tools/Bench/pitches.py. --debug-frame <sec> writes
       the corridor and its difference image at that time instead.
+      --wide also follows the camera when it moves (saved files), reads the bodies at the plate, 30 poses
+      a second, and finds the ball against each pixel's own noise (Tools/Bench/ideas.py).
   directorlab analyze <video.mov | recording-folder | YouTube link> [options]
       Runs Vision + the director over the video (10 analysed frames/s, like the app).
       Writes switches.json, analysis.jsonl and summary.txt.
@@ -517,6 +519,8 @@ func run() async throws {
         }
         let out = URL(fileURLWithPath: ((args.options["--out"] ?? ".") as NSString).expandingTildeInPath)
         var options = PitchScan.Options()
+        options.wide = args.flags.contains("--wide")
+        if options.wide { options.poseRate = 30 }
         if let r = try args.double("--pose-rate") { options.poseRate = r }
         options.debugFrameAt = try args.double("--debug-frame")
         options.poseOnCPU = args.options["--pose-on"] == "cpu"

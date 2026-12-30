@@ -82,30 +82,55 @@ def logit(model, x):
 
 # ---------------------------------------------------------------- the scan
 
-def scan_path(name):
-    """The newest directorlab pitchscan of a clip, or None."""
+def scan_path(name, kind="scan"):
+    """The newest directorlab pitchscan of a clip, or None. Any other kind reads the wide scan (SCAN_WIDE=1 scan.sh)."""
+    if kind != "scan":
+        p = os.path.join(bench.BENCH_DIR, "scan2", name, "pitchscan.jsonl")
+        return p if os.path.exists(p) else None
     runs = sorted(glob.glob(os.path.join(bench.BENCH_DIR, "runs", "*", name, "pitchscan.jsonl")), key=os.path.getmtime)
     return runs[-1] if runs else None
+
+
+def save(data, path):
+    """Written whole and then put in place: several processes may want the same cache at once."""
+    part = "%s.%d" % (path, os.getpid())
+    with open(part, "w") as f:
+        json.dump(data, f)
+    os.replace(part, path)
 
 
 CHANNELS = ("lift", "knee", "spread", "bend", "drop", "lean", "wristHi", "wristLo", "speed", "here",
             "motion", "top", "bottom")
 
 
+def steadier(poses):
+    """Each joint the median of itself and its neighbours in time, where all three are seen: single wild frames go."""
+    out = []
+    for i, (t, p) in enumerate(poses):
+        near = [q for u, q in poses[max(0, i - 1):i + 2] if abs(u - t) < 0.08]
+        if len(near) == 3:
+            p = [(median([q[k][0] for q in near]), median([q[k][1] for q in near]), a[2])
+                 if min(q[k][2] for q in near) > 0.2 else a for k, a in enumerate(p)]
+        out.append((t, p))
+    return out
+
+
 def median(v):
     return sorted(v)[len(v) // 2] if v else 0.0
 
 
-def tracks(name):
-    """{channel: values at GRID per second} of the pitcher from the pitch scan, sizes in body heights. Cached."""
-    path = scan_path(name)
+def tracks(name, kind="scan"):
+    """{channel: values at GRID per second} of the pitcher from the pitch scan, sizes in body heights. Cached.
+    kind: scan; or from the wide scan, which follows the pitcher when the camera moves, `follow` (10 poses a second, like
+    the first scan) or `fine` (every pose, about 30 a second, each joint the median of three)."""
+    path = scan_path(name, kind)
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-tracks%d.json" % (name, VERSION))
+    cache = os.path.join(CACHE, "%s-tracks%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
-    poses, mt, mv = [], [], []
+    poses, mt, mv, seen = [], [], [], 0
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
         asp = head["size"][0] / float(head["size"][1])
@@ -115,8 +140,12 @@ def tracks(name):
                 mt.append(d["t"])
                 mv.append((d["m"][0], d["m"][3], d["m"][4]))
             if d.get("j"):
-                j = d["j"]
-                poses.append((d["t"], [(j[3 * i] * asp, j[3 * i + 1], j[3 * i + 2]) for i in range(15)]))
+                j, (ox, oy) = d["j"], d.get("o", (0, 0))
+                seen += 1
+                if kind != "follow" or seen % 3 == 0:
+                    poses.append((d["t"], [((j[3 * i] - ox) * asp, j[3 * i + 1] - oy, j[3 * i + 2]) for i in range(15)]))
+    if kind == "fine":
+        poses = steadier(poses)
     end = max(mt[-1] if mt else 0, poses[-1][0] if poses else 0)
     n = int(end * GRID) + 1
     # body height: ankles to neck while standing
@@ -125,7 +154,7 @@ def tracks(name):
     rooty = median([p[8][1] for _, p in poses if p[8][2] > 0.2])
     names = CHANNELS[:9]
     raw = {c: [] for c in names}   # [(t, value)]
-    prev = None
+    prev = []
     for t, p in poses:
         ok = lambda *ii: all(p[i][2] > 0.2 for i in ii)
         put = lambda c, v: raw[c].append((t, max(-3.0, min(3.0, v))))
@@ -143,11 +172,13 @@ def tracks(name):
         if wr:
             put("wristHi", max(wr))
             put("wristLo", min(wr))
-        if prev and 0 < t - prev[0] < 0.35:
-            v = [math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(p, prev[1]) if a[2] > 0.2 and b[2] > 0.2]
+        back = [q for q in prev if 0 < t - q[0] < 0.35]
+        if back:
+            u, before = min(back, key=lambda q: abs(t - q[0] - 0.1))
+            v = [math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(p, before) if a[2] > 0.2 and b[2] > 0.2]
             if v:
-                put("speed", sum(v) / len(v) / (t - prev[0]) / H)
-        prev = (t, p)
+                put("speed", sum(v) / len(v) / (t - u) / H)
+        prev = (prev + [(t, p)])[-6:] if kind == "fine" else [(t, p)]
     out = {}
     for c in names:
         ts = [a for a, _ in raw[c]]
@@ -183,7 +214,7 @@ def tracks(name):
             col.append(math.log((sum(s) / len(s) if s else med) / med + 0.3, 2))
         out[c] = col
     out = {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 
@@ -196,17 +227,17 @@ TOP = 10                                      # clearest deliveries of a clip us
 _tracks = {}
 
 
-def normal(name):
+def normal(name, kind="scan"):
     """tracks() with every channel in units of its own spread in the clip, so cameras compare. None without a scan."""
-    if name not in _tracks:
-        tr = tracks(name)
+    if (name, kind) not in _tracks:
+        tr = tracks(name, kind)
         if tr:
             for c in USED:
                 s = sorted(tr[c])
                 m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.02)
                 tr[c] = [max(-4.0, min(4.0, (v - m) / sp)) for v in tr[c]]
-        _tracks[name] = tr
-    return _tracks[name]
+        _tracks[name, kind] = tr
+    return _tracks[name, kind]
 
 
 def moment(tr, t):
@@ -262,35 +293,36 @@ def elsewhere(tr, avoid, count, rnd, out):
             count -= 1
 
 
-def train_delivery(truths, field="t"):
+def train_delivery(truths, field="t", kind="scan"):
     """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby."""
     rnd, rows = random.Random(3), []
-    clips = [n for n in sorted(truths) if normal(n)]
+    clips = [n for n in sorted(truths) if normal(n, kind)]
     for n in clips:
         exact = [p for p in truths[n]["pitches"] if p.get("snapped") and field in p]
         if not exact:
             continue
         avoid = [(p[field], 0.2) if p in exact else (p["t"], 2.5) for p in truths[n]["pitches"]]
         for p in exact:
-            around(normal(n), p[field], rows, 2.0, rnd)
-        elsewhere(normal(n), avoid, 1500, rnd, rows)
+            around(normal(n, kind), p[field], rows, 2.0, rnd)
+        elsewhere(normal(n, kind), avoid, 1500, rnd, rows)
     model = fit(rows, l2=1e-2, epochs=20)
     if field != "t":
         return model
     more = []
     for n in clips:
-        marks = [p for p in truths[n]["pitches"] if p.get("kind") != "warmup"]
-        if any(p.get("snapped") for p in marks):
+        marks = [p for p in truths[n]["pitches"] if p.get("kind") != "warmup" and not p.get("snapped")]
+        end = len(normal(n, kind)["here"]) / float(GRID)
+        if not any(p["t"] < end - 0.5 for p in marks):
             continue
-        c = curve(model, normal(n))
+        c = curve(model, normal(n, kind))
         for p in marks:
             a, b = max(0, int((p["t"] - 0.2) * GRID)), min(len(c) - 1, int((p["t"] + 1.8) * GRID))
             if b - a < 5:
                 continue
             i = max(range(a, b), key=lambda k: c[k])
             if c[i] > -3 and a < i < b - 1:
-                around(normal(n), i / float(GRID), more, 1.0, rnd)
-        elsewhere(normal(n), [(p["t"], 2.5) for p in truths[n]["pitches"]], 900, rnd, more)
+                around(normal(n, kind), i / float(GRID), more, 1.0, rnd)
+        elsewhere(normal(n, kind), [(p["t"], 2.5) for p in truths[n]["pitches"]], 900, rnd, more)
     return fit(rows + more, l2=1e-2, epochs=20) if more else model
 
 
@@ -315,9 +347,9 @@ def adapted(model, tr, plausible, rounds=2):
     return model
 
 
-def deliveries(name, models, plausible):
+def deliveries(name, models, plausible, kind="scan"):
     """[{t, score, windup}]: every delivery-like moment. Score: 0 = the clip's ordinary peak, 1 = its TOP clearest."""
-    tr = normal(name)
+    tr = normal(name, kind)
     if not tr:
         return None
     c = curve(adapted(models["delivery"], tr, plausible), tr)
@@ -365,14 +397,15 @@ def solve(A):
     return [A[i][k] / A[i][i] for i in range(k)]
 
 
-def ball_paths(name):
+def ball_paths(name, kind="scan"):
     """Smooth falling paths of ball candidates near the pitcher's hand. Lengths in pitcher heights from the mound box's
-    centre, y down. [{t0, t1, n, x, y, side, fall, v0, v1, ay, rx, ry, fill, grow, peak}] Cached."""
-    path = scan_path(name)
+    centre, y down. [{t0, t1, n, x, y, side, fall, v0, v1, ay, rx, ry, fill, grow, peak}] Cached. kind: scan; `quiet` for the wide scan's second list of ball
+    candidates, found against each pixel's own noise; `wide` for the first list in the wide scan."""
+    path = scan_path(name, kind)
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-ball%d.json" % (name, VERSION))
+    cache = os.path.join(CACHE, "%s-ball%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
     fr = []
@@ -383,8 +416,10 @@ def ball_paths(name):
         x0, y0 = (M[0] + M[2] / 2) * asp / H, (M[1] + M[3] / 2) / H
         for line in f:
             d = json.loads(line)
+            ox, oy = d.get("o", (0, 0))
             fr.append((d["t"], [] if d.get("g") else
-                       [(b[0] * asp / H - x0, b[1] / H - y0, b[2], b[3]) for b in d.get("b", [])]))
+                       [((b[0] - ox) * asp / H - x0, (b[1] - oy) / H - y0, b[2], b[3])
+                        for b in d.get("c" if kind == "quiet" else "b", [])]))
     fast = fps > 40
     unit, miss, least = 60.0 / fps, 2 if fast else 1, 7 if fast else 5
     n, used, out = len(fr), set(), []
@@ -433,7 +468,7 @@ def ball_paths(name):
                         fill=len(tr) / (tr[-1][0] - tr[0][0] + 1.0), peak=median([p[3] for _, p in tr]),
                         grow=median([p[2] for _, p in tr[-4:]]) / max(1.0, median([p[2] for _, p in tr[:4]]))))
     out = [dict((k, round(v, 4)) for k, v in b.items()) for b in out]
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 
@@ -452,15 +487,24 @@ def flight_x(b):
     return [1.0, b["y"], b["t1"] - b["t0"], max(-5, min(b["v0"], 15)) / 10.0]
 
 
-def train_ball(truths, seen):
-    """seen: {clip: delivery times near its marks}, for clips whose marks are loose."""
+def near_loose(truth, dels):
+    """Times of the clear deliveries at a clip's loose marks: the picture says when, the mark only that there was a pitch.
+    In a clip that also has exact marks, loose warm-up marks are left out."""
+    marks = truth["pitches"]
+    some = any(p.get("snapped") for p in marks)
+    loose = [p["t"] for p in marks if not p.get("snapped") and not (some and p.get("kind") == "warmup")]
+    return [d["t"] for d in dels if d["score"] > 0.4 and any(-0.3 < d["t"] - t < 1.8 for t in loose)]
+
+
+def train_ball(truths, seen, kind="scan"):
+    """seen: {clip: delivery times near its loose marks}."""
     rows, X, y = [], [], []
     for n in sorted(truths):
-        exact = [p["t"] for p in truths[n]["pitches"] if p.get("snapped")] or seen.get(n, [])
+        exact = [p["t"] for p in truths[n]["pitches"] if p.get("snapped")] + seen.get(n, [])
         if not exact:
             continue
         got = {}
-        for b in ball_paths(n) or []:
+        for b in ball_paths(n, kind) or []:
             if b["t1"] - b["t0"] < SHORTEST:
                 continue
             near = [t for t in exact if -0.72 < b["t0"] - t < -0.15 and -0.35 < b["t1"] - t < 0.12]
@@ -480,9 +524,9 @@ def train_ball(truths, seen):
     return m
 
 
-def balls(name, models):
+def balls(name, models, kind="scan"):
     """[{t, score}]: every ball-like path, timed at the plate."""
-    ps = ball_paths(name)
+    ps = ball_paths(name, kind)
     if ps is None:
         return None
     m = models["ball"]
@@ -541,20 +585,19 @@ def sounds(name, src, env, bg, onsets):
         x += [tot[k] - tot[0], tot[k] - tot[5], tot[k] - tot[7], prom,
               max(0.0, max(env[max(0, e - 150):max(1, e - 5)]) - bg[e]), max(env[e + 30:e + 150] or [bg[e]]) - bg[e]]
         out.append([t, [round(a, 1) for a in x]])
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 
 def train_pop(truths, heard, seen):
-    """heard: {clip: sounds()}, seen: {clip: plate times by the other signals}, for clips whose marks are loose."""
+    """heard: {clip: sounds()}, seen: {clip: plate times by the picture at its loose marks}."""
     rows = []
     for n in sorted(truths):
         if not heard.get(n):
             continue
         marks = truths[n]["pitches"]
         at = [(p["t"], -0.08, 0.32) for p in marks if p.get("snapped")]
-        if not at:   # a loose mark says a pitch is near; the picture says when
-            at = [(t, -0.12, 0.35) for t in seen.get(n, [])]
+        at += [(t, -0.12, 0.35) for t in seen.get(n, [])]   # a loose mark says a pitch is near; the picture says when
         for t, x in heard[n]:
             if any(a <= t - u <= b for u, a, b in at):
                 rows.append((x, 1, 2.0))
@@ -653,6 +696,9 @@ def support_part(c, use, sig, alone=False):
         if k != "delivery":
             w = 1.0 if alone or "delivery" not in use else sig["trust"][k]
             x += [w, w if k in c["near"] else 0.0, w * clip_score(c, k)]
+    if sig.get("plate"):   # ideas.py: what the plate looked like at that moment
+        import ideas
+        x += [1.0, max(-1.0, min(2.0, ideas.plate_at(sig["plate"], c["t"])))]
     return x
 
 
@@ -722,7 +768,7 @@ def fused(name, sig, models, plausible, use=SIGNALS):
 
 # ---------------------------------------------------------------- all of a clip, and training
 
-MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_models.json")
+MODELS = os.environ.get("SIGNAL_MODELS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_models.json")
 _models = None
 
 
@@ -765,10 +811,8 @@ def basic(job):
     hs = dict((n, heard(n, "files")) for n in names)
     seen = {}
     for n in names:
-        if not any(p.get("snapped") for p in truths[n]["pitches"]):
-            ds = deliveries(n, m, lambda t: pitches.is_plausible(n, t)) or []
-            seen[n] = [d["t"] for d in ds if d["score"] > 0.4 and
-                       any(-0.3 < d["t"] - p["t"] < 1.8 for p in truths[n]["pitches"])]
+        if not all(p.get("snapped") for p in truths[n]["pitches"]):
+            seen[n] = near_loose(truths[n], deliveries(n, m, lambda t: pitches.is_plausible(n, t)) or [])
     m["ball"] = train_ball(truths, seen)
     m["pop"] = train_pop(truths, hs, seen)
     return names, m
