@@ -16,6 +16,8 @@ code.
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
 | `signals.py`, `signal_models.json` | The detector's learned signals (the pitcher's delivery, the ball's path, the pop) and what they learned from the tuning clips' marks: see *The learned signals* |
+| `ideas.py`, `idea_models.json` | Options on top of those signals, each a switch: see *Options, and rescoring them all* |
+| `rescore.sh` | One command: learns again and scores every option, old and new, for the results page |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
@@ -161,17 +163,50 @@ Ball and sound count only as far as a clip shows they can be trusted: how often 
 deliveries. How late the sound arrives is measured the same way. Neither uses the clip's marks. A clip with no pitch scan
 (`scan.sh`) falls back to the older `scored` signal.
 
-After marking more pitches in tuning clips, learn again and record (under a minute each on the M4 iMac):
-
-```bash
-python3 Tools/Bench/signals.py train
-python3 Tools/Bench/pitches.py --record "what changed"
-```
-
 Every tuning clip is scored by models learned without it, so its own marks never help its score. The held-out clips
 are never learned from. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
 so the results page tags those clips *loose marks* and opens on the exact ones. A warm-up mark that isn't exact covers
 2 s: a detection there isn't counted as false.
+
+### Options, and rescoring them all
+
+`ideas.py` holds options that can be switched on on top of `fused`; its first lines say what each one is. None is on by
+default. They read a second scan (`SCAN_WIDE=1 Tools/Bench/scan.sh`, into `~/DirectorLab/bench/scan2/`), which moves its
+boxes along when the camera moves, reads the bodies at the plate and has a ball finder for grainy pictures.
+
+After marking more pitches, commit, then:
+
+```bash
+Tools/Bench/rescore.sh "what changed"
+```
+
+It scans labelled clips that still need it, learns every model again from the tuning clips, scores every option on every
+labelled clip within 0.25, 0.5 and 2 s, and adds the run to the results page, in the table *Every option compared*. A clip
+may have only some exact marks: the exact ones teach and are scored on their own within 0.25 and 0.5 s, and a detection
+near a loose one counts neither way there. With `--trial` first, everything goes to a throwaway folder and the held-out
+clips' scores aren't shown. To try options on the tuning clips only: `python3 Tools/Bench/ideas.py tune plate learn
+plate+learn`.
+
+On the tuning clips (Dec 30; 64 exactly marked pitches within 0.5 s, 43 loose ones within 2 s; two of the 107 marks lie at
+or past their clip's end and can't be found):
+
+| Option | Exact: found, false | Loose: found, false | Could run live? |
+|---|---|---|---|
+| `fused` | 59, 6 | 42, 4 | no: it learns from the whole clip |
+| + `follow` | 58, 1 | 39, 7 | yes |
+| + `fine` (follows the camera too) | 58, 3 | 41, 3 | yes, but body tracking is most of the work |
+| + `ball2` | 59, 7 | 42, 2 | yes |
+| + `plate` | 60, 8 | 42, 1 | yes: needs 1.2 s after the pitch |
+| + `learn` | 59, 5 | 42, 2 | no |
+| + `live` | 57, 7 | 40, 5 | yes: `fused`, learning only from what came before |
+| + `rhythm` | 60, 7 | 42, 3 | no |
+| `fine+ball2+plate+learn` | 63, 4 | 42, 2 | no |
+| `fine+ball2+plate+live` | 62, 6 | 41, 3 | yes |
+
+"Could run live" is about what an option needs to know and when; none has been tried on a phone. `live` still takes the
+pitcher's size and usual place from the whole clip, and judges the first minute by that minute. A difference of one or two
+pitches is noise, and the mixes at the bottom are the best of about 40 variants tried on these same clips: expect less on
+new ones.
 
 ## Scoring (`directorlab score`)
 

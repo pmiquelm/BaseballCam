@@ -25,7 +25,10 @@ CLIPS_DIR=${CLIPS_DIR:-$HOME/DirectorLab/videos/clips}
 FFMPEG=${FFMPEG:-$(command -v ffmpeg || echo "$HOME/DirectorLab/bin/ffmpeg")}
 export PATH="$PATH:$(dirname "$FFMPEG")"
 run=$(ls -td "$BENCH_DIR"/runs/*/ | head -1); run=${run%/}
-out=${SCAN_OUT:-$run}
+# SCAN_WIDE=1: the second scan (follows the pitcher when the camera moves, bodies at the plate, a ball finder for grainy
+# pictures), into a folder of its own beside the runs.
+wide=(); [ -n "${SCAN_WIDE:-}" ] && { wide=(--wide); run_out=$BENCH_DIR/scan2; }
+out=${SCAN_OUT:-${run_out:-$run}}
 mkdir -p "$out"
 lab=$out/directorlab-scan
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
@@ -65,7 +68,7 @@ scan_clip() {  # clip, seconds wanted, files|stream; runs in a subshell of its o
   tmp=$out/$c/scan-partial; mkdir -p "$tmp"
   limit=(); [ -n "${SCAN_SECONDS:-}" ] && limit=(--duration "$SCAN_SECONDS")
   began=$SECONDS
-  "$lab" pitchscan "$media" --analysis "$run/$c/analysis.jsonl" --out "$tmp" ${limit[@]+"${limit[@]}"} \
+  "$lab" pitchscan "$media" --analysis "$run/$c/analysis.jsonl" --out "$tmp" ${limit[@]+"${limit[@]}"} ${wide[@]+"${wide[@]}"} \
     > "$out/$c/pitchscan.log" 2>&1 &
   child=$!
   caffeinate -i -w $child &
