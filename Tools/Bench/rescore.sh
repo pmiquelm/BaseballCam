@@ -10,7 +10,7 @@
 #    0.25, 0.5 and 2 s. A clip may have only some exact marks: the narrow windows then count just those.
 # 4. Scores every earlier run in the history again on these marks (history.py), so that all runs compare.
 #
-# About 15 minutes on an M4 iMac: everything is learned six times and averaged (ORDERS in signals.py).
+# About 22 minutes for ten clips on an M4 iMac: everything is learned six times and averaged (ORDERS in signals.py).
 # Needs the clips in ~/DirectorLab/videos/clips. Commit first, so the run names a commit that has the code it used.
 set -eu
 cd "$(dirname "$0")/../.."
