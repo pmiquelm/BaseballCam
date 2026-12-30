@@ -16,6 +16,7 @@ code.
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (sound, vision, radar, combined), added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
+| `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
 | `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
