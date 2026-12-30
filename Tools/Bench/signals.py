@@ -91,6 +91,14 @@ def scan_path(name, kind="scan"):
     return runs[-1] if runs else None
 
 
+def save(data, path):
+    """Written whole and then put in place: several processes may want the same cache at once."""
+    part = "%s.%d" % (path, os.getpid())
+    with open(part, "w") as f:
+        json.dump(data, f)
+    os.replace(part, path)
+
+
 CHANNELS = ("lift", "knee", "spread", "bend", "drop", "lean", "wristHi", "wristLo", "speed", "here",
             "motion", "top", "bottom")
 
@@ -206,7 +214,7 @@ def tracks(name, kind="scan"):
             col.append(math.log((sum(s) / len(s) if s else med) / med + 0.3, 2))
         out[c] = col
     out = {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 
@@ -460,7 +468,7 @@ def ball_paths(name, kind="scan"):
                         fill=len(tr) / (tr[-1][0] - tr[0][0] + 1.0), peak=median([p[3] for _, p in tr]),
                         grow=median([p[2] for _, p in tr[-4:]]) / max(1.0, median([p[2] for _, p in tr[:4]]))))
     out = [dict((k, round(v, 4)) for k, v in b.items()) for b in out]
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 
@@ -577,7 +585,7 @@ def sounds(name, src, env, bg, onsets):
         x += [tot[k] - tot[0], tot[k] - tot[5], tot[k] - tot[7], prom,
               max(0.0, max(env[max(0, e - 150):max(1, e - 5)]) - bg[e]), max(env[e + 30:e + 150] or [bg[e]]) - bg[e]]
         out.append([t, [round(a, 1) for a in x]])
-    json.dump(out, open(cache, "w"))
+    save(out, cache)
     return out
 
 

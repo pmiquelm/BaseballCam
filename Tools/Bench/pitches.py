@@ -153,8 +153,10 @@ def envelope(name, src):
         for i in range(0, len(pcm) - step + 1, step):
             r = audioop.rms(pcm[i:i + step], 2)
             env.append(20 * log10(r + 1.0))
-    with open(cache, "wb") as f:
+    part = "%s.%d" % (cache, os.getpid())   # put in place whole: another process may be reading it
+    with open(part, "wb") as f:
         f.write(env.tobytes())
+    os.replace(part, cache)
     return env if len(env) else None
 
 
@@ -297,8 +299,10 @@ def mound_motion(name, src):
         mot.append(0.0 if prev is None else sum(abs(x - y) for x, y in zip(cur, prev)) / float(F))
         prev = cur
     os.makedirs(CACHE_DIR, exist_ok=True)
-    with open(cache, "wb") as f:
+    part = "%s.%d" % (cache, os.getpid())   # put in place whole: another process may be reading it
+    with open(part, "wb") as f:
         f.write(mot.tobytes())
+    os.replace(part, cache)
     return mot if len(mot) else None
 
 

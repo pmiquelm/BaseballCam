@@ -126,7 +126,7 @@ def plate_tracks(name):
         s = sorted(col)
         m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.05)
         out.append([round(max(-4.0, min(4.0, (v - m) / sp)), 3) for v in col])
-    json.dump(out, open(cache, "w"))
+    S.save(out, cache)
     _plate[name] = out
     return out
 
