@@ -17,6 +17,7 @@
     {"t": 29.65, "kind": "warmup"},
     {"t": 39.85, "kind": "warmup"},
     {"t": 57.32, "kind": "warmup"},
+    {"t": 68.16, "kind": "warmup"},
     {"t": 78.56, "kind": "warmup"},
     {"t": 108.767, "windup": 106.8, "snapped": true},
     {"t": 120.5, "windup": 118.667, "snapped": true},

@@ -6,12 +6,13 @@
     {"start": 72.5, "end": 82.5, "kind": "pickoff"},
     {"start": 266.5, "end": 276.5, "kind": "inPlay"},
     {"start": 510.1, "end": 531.8, "kind": "inPlay"},
-    {"start": 554.5, "end": 564.5, "kind": "pickoff"}
+    {"start": 554.5, "end": 564.5, "kind": "pickoff"},
+    {"start": 568.9, "end": 590.9, "kind": "inPlay"}
   ],
   "pitchesComplete": true,
   "pitches": [
-    {"t": 8.88},
-    {"t": 52.58},
+    {"t": 9.2, "windup": 8.033, "snapped": true},
+    {"t": 52.567, "windup": 50.867, "snapped": true},
     {"t": 88.61},
     {"t": 130.61},
     {"t": 152.28},
@@ -34,6 +35,6 @@
     {"t": 495.81},
     {"t": 510.05},
     {"t": 538.59},
-    {"t": 600.0}
+    {"t": 568.73}
   ]
 }
