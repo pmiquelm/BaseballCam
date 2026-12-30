@@ -187,26 +187,53 @@ near a loose one counts neither way there. With `--trial` first, everything goes
 clips' scores aren't shown. To try options on the tuning clips only: `python3 Tools/Bench/ideas.py tune plate learn
 plate+learn`.
 
-On the tuning clips (Dec 30; 64 exactly marked pitches within 0.5 s, 43 loose ones within 2 s; two of the 107 marks lie at
-or past their clip's end and can't be found):
+The run of Dec 30 on the corrected marks (found, false; exact marks within 0.5 s, loose ones within 2 s; zRQc's two exact
+marks count with its loose ones). Tuning clips are scored by models that never saw them, and this was the options' first
+score on the held-out clips:
 
-| Option | Exact: found, false | Loose: found, false | Could run live? |
-|---|---|---|---|
-| `fused` | 59, 6 | 42, 4 | no: it learns from the whole clip |
-| + `follow` | 58, 1 | 39, 7 | yes |
-| + `fine` (follows the camera too) | 58, 3 | 41, 3 | yes, but body tracking is most of the work |
-| + `ball2` | 59, 7 | 42, 2 | yes |
-| + `plate` | 60, 8 | 42, 1 | yes: needs 1.2 s after the pitch |
-| + `learn` | 59, 5 | 42, 2 | no |
-| + `live` | 57, 7 | 40, 5 | yes: `fused`, learning only from what came before |
-| + `rhythm` | 60, 7 | 42, 3 | no |
-| `fine+ball2+plate+learn` | 63, 4 | 42, 2 | no |
-| `fine+ball2+plate+live` | 62, 6 | 41, 3 | yes |
+| Option | Tuning, exact (63) | Tuning, loose (43) | edR, exact (24) | EHYt, loose (23) | SDBM, loose (17) |
+|---|---|---|---|---|---|
+| `delivery` alone | 46, 4 | 41, 2 | 19, 0 | 22, 0 | 8, 4 |
+| `ball` alone | 36, 8 | 21, 3 | 0, 0 | 4, 2 | 0, 1 |
+| `pop` alone | 33, 53 | 35, 9 | 19, 10 | 20, 1 | 0, 0 |
+| `@follow`: delivery, following the camera | 54, 0 | 40, 4 | 18, 2 | 22, 0 | 11, 12 |
+| `@fine`: delivery, 30 poses a second | 55, 3 | 42, 2 | 22, 0 | 22, 0 | 12, 3 |
+| `@ball-follow`: ball, following the camera | 38, 6 | 21, 5 | 0, 0 | 2, 0 | 0, 3 |
+| `@ball2`: ball finder for grainy video | 37, 9 | 23, 5 | 0, 0 | 4, 0 | 0, 3 |
+| `@plate`: batter, catcher, umpire | 27, 40 | 23, 15 | 12, 18 | 15, 6 | 11, 2 |
+| before the learned signals (`scored`) | 36, 33 | 33, 5 | 17, 9 | 14, 0 | 1, 1 |
+| **`fused`** | 56, 5 | 43, 2 | 20, 0 | 21, 0 | 9, 10 |
+| `follow` | 61, 2 | 40, 4 | 18, 2 | 23, 0 | 10, 11 |
+| `fine` | 62, 2 | 43, 2 | 23, 0 | 22, 0 | 14, 4 |
+| `ball2` | 57, 5 | 43, 1 | 21, 0 | 21, 0 | 9, 11 |
+| `plate` | 58, 5 | 43, 0 | 21, 0 | 21, 0 | 10, 6 |
+| `learn` | 57, 4 | 43, 0 | 18, 0 | 21, 0 | 9, 7 |
+| `live` | 57, 4 | 40, 5 | 19, 1 | 22, 0 | 13, 5 |
+| `rhythm` | 58, 5 | 43, 2 | 21, 0 | 21, 0 | 9, 12 |
+| `ball2+learn` | 58, 5 | 43, 0 | 20, 0 | 22, 0 | 9, 9 |
+| `ball2+plate` | 59, 5 | 43, 0 | 21, 0 | 23, 0 | 12, 6 |
+| `fine+ball2` | 61, 2 | 43, 2 | 22, 1 | 23, 0 | 14, 4 |
+| `fine+ball2+learn` | 63, 2 | 43, 2 | 20, 2 | 22, 0 | 13, 4 |
+| `fine+ball2+plate` | 62, 2 | 43, 2 | 24, 0 | 23, 0 | 16, 4 |
+| `fine+ball2+plate+learn` | 63, 2 | 43, 2 | 19, 2 | 23, 0 | 15, 3 |
+| `fine+ball2+plate+live` | 62, 3 | 42, 2 | 22, 0 | 23, 0 | 14, 3 |
+| `fine+ball2+plate+learn+rhythm` | 63, 4 | 43, 2 | 19, 2 | 23, 0 | 15, 3 |
 
-"Could run live" is about what an option needs to know and when; none has been tried on a phone. `live` still takes the
-pitcher's size and usual place from the whole clip, and judges the first minute by that minute. A difference of one or two
-pitches is noise, and the mixes at the bottom are the best of about 40 variants tried on these same clips: expect less on
-new ones.
+**How much is luck.** The order the marks are learned in is random, and it alone moves `fused` by about 5 pitches (keR0
+from 14 to 18 of 18), so a smaller difference between two single runs says nothing. The mixes beat `fused` on the
+held-out clips in each of four orders; which mix is best can't be told apart:
+
+| Found of 64, false: held-out clips, four training orders | Lowest to highest found | Average |
+|---|---|---|
+| `fused` | 48 to 53 | 51.0, 5.8 |
+| `fine+ball2+plate` | 59 to 63 | 60.3, 4.0 |
+| `fine+ball2+plate+learn` | 57 to 59 | 58.0, 4.0 |
+| `fine+ball2+plate+live` | 58 to 62 | 59.5, 2.5 |
+
+`fused`, `learn` and `rhythm` need the whole clip, so they can't run live as they are. `plate` needs 1.2 s after the pitch.
+`live` learns only from what came before, but still takes the pitcher's size and usual place from the whole clip, and judges
+the first minute by that minute. Nothing here has been tried on a phone, and the body tracking of `fine` and `plate` is most
+of the wide scan's work.
 
 ## Scoring (`directorlab score`)
 
