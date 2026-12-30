@@ -1,0 +1,36 @@
+{
+  "clip": "elON",
+  "complete": true,
+  "plays": [
+    {"start": 165.9, "end": 182.2, "kind": "inPlay"},
+    {"start": 264.6, "end": 287.8, "kind": "inPlay"},
+    {"start": 388.6, "end": 398.6, "kind": "pickoff"}
+  ],
+  "pitchesComplete": true,
+  "pitches": [
+    {"t": 32.41, "kind": "warmup"},
+    {"t": 42.68, "kind": "warmup"},
+    {"t": 69.09, "kind": "warmup"},
+    {"t": 120.6, "windup": 118.567, "snapped": true},
+    {"t": 129.267, "windup": 127.333, "snapped": true},
+    {"t": 137.867, "windup": 135.9, "snapped": true},
+    {"t": 154.233, "windup": 152.433, "snapped": true},
+    {"t": 166.767, "windup": 164.933, "snapped": true},
+    {"t": 188.7, "windup": 186.733, "snapped": true},
+    {"t": 196.633, "windup": 194.7, "snapped": true},
+    {"t": 205.967, "windup": 203.933, "snapped": true},
+    {"t": 222.633, "windup": 220.567, "snapped": true},
+    {"t": 236.633, "windup": 234.767, "snapped": true},
+    {"t": 248.7, "windup": 246.933, "snapped": true},
+    {"t": 264.967, "windup": 263.1, "snapped": true},
+    {"t": 296.4, "windup": 294.867, "snapped": true},
+    {"t": 312.667, "windup": 311.367, "snapped": true},
+    {"t": 332.267, "windup": 330.833, "snapped": true},
+    {"t": 365.8, "windup": 364.533, "snapped": true},
+    {"t": 411.467, "windup": 410.133, "snapped": true},
+    {"t": 432.467, "windup": 431.067, "snapped": true},
+    {"t": 453.967, "windup": 452.667, "snapped": true},
+    {"t": 487.767, "windup": 486.4, "snapped": true},
+    {"t": 580.25, "kind": "warmup"}
+  ]
+}
