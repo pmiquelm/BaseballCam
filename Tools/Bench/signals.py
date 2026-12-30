@@ -28,7 +28,7 @@ import os
 import random
 import subprocess
 import sys
-from operator import mul
+from operator import mul, sub
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
@@ -48,7 +48,30 @@ def sigmoid(z):
     return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
 
-def fit(rows, l2=1e-3, epochs=30, rate=0.05, seed=1, base=None):
+# Learning depends on chance: the order the examples come in, and which moments without a pitch are drawn. So everything is
+# learned ORDERS times and averaged. The models are linear: averaging them averages their outputs. The delivery models are
+# kept apart until each has adapted to the clip, because adapting magnifies small differences. Six was chosen on the tuning
+# clips for how little another set of orders then changes: `ORDER_SET=1 Tools/Bench/rescore.sh --trial "other orders"`.
+ORDERS = int(os.environ.get("ORDERS") or 6)
+ORDER_SET = int(os.environ.get("ORDER_SET") or 0)
+
+
+def orders():
+    return range(ORDER_SET * ORDERS, (ORDER_SET + 1) * ORDERS)
+
+
+def average(models):
+    n = float(len(models))
+    return {"w": [sum(v) / n for v in zip(*[m["w"] for m in models])], "b": sum(m["b"] for m in models) / n}
+
+
+def fit(rows, l2=1e-3, epochs=30, rate=0.05, seed=None, base=None):
+    if seed is None:
+        return average([fit(rows, l2, epochs, rate, 1 + o, base) for o in orders()])
+    return fit_once(rows, l2, epochs, rate, seed, base)
+
+
+def fit_once(rows, l2, epochs, rate, seed, base):
     """rows: [(features, 0/1, weight)]. Averaged stochastic gradient descent on standardised features. Returns
     {"w", "b"} for the raw features. base: a logit per row to add to, with no constant of its own: features that are all
     0 then leave the base as it is."""
@@ -58,17 +81,19 @@ def fit(rows, l2=1e-3, epochs=30, rate=0.05, seed=1, base=None):
     data = [([(x - m) / s for x, m, s in zip(r[0], mean, sd)], r[1], r[2], base[i] if base else 0.0)
             for i, r in enumerate(rows)]
     rnd = random.Random(seed)
-    w, b = [0.0] * k, 0.0
+    u, scale, b = [0.0] * k, 1.0, 0.0
     aw, ab, cnt = [0.0] * k, 0.0, 0
     for e in range(epochs):
         rnd.shuffle(data)
         lr = rate / (1 + 0.15 * e)
         for x, y, c, z in data:
-            g = lr * c * (sigmoid(dot(w, x) + b + z) - y)
-            d = 1 - lr * l2
-            w = [d * a - g * v for a, v in zip(w, x)]
+            # w is kept as scale * u, so that shrinking it (l2) is one multiplication
+            g = lr * c * (sigmoid(scale * sum(map(mul, u, x)) + b + z) - y)
+            scale *= 1 - lr * l2
+            u = list(map(sub, u, map((g / scale).__mul__, x)))
             b -= 0.0 if base else g
         if e >= epochs // 2:
+            w = [scale * a for a in u]
             aw = [a + v for a, v in zip(aw, w)]
             ab += b
             cnt += 1
@@ -294,8 +319,13 @@ def elsewhere(tr, avoid, count, rnd, out):
 
 
 def train_delivery(truths, field="t", kind="scan"):
+    each = [train_delivery_once(truths, field, kind, o) for o in orders()]
+    return dict(average(each), each=each) if field == "t" else average(each)
+
+
+def train_delivery_once(truths, field, kind, order):
     """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby."""
-    rnd, rows = random.Random(3), []
+    rnd, rows = random.Random(3 + 1000 * order), []
     clips = [n for n in sorted(truths) if normal(n, kind)]
     for n in clips:
         exact = [p for p in truths[n]["pitches"] if p.get("snapped") and field in p]
@@ -305,7 +335,7 @@ def train_delivery(truths, field="t", kind="scan"):
         for p in exact:
             around(normal(n, kind), p[field], rows, 2.0, rnd)
         elsewhere(normal(n, kind), avoid, 1500, rnd, rows)
-    model = fit(rows, l2=1e-2, epochs=20)
+    model = fit(rows, l2=1e-2, epochs=20, seed=1 + order)
     if field != "t":
         return model
     more = []
@@ -323,12 +353,17 @@ def train_delivery(truths, field="t", kind="scan"):
             if c[i] > -3 and a < i < b - 1:
                 around(normal(n, kind), i / float(GRID), more, 1.0, rnd)
         elsewhere(normal(n, kind), [(p["t"], 2.5) for p in truths[n]["pitches"]], 900, rnd, more)
-    return fit(rows + more, l2=1e-2, epochs=20) if more else model
+    return fit(rows + more, l2=1e-2, epochs=20, seed=1 + order) if more else model
 
 
-def adapted(model, tr, plausible, rounds=2):
+def adapted(model, tr, plausible):
+    """Each of the model's parts bent toward this clip, and then averaged."""
+    return average([adapted_once(m, tr, plausible, o) for o, m in zip(orders(), model["each"])])
+
+
+def adapted_once(model, tr, plausible, order, rounds=2):
     """The model bent toward this clip: its TOP clearest deliveries against the rest of the clip, averaged half and half."""
-    rnd, step = random.Random(5), 1.0 / GRID
+    rnd, step = random.Random(5 + 1000 * order), 1.0 / GRID
     for _ in range(rounds):
         c = curve(model, tr)
         ps = [t for _, t in peaks(c) if plausible(t)]
@@ -339,7 +374,7 @@ def adapted(model, tr, plausible, rounds=2):
         if len(ps) < TOP:
             return model
         elsewhere(tr, [(t, 0.3) for t in ps[:40]], 600, rnd, rows)
-        own = fit(rows, l2=1e-2, epochs=20)
+        own = fit(rows, l2=1e-2, epochs=20, seed=1 + order)
         s1 = spread(c[::3])
         s2 = spread([logit(own, moment(tr, i * step)) for i in range(0, len(c), 3)])
         model = {"w": [(a / s1 + b / s2) / 2 for a, b in zip(model["w"], own["w"])],

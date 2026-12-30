@@ -138,7 +138,11 @@ def plate_x(tr, t):
 
 
 def train_plate(truths, seen):
-    rnd, rows = random.Random(4), []
+    return S.average([train_plate_once(truths, seen, o) for o in S.orders()])
+
+
+def train_plate_once(truths, seen, order):
+    rnd, rows = random.Random(4 + 1000 * order), []
     for n in sorted(truths):
         tr = plate_tracks(n)
         if not tr:
@@ -153,7 +157,7 @@ def train_plate(truths, seen):
             if min(abs(t - p["t"]) for p in marks) > 2.5:
                 rows.append((plate_x(tr, t), 0, 1.0))
                 left -= 1
-    return S.fit(rows, l2=5e-2, epochs=20)
+    return S.fit(rows, l2=5e-2, epochs=20, seed=1 + order)
 
 
 def plate_curve(name, models):
@@ -194,7 +198,6 @@ def lessons(sig, models, picks, tr, paths, heard, until):
     m = dict(models)
     if len(picks) < 5:
         return m
-    rnd = random.Random(6)
     far = lambda t: min(abs(t - p) for p in picks) > 3
     step = [i / float(GRID) for i in range(50, int(until * GRID), 3)]
     if tr:
@@ -202,8 +205,12 @@ def lessons(sig, models, picks, tr, paths, heard, until):
         for t in picks:
             rows += [(S.moment(tr, t + d), 1, 1.0) for d in (-0.05, 0, 0.05)]
             rows += [(S.moment(tr, t + d), 0, 1.0) for d in (-1.2, -0.7, -0.4, -0.25, 0.25, 0.4, 0.7, 1.2)]
-        rows += [(S.moment(tr, rnd.choice(step)), 0, 1.0) for _ in range(600)]
-        own = S.fit(rows, l2=1e-2, epochs=15)
+        own = []
+        for o in S.orders():
+            rnd = random.Random(6 + 1000 * o)
+            rest = [(S.moment(tr, rnd.choice(step)), 0, 1.0) for _ in range(600)]
+            own.append(S.fit(rows + rest, l2=1e-2, epochs=15, seed=1 + o))
+        own = S.average(own)
         m["delivery"] = blend(models["delivery"], own, [S.moment(tr, t) for t in step[::2]])
     delay = sig.get("delay", 0.0)
     for key, items in (("ball", [(b["t0"] + S.dot(models["ball"]["flight"], S.flight_x(b)), S.ball_x(b)) for b in paths or []
