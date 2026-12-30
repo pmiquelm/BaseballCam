@@ -1,0 +1,46 @@
+name: Results page
+
+# Publishes the Pitch results page (Tools/Bench/pitches.html) at https://pmiquelm.github.io/BaseballCam/ whenever
+# recorded results are pushed to a pull request or reach main.
+# Needs Settings > Pages > Source: GitHub Actions.
+#
+# pull_request_target runs main's copy of this file and checks out main, so a pull request's code never runs here;
+# build_site.py only reads the results that branches have added.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Tools/Bench/pitch_results.jsonl
+      - Tools/Bench/pitches.html
+      - Tools/Bench/build_site.py
+      - Tools/Bench/*.tsv
+      - .github/workflows/results-page.yml
+  pull_request_target:
+    paths: [Tools/Bench/pitch_results.jsonl]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: results-page
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0 # every branch, for results that aren't merged yet
+          persist-credentials: false
+      - run: python3 Tools/Bench/build_site.py _site
+      - uses: actions/upload-pages-artifact@v3
+      - id: deploy
+        uses: actions/deploy-pages@v4
