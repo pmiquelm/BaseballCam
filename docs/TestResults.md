@@ -22,33 +22,43 @@ How to read a row:
 
 | Date | Detection code | Commit | Caught | Missed | False cuts | Cut to wide | Back to zoom | Clips | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-29 | `f4da92e41f` | 6a1bec6 | 28/44 | SDBM 8:22, SDBM 9:53, keR0 8:51, Tke 2:43, Tke 3:35, edR 0:38, edR 2:16, QmSA 3:18, QmSA 3:56, h3fV 4:35, zRQc 1:12, zRQc 4:26, zRQc 8:30, zRQc 9:14, EHYt 2:40, EHYt 5:22 | 15 | +1.6 s | +0.0 s | 22 run, 8 scored (8 with complete truth) | New clips JDiy, n-yl, obuj; re-scored on 8 labelled clips [streamed] |
+| 2026-12-30 | `f4da92e41f` | 1b114c6 | 27/44 | SDBM 8:22, keR0 4:31, keR0 8:51, Tke 2:43, Tke 3:35, edR 0:38, edR 2:16, edR 9:20, edR 9:42, QmSA 3:18, QmSA 3:56, h3fV 4:35, zRQc 1:12, zRQc 8:30, zRQc 9:14, EHYt 2:40, EHYt 5:22 | 18 | +1.5 s | +0.0 s | 32 run, 8 scored (8 with complete truth) | iMac run: 20 clips analysed from files, 12 streamed |
 
 ## Runs, clip by clip
 
-### 2026-12-29 · `f4da92e41f` · 6a1bec6 · New clips JDiy, n-yl, obuj; re-scored on 8 labelled clips [streamed]
+### 2026-12-30 · `f4da92e41f` · 1b114c6 · iMac run: 20 clips analysed from files, 12 streamed
 
 | Clip | Caught | Missed (clip time) | False cuts | Cut to wide | Back to zoom |
 | --- | --- | --- | --- | --- | --- |
-| SDBM | 3/5 | 8:22, 9:53 | 0:21, 0:58, 5:04, 5:33, 5:49, 6:55 | +0.0 s | +0.0 s |
-| keR0 | 1/2 | 8:51 | 7:51 | +2.1 s | -4.6 s |
-| Tke | 5/7 | 2:43, 3:35 | 9:47 | +1.4 s | +1.9 s |
-| edR | 6/8 | 0:38, 2:16 | 6:01, 6:35 | +0.0 s | +0.0 s |
-| QmSA | 3/5 | 3:18, 3:56 | 0:07 | +2.0 s | -0.7 s |
+| SDBM | 4/5 | 8:22 | 0:21, 0:58, 5:04, 5:33, 5:49, 6:55 | +1.6 s | +3.2 s |
+| keR0 | 0/2 | 4:31, 8:51 | 4:12, 7:51 | — | — |
+| Tke | 5/7 | 2:43, 3:35 | 9:47 | +1.3 s | +13.4 s |
+| edR | 4/8 | 0:38, 2:16, 9:20, 9:42 | 1:12, 6:01, 6:35 | +0.8 s | -1.0 s |
+| QmSA | 3/5 | 3:18, 3:56 | — | +1.8 s | -5.1 s |
 | tgW7 | no ground truth | | 0 cuts to wide | | |
 | yfhH | no ground truth | | 2 cuts to wide | | |
-| NwEP | no ground truth | | 2 cuts to wide | | |
-| h3fV | 8/9 | 4:35 | 0:09 | +1.8 s | +0.5 s |
+| NwEP | no ground truth | | 1 cuts to wide | | |
+| h3fV | 8/9 | 4:35 | 0:09, 7:28, 7:41 | +1.7 s | -0.1 s |
 | I63g | no ground truth | | 0 cuts to wide | | |
-| zRQc | 1/5 | 1:12, 4:26, 8:30, 9:14 | 4:04, 9:30 | +0.6 s | -28.9 s |
-| 7pFP | no ground truth | | 3 cuts to wide | | |
-| ayNC | no ground truth | | 10 cuts to wide | | |
-| xgf2 | no ground truth | | 6 cuts to wide | | |
+| zRQc | 2/5 | 1:12, 8:30, 9:14 | 4:04, 9:30 | +0.3 s | -17.2 s |
+| 7pFP | no ground truth | | 2 cuts to wide | | |
+| ayNC | no ground truth | | 8 cuts to wide | | |
+| xgf2 | no ground truth | | 5 cuts to wide | | |
 | a3H4 | no ground truth | | 0 cuts to wide | | |
-| EHYt | 1/3 | 2:40, 5:22 | 8:17 | +8.4 s | -0.6 s |
-| pitv | no ground truth | | 6 cuts to wide | | |
-| S3Cg | no ground truth | | 1 cuts to wide | | |
-| zpsm | no ground truth | | 4 cuts to wide | | |
+| EHYt | 1/3 | 2:40, 5:22 | 8:17 | +5.1 s | -1.4 s |
+| pitv | no ground truth | | 8 cuts to wide | | |
+| S3Cg | no ground truth | | 0 cuts to wide | | |
+| zpsm | no ground truth | | 3 cuts to wide | | |
 | JDiy | no ground truth | | 0 cuts to wide | | |
-| n-yl | no ground truth | | 4 cuts to wide | | |
+| n-yl | no ground truth | | 5 cuts to wide | | |
 | obuj | no ground truth | | 1 cuts to wide | | |
+| LRTh | no ground truth | | 3 cuts to wide | | |
+| Smvs | no ground truth | | 8 cuts to wide | | |
+| EmlD | no ground truth | | 4 cuts to wide | | |
+| eG63 | no ground truth | | 1 cuts to wide | | |
+| kwIR | no ground truth | | 5 cuts to wide | | |
+| elON | no ground truth | | 1 cuts to wide | | |
+| gWPd | no ground truth | | 7 cuts to wide | | |
+| s0SX | no ground truth | | 3 cuts to wide | | |
+| 4uVR | no ground truth | | 5 cuts to wide | | |
+| xXKA | no ground truth | | 1 cuts to wide | | |
