@@ -45,6 +45,7 @@
   a { color: var(--accent); }
   .muted { color: var(--text-secondary); }
   .small { font-size: 12px; }
+  #marks { margin: 8px 0 0; }
   .controls { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 16px 0 4px; }
   select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--surface-1); color: var(--text-primary); max-width: min(520px, 100%); }
@@ -103,6 +104,7 @@
   <a href="/" id="labeller">← Labeller</a>
   <span class="muted small">Each run of <code>pitches.py --record</code> scores every labelled clip by each signal alone and by all combined.</span>
 </header>
+<p id="marks" class="small"></p>
 
 <div class="controls">
   <label>Run <select id="run"></select></label>
@@ -110,7 +112,7 @@
     <option value="all">all labelled</option>
     <option value="tune">tuning only</option>
     <option value="test">held out only</option>
-    <option value="exact">exact marks only</option>
+    <option value="exact" id="exactOnly">exact marks only</option>
   </select></label>
   <label>Found within <select id="win"></select></label>
   <span id="runInfo" class="muted small"></span>
@@ -202,7 +204,7 @@ function optionTable(run, set) {
   const rest = [...have].filter(k => k.startsWith("opt:") && !known.has(k)).map(k => [k, "+ " + k.slice(4).split("+").map(o => ({
     follow: "following", fine: "30 poses", ball2: "ball finder", learn: "learning", live: "learning back" })[o] || o).join(", ")]);
   const base = sum(rows.filter(r => r.criterion === "combined"));
-  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. A difference of one or two pitches from Combined is noise.</div>
+  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences from Combined are noise.</div>
     <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th></tr></thead><tbody>`;
   for (const g of [...OPTIONS, { group: "Combined, plus several ideas", rows: rest }]) {
     const mine = g.rows.filter(([k]) => have.has(k));
@@ -395,11 +397,19 @@ document.addEventListener("pointerdown", ev => hideTips(ev.target.closest(".char
 async function load() {
   const r = PUBLISHED || await (await fetch("/api/pitch-results")).json();
   if (PUBLISHED) $("labeller").remove();
-  history = r.results; clipInfo = Object.fromEntries(r.clips.map(c => [c.name, c]));
+  // Every run is scored again when the marks change (history.py); one that couldn't be isn't comparable.
+  const now = r.results.reduce((a, x) => x.marks && (!a || x.run > a.run) ? x : a, null)?.marks;
+  const current = x => !now || (x.marks && x.marks.commit === now.commit && x.marks.pitches === now.pitches);
+  const left = new Set(r.results.filter(x => !current(x)).map(x => x.run)).size;
+  if (now) $("marks").innerHTML = `Every run is scored on today's marks: <b>${now.pitches} pitches in ${now.clips} clips</b>, ${now.exact === now.pitches ? "all marked to the frame" : `${now.exact} of them marked to the frame`} (commit <code>${esc(now.commit)}</code>${now.edited ? ", with changes since" : ""}). Older runs keep what they detected then.` +
+    (left ? ` ${left} run${left > 1 ? "s are" : " is"} left out: scored on older marks.` : "");
+  history = r.results.filter(current); clipInfo = Object.fromEntries(r.clips.map(c => [c.name, c]));
   const all = [...new Set(history.map(x => x.run))].sort();
   const newest = {};
   for (const x of history) if (x.exact != null && !(newest[x.clip]?.run > x.run)) newest[x.clip] = x;
   exactClips = new Set(Object.values(newest).filter(x => x.exactAt || x.exact >= x.marked / 2).map(x => x.clip));
+  const allExact = !!now && now.exact === now.pitches;   // then "exact marks only" is every clip
+  if (allExact) $("exactOnly").remove();
   if (!all.length) {
     $("content").innerHTML = `<div class="panel empty">No results yet. Run <code>python3 Tools/Bench/pitches.py --record "what changed"</code>.</div>`;
     return;
@@ -408,7 +418,8 @@ async function load() {
     const f = history.find(x => x.run === run);
     return `<option value="${esc(run)}">${esc(run.replace("T", " ").slice(0, 16))} · ${esc(f.note)}</option>`;
   }).join("");
-  $("set").value = sessionStorage.getItem("set") || (exactClips.size ? "exact" : "all");
+  $("set").value = sessionStorage.getItem("set") || (exactClips.size && !allExact ? "exact" : "all");
+  if (!$("set").value) $("set").value = "all";
   // Keep the window when the run has it, else take the run's own.
   const pickWindow = want => {
     const have = windowsOf($("run").value), w = have.includes(want) ? want : have.includes(0.5) ? 0.5 : have[0];

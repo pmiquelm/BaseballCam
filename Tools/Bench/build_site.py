@@ -5,7 +5,7 @@
 
 .github/workflows/results-page.yml publishes it at https://pmiquelm.github.io/BaseballCam/. The results are the ones
 in this checkout, plus the runs that branches on origin have added and not merged yet, so a run shows up as soon as
-it's pushed to a pull request. Branches are only read as data: nothing in them is run.
+it's pushed to a pull request. All are scored on this checkout's marks (history.py). Branches are only read as data: nothing in them is run.
 """
 import json
 import os
@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
+import history  # noqa: E402
 
 HISTORY = "Tools/Bench/pitch_results.jsonl"
 
@@ -55,7 +56,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sets = bench.split()
-    data = {"results": results(), "clips": [dict(c, set=sets[c["name"]]) for c in bench.clips()]}
+    data = {"results": history.rescored(results()), "clips": [dict(c, set=sets[c["name"]]) for c in bench.clips()]}
     with open(os.path.join(bench.BENCH, "pitches.html"), encoding="utf-8") as f:
         page = f.read()
     # "<" escaped, so no text in the data can end the script.

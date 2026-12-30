@@ -8,7 +8,9 @@
 # 2. Learns the models again, from the tuning clips' marks only (split.tsv): signals.py, then ideas.py.
 # 3. Scores each labelled clip by each signal, the detector before them, and each option alone and added to fused, within
 #    0.25, 0.5 and 2 s. A clip may have only some exact marks: the narrow windows then count just those.
+# 4. Scores every earlier run in the history again on these marks (history.py), so that all runs compare.
 #
+# About 15 minutes on an M4 iMac: everything is learned six times and averaged (ORDERS in signals.py).
 # Needs the clips in ~/DirectorLab/videos/clips. Commit first, so the run names a commit that has the code it used.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -36,3 +38,4 @@ fi
 python3 Tools/Bench/signals.py train
 python3 Tools/Bench/ideas.py train
 python3 Tools/Bench/pitches.py --record "$note" --options
+python3 Tools/Bench/history.py

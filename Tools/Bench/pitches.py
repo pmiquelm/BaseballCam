@@ -52,12 +52,16 @@ Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is 
 """
 import argparse
 import array
-import audioop
 import glob
 import json
 import os
 import subprocess
 import sys
+
+try:
+    import audioop
+except ImportError:  # gone from Python 3.13; only reading sound needs it, not scoring (history.py, build_site.py)
+    audioop = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench  # noqa: E402
@@ -759,12 +763,13 @@ def record(a):
     Each clip is read from its saved file when there is one, else streamed (unless --source says otherwise)."""
     import datetime
     import multiprocessing
+    import history
     here = os.path.dirname(os.path.abspath(__file__))
     git = lambda *args: subprocess.run(["git", "-C", here] + list(args), stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL).stdout.decode().strip()
     changed = [l for l in git("status", "--porcelain", "--", here).splitlines() if l.endswith(".py")]
     common = {"run": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
-              "dirty": bool(changed), "note": a.record}
+              "dirty": bool(changed), "note": a.record, "marks": history.marks()[1]}
     names = []
     for name in a.clips or clips():
         try:
