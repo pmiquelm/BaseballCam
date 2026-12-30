@@ -206,7 +206,7 @@ function render() {
 
   // Across videos, tuning vs held out
   html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Tuning: found</th><th class="num">false / 10 min</th><th class="num">Held out: found</th><th class="num">false / 10 min</th><th class="num">Median timing</th><th class="num">Late / early</th></tr></thead><tbody>`;
-  const all = runRows(run, "all");
+  const all = runRows(run, set === "exact" ? "exact" : "all");
   for (const c of CRITERIA) {
     const t = sum(all.filter(r => r.criterion === c.key && r.set === "tune")), h = sum(all.filter(r => r.criterion === c.key && r.set === "test"));
     const b = sum(all.filter(r => r.criterion === c.key));

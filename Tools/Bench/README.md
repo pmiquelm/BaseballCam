@@ -15,7 +15,8 @@ code.
 | `fetch.sh` | Saves clips into `~/DirectorLab/videos/clips/` (video is never committed); only needed to work from files |
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
-| `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (sound, vision, radar, combined), added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
+| `signals.py`, `signal_models.json` | The detector's learned signals (the pitcher's delivery, the ball's path, the pop) and what they learned from the tuning clips' marks: see *The learned signals* |
+| `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
@@ -145,6 +146,32 @@ Then commit the truth files and run the bench again (it only re-scores).
 
 Until *I watched the whole clip* is ticked, wide shots outside your plays still count as false cuts, but the
 ledger marks the clip's truth as incomplete.
+
+## The learned signals
+
+`pitches.py` finds pitches with three signals learned from the marks (`signals.py`) and puts them together (`fused`):
+
+- **delivery**: the pitcher's body over the 2.4 s before the ball arrives, from the pitch scan. It adapts to each clip's
+  pitcher from the clip's own clearest deliveries, and also gives the windup's start.
+- **ball**: small moving dots linked into one smooth path from the pitcher's hand. Works where the ball stands out from
+  the picture's noise.
+- **pop**: whether a sharp sound is like a mitt or a bat.
+
+Ball and sound count only as far as a clip shows they can be trusted: how often they are there at its clearest
+deliveries. How late the sound arrives is measured the same way. Neither uses the clip's marks. A clip with no pitch scan
+(`scan.sh`) falls back to the older `scored` signal.
+
+After marking more pitches in tuning clips, learn again and record (under a minute each on the M4 iMac):
+
+```bash
+python3 Tools/Bench/signals.py train
+python3 Tools/Bench/pitches.py --record "what changed"
+```
+
+Every tuning clip is scored by models learned without it, so its own marks never help its score. The held-out clips
+are never learned from. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
+so the results page tags those clips *loose marks* and opens on the exact ones. A warm-up mark that isn't exact covers
+2 s: a detection there isn't counted as false.
 
 ## Scoring (`directorlab score`)
 
