@@ -328,6 +328,7 @@ function drawLegend() {
 const REACTION = 0.2;   // seconds of reaction time taken off a pitch or play start marked while the video plays
 const MATCH = 0.5;      // a detector pitch within this of a marked one is the same pitch (as Tools/Bench/pitches.py)
 const LANES = [["vision", "Vision"], ["radar", "Radar"], ["sound", "Sound"], ["combined", "Combined"]];   // one timeline lane each
+const NEWER = { vision: "delivery", sound: "pop" };   // a lane shows the learned signal where the run has it
 const LANE_TOP = 35, LANE_H = 19;   // the first lane (the director's; then plausible, then LANES) and each lane's height, px
 const MOVE = 0.6;       // pressing P within this of a pitch moves it instead of adding one
 let clips = [], clip = null;      // clip = the entry from clips.tsv
@@ -369,7 +370,7 @@ function pickRun() {
     ...runs.map(x => opt(x.run, `${x.run.slice(5, 16).replace("T", " ")} · ${x.note}`, x === run)));
   $("run").title = run ? run.note : "";
   const from = run ? run.times : latest;
-  lanes = Object.fromEntries(LANES.map(([k]) => [k, from[k] ? [...from[k]].sort((a, b) => a - b) : null]));
+  lanes = Object.fromEntries(LANES.map(([k]) => [k, (from[NEWER[k]] || from[k]) ? [...(from[NEWER[k]] || from[k])].sort((a, b) => a - b) : null]));
   hasDetector = !!lanes.combined; matchWin = run ? run.match : MATCH;
   proposals = lanes.combined || [];
 }
