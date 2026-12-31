@@ -1,7 +1,7 @@
 name: Results page
 
 # Publishes the Pitch results page (Tools/Bench/pitches.html) at https://pmiquelm.github.io/BaseballCam/ whenever
-# recorded results are pushed to a pull request or reach main.
+# recorded results are pushed to a pull request or reach main, and when the marks on main change.
 # Needs Settings > Pages > Source: GitHub Actions.
 #
 # pull_request_target runs main's copy of this file and checks out main, so a pull request's code never runs here;
@@ -13,6 +13,9 @@ on:
       - Tools/Bench/pitch_results.jsonl
       - Tools/Bench/pitches.html
       - Tools/Bench/build_site.py
+      - Tools/Bench/history.py
+      - Tools/Bench/pitches.py
+      - Tools/Bench/truth/*.json # new marks: every run is scored on them
       - Tools/Bench/*.tsv
       - .github/workflows/results-page.yml
   pull_request_target:

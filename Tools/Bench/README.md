@@ -17,6 +17,7 @@ code.
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
 | `signals.py`, `signal_models.json` | The detector's learned signals (the pitcher's delivery, the ball's path, the pop) and what they learned from the tuning clips' marks: see *The learned signals* |
 | `ideas.py`, `idea_models.json` | Options on top of those signals, each a switch: see *Options, and rescoring them all* |
+| `history.py` | Scores every recorded run again on the current marks; `rescore.sh` runs it |
 | `rescore.sh` | One command: learns again and scores every option, old and new, for the results page |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
@@ -165,7 +166,7 @@ deliveries. How late the sound arrives is measured the same way. Neither uses th
 
 Every tuning clip is scored by models learned without it, so its own marks never help its score. The held-out clips
 are never learned from. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
-so the results page tags those clips *loose marks* and opens on the exact ones. A warm-up mark that isn't exact covers
+so the results page tags a clip without them *loose marks*. Every marked pitch has been exact since Dec 30. A warm-up mark that isn't exact covers
 2 s: a detection there isn't counted as false.
 
 ### Options, and rescoring them all
@@ -187,26 +188,101 @@ near a loose one counts neither way there. With `--trial` first, everything goes
 clips' scores aren't shown. To try options on the tuning clips only: `python3 Tools/Bench/ideas.py tune plate learn
 plate+learn`.
 
-On the tuning clips (Dec 30; 64 exactly marked pitches within 0.5 s, 43 loose ones within 2 s; two of the 107 marks lie at
-or past their clip's end and can't be found):
+**Chance.** Learning starts from random draws: the order of the examples, and which moments without a pitch are used. So
+everything is learned six times and averaged (`ORDERS` in `signals.py`), the delivery models after each has adapted to the
+clip, since adapting magnifies small differences. That steadies the results but doesn't remove chance: another set of draws
+(`ORDER_SET=1 Tools/Bench/rescore.sh --trial "other orders"`) still moves an option by up to about 5 pitches of 170. The whole
+command takes about 22 minutes on an M4 iMac.
 
-| Option | Exact: found, false | Loose: found, false | Could run live? |
+**When the marks change**, `rescore.sh` also scores every earlier run again (`history.py`), so the results page compares all
+runs on the same marks and says which. Only the scoring is new: an old run keeps its detections, from models learned on the
+marks of its day. A clip marked later isn't in the older runs, so runs are compared only on the clips they share. So scores written down earlier, in `docs/AlgorithmEvolution.md` for example, differ from the page's.
+
+**Fair test, Dec 31.** 4uVR and elON were marked after the models were learned, and scored before learning again. Found, false
+within 0.25 / 0.5 / 2 s:
+
+| Never seen before | 4uVR (22) | elON (20) |
+|---|---|---|
+| `scored` | 13, 12 / 13, 12 / 14, 11 | 4, 9 / 4, 9 / 5, 8 |
+| `delivery` alone | 1, 19 / 3, 17 / 8, 12 | 1, 14 / 2, 13 / 5, 10 |
+| **`fused`** | 2, 22 / 4, 20 / 12, 12 | 1, 17 / 2, 16 / 6, 12 |
+| `fine` | 2, 18 / 2, 18 / 6, 14 | 0, 21 / 3, 18 / 6, 15 |
+| `plate` | 2, 19 / 4, 17 / 11, 10 | 1, 10 / 2, 9 / 4, 7 |
+| `ball2+plate` | 2, 20 / 4, 18 / 12, 10 | 1, 14 / 2, 13 / 5, 10 |
+| `fine+ball2+plate` | 2, 15 / 2, 15 / 6, 11 | 0, 15 / 1, 14 / 3, 12 |
+| `fine+ball2+plate+learn` | 2, 15 / 2, 15 / 6, 11 | 0, 16 / 2, 14 / 4, 12 |
+| `fine+ball2+plate+live` | 2, 16 / 2, 16 / 6, 12 | 0, 16 / 1, 15 / 2, 14 |
+
+On both clips the scan watches the wrong person: the third baseman on 4uVR, empty outfield on elON. The boxes come from the
+roles in the clip's analysis, which put the mound in the wrong place. On elON the analysis also has nobody as pitcher on the
+mound from 2:25 to 5:56, so the plausibility filter rules out 13 of its 20 pitches. `scored` leans on sound and holds up better.
+
+**The run of Dec 31**, on 212 exact marks in 10 clips (found, false within 0.5 s). elON joined the learning, 4uVR is held out.
+Tuning clips are scored by models that never saw them. "Before" is the run of Dec 30, 23:31, on the clips both runs have:
+
+| Option | Tuning, 6 clips (126) | Held out, 4 clips (86) | The 5 older tuning clips (106): before, now | The 3 older held-out clips (64): before, now |
+|---|---|---|---|---|
+| before the learned signals (`scored`) | 73, 47 | 45, 22 | 69, 38 → 69, 38 | 32, 10 → 32, 10 |
+| `delivery` alone | 82, 18 | 58, 16 | 92, 2 → 80, 5 | 53, 5 → 53, 2 |
+| `ball` alone | 56, 10 | 4, 4 | 57, 10 → 56, 9 | 4, 3 → 4, 3 |
+| `pop` alone (no sound on SDBM) | 69, 70 | 57, 19 | 67, 59 → 67, 60 | 38, 10 → 40, 9 |
+| `@follow`: delivery, following the camera | 91, 26 | 44, 24 | 102, 7 → 87, 2 | 51, 17 → 40, 9 |
+| `@fine`: delivery, 30 poses a second | 94, 19 | 58, 23 | 103, 8 → 91, 2 | 56, 7 → 54, 5 |
+| `@ball-follow`: ball, following the camera | 56, 7 | 1, 5 | 58, 11 → 56, 6 | 2, 4 → 1, 4 |
+| `@ball2`: ball finder for grainy video | 61, 9 | 3, 5 | 59, 13 → 57, 8 | 5, 4 → 3, 4 |
+| `@plate`: batter, catcher, umpire | 43, 70 | 37, 42 | 42, 63 → 40, 63 | 32, 27 → 29, 30 |
+| **`fused`** (the default) | 102, 21 | 63, 20 | 101, 3 → 100, 5 | 58, 8 → 58, 4 |
+| `follow` | 107, 21 | 51, 29 | 105, 7 → 103, 2 | 50, 17 → 46, 13 |
+| `fine` | 109, 22 | 61, 24 | 106, 4 → 106, 4 | 53, 9 → 56, 7 |
+| `ball2` | 103, 22 | 65, 20 | 101, 5 → 101, 6 | 60, 8 → 58, 4 |
+| `plate` | 102, 12 | 63, 13 | 103, 3 → 100, 3 | 60, 5 → 57, 2 |
+| `learn` | 101, 17 | 60, 17 | 101, 3 → 99, 3 | 54, 7 → 55, 2 |
+| `live` | 95, 27 | 57, 25 | 100, 8 → 94, 10 | 59, 7 → 54, 5 |
+| `rhythm` | 103, 23 | 65, 22 | 102, 7 → 101, 7 | 59, 10 → 58, 5 |
+| `ball2+learn` | 105, 21 | 61, 20 | 104, 3 → 103, 4 | 56, 9 → 55, 5 |
+| `ball2+plate` | 104, 17 | 65, 15 | 102, 3 → 102, 4 | 60, 7 → 58, 2 |
+| `fine+ball2` | 109, 22 | 62, 26 | 105, 9 → 106, 4 | 53, 8 → 56, 7 |
+| `fine+ball2+learn` | 106, 22 | 62, 21 | 105, 8 → 104, 6 | 54, 7 → 56, 4 |
+| `fine+ball2+plate` | 107, 17 | 64, 19 | 104, 6 → 106, 3 | 53, 8 → 59, 6 |
+| `fine+ball2+plate+learn` | 108, 16 | 63, 15 | 105, 7 → 106, 2 | 56, 6 → 59, 3 |
+| `fine+ball2+plate+live` | 105, 20 | 60, 17 | 104, 9 → 104, 5 | 60, 4 → 58, 4 |
+| `fine+ball2+plate+learn+rhythm` | 108, 18 | 64, 18 | 105, 9 → 106, 3 | 61, 7 → 59, 3 |
+
+The body signals alone (`delivery`, `@follow`, `@fine`) got worse on the older clips by more than chance: elON teaches them from
+the wrong person. `fused` and the larger mixes moved within chance. Per clip; ✓ is the goal of 95% found:
+
+| Clip | `scored` | `fused` | `fine+ball2+plate+learn` |
 |---|---|---|---|
-| `fused` | 59, 6 | 42, 4 | no: it learns from the whole clip |
-| + `follow` | 58, 1 | 39, 7 | yes |
-| + `fine` (follows the camera too) | 58, 3 | 41, 3 | yes, but body tracking is most of the work |
-| + `ball2` | 59, 7 | 42, 2 | yes |
-| + `plate` | 60, 8 | 42, 1 | yes: needs 1.2 s after the pitch |
-| + `learn` | 59, 5 | 42, 2 | no |
-| + `live` | 57, 7 | 40, 5 | yes: `fused`, learning only from what came before |
-| + `rhythm` | 60, 7 | 42, 3 | no |
-| `fine+ball2+plate+learn` | 63, 4 | 42, 2 | no |
-| `fine+ball2+plate+live` | 62, 6 | 41, 3 | yes |
+| keR0 (18) | 4, 31 | 17, 2 | 18, 1 ✓ |
+| Tke (19) | 11, 0 | 19, 0 ✓ | 19, 0 ✓ |
+| QmSA (26) | 21, 2 | 22, 2 | 26, 1 ✓ |
+| h3fV (25) | 19, 1 | 25, 0 ✓ | 25, 0 ✓ |
+| zRQc (18) | 14, 4 | 17, 1 | 18, 0 ✓ |
+| elON (20) | 4, 9 | 2, 16 | 2, 14 |
+| edR (held out) (24) | 17, 9 | 21, 1 | 21, 1 |
+| EHYt (held out) (23) | 14, 0 | 23, 0 ✓ | 23, 0 ✓ |
+| SDBM (held out) (17) | 1, 1 | 14, 3 | 15, 2 |
+| 4uVR (held out) (22) | 13, 12 | 5, 16 | 4, 12 |
 
-"Could run live" is about what an option needs to know and when; none has been tried on a phone. `live` still takes the
-pitcher's size and usual place from the whole clip, and judges the first minute by that minute. A difference of one or two
-pitches is noise, and the mixes at the bottom are the best of about 40 variants tried on these same clips: expect less on
-new ones.
+How much chance is left, with three separate sets of draws (Dec 30, the 8 older clips):
+
+| Three sets of orders | Tuning: found | average | Held out: found | average |
+|---|---|---|---|---|
+| `fused` | 100 to 101 | 101, 5 | 55 to 59 | 57, 9 |
+| `fine` | 101 to 106 | 104, 6 | 53 to 57 | 55, 9 |
+| `plate` | 100 to 103 | 101, 5 | 56 to 60 | 59, 6 |
+| `ball2+plate` | 98 to 102 | 100, 5 | 59 to 61 | 60, 7 |
+| `fine+ball2+plate` | 101 to 104 | 103, 7 | 53 to 58 | 55, 7 |
+| `fine+ball2+plate+learn` | 102 to 105 | 104, 7 | 56 to 59 | 57, 6 |
+| `fine+ball2+plate+live` | 103 to 105 | 104, 9 | 58 to 61 | 60, 4 |
+
+`fused` stays the default. The best mix finds 6 more on the tuning clips, where it was also chosen, and as many on the held-out
+clips. Finding the pitcher on every camera comes first: no option helps when the scan looks at someone else.
+
+`fused`, `learn` and `rhythm` need the whole clip, so they can't run live as they are. `plate` needs 1.2 s after the pitch.
+`live` learns only from what came before, but still takes the pitcher's size and usual place from the whole clip, and judges
+the first minute by that minute. Nothing here has been tried on a phone, and the body tracking of `fine` and `plate` is most
+of the wide scan's work.
 
 ## Scoring (`directorlab score`)
 
