@@ -29,6 +29,9 @@ code.
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
 | `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
 
+**Writing the live detector again elsewhere (Swift):** `docs/briefs/live-port.md` goes through V4 Lite and V4 Full step by step, and
+`portcheck.py` compares another program's numbers with the Python's, on a made-up game (`portcheck/invented.json.gz`).
+
 ## The rule
 
 Any change to `BaseballCam/Director/` (detection, roles, the director) needs a bench run before it merges:
