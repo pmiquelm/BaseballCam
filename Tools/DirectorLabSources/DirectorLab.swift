@@ -115,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--second", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -706,6 +706,7 @@ func run() async throws {
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v
                 case "stay": PitcherSearch.stay = v
+                case "shows": PitchGame.shows = v > 0; PitcherSearch.trust = v
                 case "likely": PitcherSearch.likely = v
                 case "skip": ClipSpeedTest.skip = Int(v)
                 case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
@@ -723,6 +724,7 @@ func run() async throws {
                 default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }
+            if let f = args.options["--second"] { ClipSpeedTest.second = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--mix"] { test.mix = try JSONDecoder().decode(PitchDetector.Mix.self, from: Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--given"] {

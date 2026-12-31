@@ -133,4 +133,16 @@ Tried on the way:
 
 The ten clips stay as they were: 190+12 against 190+13. Kept.
 
+**Every idea is scored on two readings** (from Dec 31, evening). Read again without its first frame, a clip shows the same game, yet every reading falls on another frame. That alone moves the score by several pitches, so an idea has to help on both. As filmed, then shifted by one frame, V4 Lite + video, of 212:
+
+| | As filmed | Shifted | Average | Kept? |
+|---|---|---|---|---|
+| The phone build, 9973621 | 190+13 | 183+10 | 186.5+11.5 | |
+| Searching again | 190+12 | 182+9 | 186+10.5 | Yes, for when the camera moves |
+| Keep the place it has while no place has a grade of 1 | 190+10 | 184+10 | 187+10 | No: chance |
+| When the camera is back in a view it knows, go on with the place found there | 190+13 | 183+10 | 186.5+11.5 | Yes. Only SDBM's camera moves: it zooms in at 5:30 and back at 7:50 |
+| **The video model watches every place followed, and its three clearest moments count twice in the grade** | 192+12 | 186+10 | **189+11** | Yes. elON 19 of 20 on both, 17 before |
+| The same, counting 1, 3 or 4 times | 192+13, 192+12, 186+17 | 186+10, 186+10, 187+8 | 189+11.5, 189+11, 186.5+12.5 | |
+| A model of its own for that, which only sees the mound and learned from 80 wrong places too | 192+12 | 187+11 | 189.5+11.5 | No: another model, no better |
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.

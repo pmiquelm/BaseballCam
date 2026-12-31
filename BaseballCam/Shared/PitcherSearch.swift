@@ -39,6 +39,7 @@ struct PitcherSearch {
         let place: PitchPlace, since: Double
         fileprivate(set) var track = PitcherTrack(smooth: false)
         fileprivate(set) var frames: [PitchFrame] = []
+        fileprivate var video: [(t: Double, v: Double)] = []
     }
     private(set) var following: [Followed] = []
     private(set) var settled = false
@@ -57,7 +58,9 @@ struct PitcherSearch {
     static var given: [(t: Double, region: PitchRegion)]?
     /// For the lab: every place judged, at each look.
     private(set) var judged: [String] = []
-    private var now: PitchPlace?
+    private var now: PitchPlace?, home: PitchPlace?
+    /// How much it counts that the video model sees pitches with this place as the mound.
+    static var trust = 2.0
     /// A second search, because nothing happened for long: the last place is kept unless another is clearly a mound.
     private let kept: PitchPlace?
     /// Below this grade no place looks like a mound, and the one it has is kept.
@@ -130,6 +133,9 @@ struct PitcherSearch {
                 guard let f = following.first(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
                 var g: Double = e.clear * e.here + 4 * e.sound + 2 * share
                 judged.append(String(format: "%.0f s: %.2f %.2f %.3f clear %.2f here %.2f sound %.2f share %.2f", t, p.x, p.feet, p.height, e.clear, e.here, e.sound, share))
+                let seen = peaks(f)
+                judged[judged.count - 1] += " video " + seen.map { String(format: "%.1f", $0) }.joined(separator: " ")
+                if Self.trust > 0 { g += Self.trust * seen.prefix(3).map { max(0, min(4, $0) + 1) }.reduce(0, +) / 3 }
                 if let old, p.near(old, 0.6, 0.5, 1.4) { g += 1 }
                 if let now, p.alike(now) { g += Self.stay }
                 if best == nil || g > best!.grade { best = (g, p) }
@@ -144,16 +150,26 @@ struct PitcherSearch {
         }
         guard let p = chosen else { return region }
         if !early, !settled { settled = (past >= Self.least && good >= Self.certain) || past >= (kept == nil ? Self.longest : Self.second) }
+        let new = around(p, usual, home)
+        self.home = home
+        if region.map({ !$0.isLike(new) }) ?? true { region = new; now = p }
+        return region
+    }
+
+    /// The parts of the picture to read if p is the pitcher's place.
+    private func around(_ p: PitchPlace, _ usual: [Character: CGRect], _ home: PitchPlace?) -> PitchRegion {
         var plates = ["C", "B", "U"].compactMap { usual[Character($0)] }
         if plates.isEmpty {
             // Nobody known at the plate: where the umpire or catcher often stands, else below the pitcher.
             plates = [home.map { CGRect(x: $0.x - 0.6 * $0.height, y: $0.feet - $0.height, width: 1.2 * $0.height, height: $0.height) }
                 ?? CGRect(x: p.x - 1.5 * p.height, y: p.feet - 0.2 * p.height, width: 3 * p.height, height: 2 * p.height)]
         }
-        let new = PitchRegion(x: p.x, feet: p.feet, height: p.height, plates: plates)
-        if region.map({ !$0.isLike(new) }) ?? true { region = new; now = p }
-        return region
+        return PitchRegion(x: p.x, feet: p.feet, height: p.height, plates: plates)
     }
+    func around(_ p: PitchPlace) -> PitchRegion { around(p, roles(), home) }
+
+    /// What the video model says at following[i].
+    mutating func add(watched t: Double, _ v: Double, place i: Int) { if !settled { following[i].video.append((t, v)) } }
 
     /// What was read at a place like this one while it was followed, timed by the game's clock.
     func history(of p: PitchPlace) -> Followed? {
@@ -215,6 +231,13 @@ struct PitcherSearch {
     private static func middle(_ p: [PitchPlace], digits: Bool = false) -> PitchPlace {
         func m(_ k: (PitchPlace) -> Double) -> Double { let v = PitchMath.median(p.map(k)); return digits ? PitchMath.round(v, 4) : v }
         return PitchPlace(x: m(\.x), feet: m(\.feet), height: m(\.height))
+    }
+
+    /// The video model's highest moments, 8 s apart.
+    private func peaks(_ f: Followed) -> [Double] {
+        var out: [(t: Double, v: Double)] = []
+        for x in f.video.sorted(by: { $0.v > $1.v }) where out.allSatisfy({ abs($0.t - x.t) >= 8 }) { out.append(x); if out.count == 5 { break } }
+        return out.map(\.v)
     }
 
     /// How much a place looks like a mound after `past` seconds of following it. clear: how much its clearest moments look like deliveries; sound:
