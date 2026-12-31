@@ -37,6 +37,7 @@ assert live["finished"] and live["pitcher"] and live["video"]["seconds"] > 44 an
 assert {"videoCrops", "video"} <= {s["stage"] for s in live["mix"]}, live["mix"]
 for r in clip, live:
     m = r["minutes"]
-    assert m and m[0]["work"] > 0 and abs(sum(x["seconds"] for x in m) - r["video"]["seconds"]) < 2, m
+    # Of a clip that repeats, as in the live test, the minutes are those of the first time through.
+    assert m and m[0]["work"] > 0 and abs(sum(x["seconds"] for x in m) - clip["video"]["seconds"]) < 2, m
 assert 0 < live["minutes"][0]["inTime"] <= 1, live["minutes"]
 PY

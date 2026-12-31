@@ -23,6 +23,9 @@ because of the heat.
 Every result also has the detector's work minute by minute, with the heaviest minute and, while filming, the one where the least was done in time.
 The average says little about the first minutes, when it also looks for the pitcher.
 
+The auto director is listed apart from the detector: its time per look, or, on the cameras' picture, the time from a frame to its answer. The system
+may start its people search on a slow part of the chip, which makes it take several times as long; compare with *People search, 480x270* on each part.
+
 The detector needs about 10 seconds to see where the pitcher stands and 20 more to learn what is ordinary for him; it calls nothing before that,
 and learns again every minute for 10 minutes. A call comes about 2.3 seconds after the ball.
 
