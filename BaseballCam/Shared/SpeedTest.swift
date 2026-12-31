@@ -728,6 +728,8 @@ final class LivePitches {
     /// The app's own analysis of the camera the detector watches, with everybody's box.
     func analysis(_ f: FrameFeatures) {
         guard !analyses else { return }
+        // The app's director times nothing itself. If the system runs it on a slow part of the chip, this grows a lot.
+        clock.add(.director, crop: "from frame to answer", SpeedMachine.now - f.hostTime)
         lock.lock(); let from = start, game = lockedGame; lock.unlock()
         if let from, let game { game.add(analysis: f, at: f.hostTime - from) }
     }
