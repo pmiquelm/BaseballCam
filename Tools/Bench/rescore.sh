@@ -46,6 +46,9 @@ if [ -n "$trial" ]; then
 fi
 python3 Tools/Bench/signals.py train
 python3 Tools/Bench/ideas.py train
-[ ${#whole[@]} -gt 0 ] || python3 Tools/Bench/live.py prepare "${labelled[@]}"
+if [ ${#whole[@]} -eq 0 ]; then
+  SCAN_WIDE=1 SCAN_BUILD=1 Tools/Bench/scan.sh      # the scanner as it is now
+  python3 Tools/Bench/live.py prepare "${labelled[@]}"
+fi
 python3 Tools/Bench/pitches.py --record "$note" --options ${whole[@]+"${whole[@]}"}
 python3 Tools/Bench/history.py

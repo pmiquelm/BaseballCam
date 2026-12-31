@@ -1,5 +1,9 @@
 # Pitch detector: log of ideas tried
 
+**Since Dec 31, 08:11 every idea is judged live** (`live.py`: nothing from later is known, calls at most 2.5 s after the ball) on all ten marked clips, 212
+pitches, each by models that never saw the clip, and by what it costs to run. Those rows are in the second table, *Live*. The first table was judged
+with the whole clip known:
+
 One row per idea. Scores are found + false within 0.5 s on the six **tuning** clips (126 pitches), each judged by models that
 never saw the clip. The held-out clips (edR, EHYt, SDBM, 4uVR) are scored once, at the end, and never used to choose.
 "Best mix" is `fine+ball2+plate`. Two sets of random orders are given as a / b where both were run.
@@ -55,3 +59,13 @@ Design fixed in 5b2a38e, then the held-out clips scored, once. Found + false wit
 - On the held-out clips the best mix is no better than `fused`, or `plate` alone added to it (80+7): differences of that size are chance.
   Its case rests on the tuning clips and the unmarked cameras.
 - `fine+ball2+plate` is the default since c945b2a (the owner's decision).
+
+## Live
+
+Found + false of 212 within 0.5 s, then the average and the worst camera (F1), then minutes of an M4 iMac per 10 minutes of video (a phone: up to 2).
+
+| Date | Idea | Why | Result | Kept? | Variants tried |
+|---|---|---|---|---|---|
+| Dec 31 | Play each clip as a game: past only, a call 2.2 s after the ball, never taken back | The owner's rule: it has to work live | Best mix 187+24, 87%, 48% (SDBM), 9.6 min. The same models with the whole clip: 202+13. Cut short at three moments, every call stays the same (45 checks) | Kept: the way everything is judged | 1 |
+| Dec 31 | The same for the options | Which mix is best live? | `plate` 186+26 (8.6 min), `ball2` 184+34, `fused` 181+36, `fine` 176+43. `plate` is as good as the best mix within chance, and cheaper | `plate` is the starting point for a light version | 11 options |
+| Dec 31 | The pitcher's box from a whole-clip reading, used only once the live choice had found him | One reading per clip instead of one per place chosen | 73+12 against 70+10 on 4 clips; but the box itself knows the future | Dropped | 1 |
