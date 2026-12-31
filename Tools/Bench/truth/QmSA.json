@@ -28,6 +28,7 @@
     {"t": 210.333, "windup": 209.2, "snapped": true},
     {"t": 222.333, "windup": 221.133, "snapped": true},
     {"t": 237.633, "windup": 236.2, "snapped": true},
+    {"t": 258.733, "windup": 257.333, "snapped": true},
     {"t": 274.667, "windup": 273.233, "snapped": true},
     {"t": 290.1, "windup": 288.567, "snapped": true},
     {"t": 312.133, "windup": 310.8, "snapped": true},
