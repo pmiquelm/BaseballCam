@@ -214,6 +214,7 @@
   <a href="/pitches" id="results" style="color:var(--accent);font-size:13px;white-space:nowrap">Pitch results →</a>
   <span id="overall" class="muted"></span>
   <label id="srcPick">Play from <select id="src" style="min-width:0"><option value="files">saved file</option><option value="stream">YouTube</option></select></label>
+  <button id="useFiles" hidden title="Play the clips saved on this computer instead of YouTube: pick the folder they are in (DirectorLab/videos/clips). They stay on this computer.">Use saved videos</button>
   <button id="copyLink" title="A link that opens this clip at this moment">Copy link</button>
   <button id="compare" aria-pressed="false"><b>C</b> compare with the auto labels</button>
   <label id="runPick" hidden>Detector run <select id="run" style="min-width:0;max-width:270px"></select></label>
@@ -404,10 +405,10 @@ class YouTubePlayer {
   }
   failed(code) {
     const blocked = code === 101 || code === 150;
-    status(blocked ? "This video can't be embedded" + (SITE ? "" : ": play it from the saved file") : `YouTube player error ${code}`, "warn");
+    status(blocked ? "This video can't be embedded" + (PHONE ? "" : ": play it from the saved file") : `YouTube player error ${code}`, "warn");
     if (!blocked || $("ytmsg")) return;
     const el = document.createElement("div"), a = document.createElement("a");
-    el.id = "ytmsg"; el.textContent = "Its owner only lets this video play on YouTube itself, so this clip can only be marked on the Mac, from the saved file.";
+    el.id = "ytmsg"; el.textContent = "Its owner only lets this video play on YouTube itself, so this clip can only be marked on a computer that has it saved.";
     a.href = `https://www.youtube.com/watch?v=${encodeURIComponent(this.clip.youtube)}&t=${Math.floor(this.c0)}s`; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Watch it on YouTube";
     el.append(a); $("ytwrap").append(el);
   }
@@ -445,7 +446,8 @@ function setPlayer(c) {
     video = new YouTubePlayer($("ytwrap"), c, +(localStorage.getItem("label.pos." + c.name) || 0));
   } else {
     $("ytwrap").hidden = true; $("ytwrap").innerHTML = ""; videoEl.hidden = false;
-    videoEl.src = "/video/" + encodeURIComponent(c.name);
+    if (videoEl.src.startsWith("blob:")) URL.revokeObjectURL(videoEl.src);
+    videoEl.src = SITE ? URL.createObjectURL(saved.get(c.name)) : "/video/" + encodeURIComponent(c.name);
   }
   video.ontimeupdate = onTime;
   document.querySelectorAll('[data-rate="3"]').forEach(b => b.disabled = video !== videoEl);
@@ -688,8 +690,65 @@ async function signIn() {
       : e.status === 403 || e.status === 404 ? `This key can't write to ${SITE.repo}. It needs that repository selected, and Contents: Read and write.` : `Couldn't check the key: ${e.message}`;
   }
 }
+
+// ---- the published page on a computer that has the clips saved: it plays those files, read straight from their folder ----
+const saved = new Map();   // clip -> File
+const folderStore = async (mode, f) => new Promise((ok, no) => {   // the browser remembers the folder between visits
+  const open = indexedDB.open("labeller", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("kept");
+  open.onerror = () => no(open.error);
+  open.onsuccess = () => { const q = f(open.result.transaction("kept", mode).objectStore("kept")); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); };
+});
+function keepClip(file) {
+  const m = /^(.+)\.(mp4|mov|m4v)$/i.exec(file.name);
+  if (m && SITE.clips.some(c => c.name === m[1])) saved.set(m[1], file);
+}
+async function readFolder(dir, depth = 0) {   // the clips folder, or one it's in
+  for await (const e of dir.values()) {
+    if (e.kind === "file") { if (/\.(mp4|mov|m4v)$/i.test(e.name) && SITE.clips.some(c => c.name === e.name.replace(/\.\w+$/, ""))) keepClip(await e.getFile()); }
+    else if (depth < 2 && !e.name.startsWith(".")) await readFolder(e, depth + 1);
+  }
+}
+function savedReady() {
+  for (const c of SITE.clips) c.video = saved.has(c.name);
+  $("srcPick").hidden = !saved.size; $("useFiles").hidden = saved.size > 0;
+}
+async function useSaved() {
+  if (!saved.size) return toast("No clips in that folder: pick DirectorLab/videos/clips");
+  savedReady(); src = "files"; $("src").value = src; localStorage.setItem("label.src", src);
+  toast(`${saved.size} of ${SITE.clips.length} clips play from this computer`);
+  if (clip) { localStorage.setItem("label.pos." + clip.name, video.currentTime); await openClip(clip.name); }
+}
+async function pickFolder() {
+  if (!window.showDirectoryPicker) {   // Safari and Firefox: the same, but the folder has to be picked at every visit
+    const i = Object.assign(document.createElement("input"), { type: "file", webkitdirectory: true });
+    i.onchange = () => { [...i.files].forEach(keepClip); useSaved(); };
+    return i.click();
+  }
+  let dir = await folderStore("readonly", s => s.get("clips")).catch(() => null);
+  try {
+    if (!dir || await dir.requestPermission({ mode: "read" }) !== "granted") dir = await showDirectoryPicker({ id: "clips", mode: "read" });
+    await readFolder(dir);
+    if (!saved.size) { dir = await showDirectoryPicker({ id: "clips", mode: "read" }); await readFolder(dir); }
+  } catch (e) { if (e.name === "AbortError") return; await folderStore("readwrite", s => s.delete("clips")).catch(() => {}); return toast("Couldn't read that folder: pick it again"); }
+  if (saved.size) folderStore("readwrite", s => s.put(dir, "clips")).catch(() => {});
+  await useSaved();
+}
+async function savedFromLastVisit() {   // without a click only if the browser still allows it; else the button asks
+  if (!SITE || PHONE) return;
+  $("useFiles").hidden = false;
+  try {
+    const dir = window.showDirectoryPicker && await folderStore("readonly", s => s.get("clips"));
+    if (dir && await dir.queryPermission({ mode: "read" }) === "granted") await readFolder(dir);
+  } catch { saved.clear(); }
+  savedReady();
+}
+if (SITE) videoEl.addEventListener("error", () => {   // moved or deleted since, or a format this browser can't play
+  if (!clip || !clip.video || !videoEl.getAttribute("src")) return;
+  saved.delete(clip.name); savedReady(); openClip(clip.name).then(() => toast("Couldn't play the saved file: playing from YouTube"));
+});
 if (SITE) {
-  $("srcPick").hidden = true; $("results").href = "../";
+  $("srcPick").hidden = true; $("useFiles").onclick = pickFolder; $("results").href = "../";
   $("status").onclick = () => { $("sync").showModal(); drawSync(); };
   $("repoName").textContent = SITE.repo.split("/")[1];
   $("tokenLink").href = "https://github.com/settings/personal-access-tokens/new?" + new URLSearchParams({ name: "BaseballCam labels", description: "Saves marks from the online labeller", target_name: SITE.repo.split("/")[0], expires_in: "366", contents: "write" });
@@ -712,9 +771,9 @@ async function copyLink() {
   try { await navigator.clipboard.writeText(url); toast("Link to this moment copied"); } catch { prompt("Link to this moment", url); }
 }
 async function loadClips() {
-  const r = await store.clips();
+  const [r] = await Promise.all([store.clips(), savedFromLastVisit()]);
   clips = r.clips;
-  src = SITE ? "stream" : localStorage.getItem("label.src") || r.source || "files";
+  src = SITE && !saved.size ? "stream" : localStorage.getItem("label.src") || (SITE ? "files" : r.source) || "files";
   $("src").value = src;
   const q = new URLSearchParams(location.search);
   const asked = q.get("clip"), last = localStorage.getItem("label.clip");
@@ -759,7 +818,7 @@ function drawClips() {
     if (st.done) done++;
     b.className = (clip && c.name === clip.name ? "cur " : "") + (st.done ? "done" : "");
     b.title = c.camera;
-    b.innerHTML = `<b>${c.name}${st.done ? " ✓" : ""}${c.video || SITE ? "" : " <small class=\"muted\">YouTube</small>"}</b>`
+    b.innerHTML = `<b>${c.name}${st.done ? " ✓" : ""}${c.video || SITE && !saved.size ? "" : " <small class=\"muted\">YouTube</small>"}</b>`
       + `<span class="${st.plays[1]}">${st.plays[0]}</span><span class="${st.pitches[1]}">${st.pitches[0]}</span>`;
     b.onclick = () => { b.blur(); openClip(c.name); };
     host.appendChild(b);
