@@ -362,6 +362,7 @@ final class PitchGame {
     private var current: PitchSight?
     private var leaving: (sight: PitchSight, until: Double)?        // the last place, for the pitches before the change
     private var searched: [PlaceSight] = []
+    private var reading: [Int] = []          // of them, those still followed
     private var looks: [(place: Int, f: PitchFrame)] = [], round = 0, began = 0.0      // of the search under way
     private var facing = 0                                                             // the camera's view, a new number for each
     private var turned = (x: 0.0, y: 0.0)
@@ -390,6 +391,9 @@ final class PitchGame {
     }
     /// Whether the video model also looks at the places the search follows.
     static var shows = true
+    /// For the lab: keeps what it said of each place: when, said at, place, x, feet, height, how much.
+    static var keeps = false
+    private(set) var shownThere: [[Double]] = []
     private var shown: [(place: PlaceSight, t: Double, p: [[UInt8]])] = []
     func add(watched p: [[UInt8]], at t: Double, from s: PitchSight) {
         while watches(s, at: t) { s.watched += 1; add(pictures: p, at: t, from: s) }
@@ -433,13 +437,13 @@ final class PitchGame {
         }
     }
     /// The places where the pitcher may be standing, to read as well while the search goes on.
-    var places: [PlaceSight] { locked { searched } }
+    var places: [PlaceSight] { locked { reading.map { searched[$0] } } }
     /// The camera's movement so far.
     var shift: (x: Double, y: Double) { locked { turned } }
 
     /// The pictures have another size from now on: heat lowers the camera's resolution in the middle of a game. Everything known is in
     /// fractions of the picture and stays; only what reads the pictures is made anew. Call from the queue that asks for `sights`.
-    func resize(_ s: CGSize) { locked { size = s; resized = true; current = nil; leaving = nil; searched = [] } }
+    func resize(_ s: CGSize) { locked { size = s; resized = true; current = nil; leaving = nil; searched = []; reading = [] } }
 
     /// A new frame has come, whatever will be read in it.
     func arrived(_ t: Double, fps f: Double) { locked { newest = max(newest, t); fps = f } }
@@ -502,7 +506,7 @@ final class PitchGame {
         again.append((now, "the camera is back"))
         busyAt = now
         search = l.search
-        locked { round += 1; looking = false; searched = []; looks = []; current = nil; leaving = nil }
+        locked { round += 1; looking = false; searched = []; reading = []; looks = []; current = nil; leaving = nil }
         begin(l.region, now)
     }
 
@@ -513,7 +517,7 @@ final class PitchGame {
         search = PitcherSearch(delivery: models.mound, aspect: Double(size.width / size.height), began: now, keeping: r)
         locked {
             round += 1; began = now; crowdDue = now + 5; looking = true
-            searched = []; looks = []
+            searched = []; reading = []; looks = []
             if r == nil { current = nil; leaving = nil }
         }
     }
@@ -579,7 +583,12 @@ final class PitchGame {
                 if x.place.seer == nil { x.place.seer = PitchWatch(net) }
                 x.place.seer!.add(x.p)
                 let c = x.place.seer!.curve
-                while x.place.told < c.count { search.add(watched: x.place.from + Double(x.place.told) / PitchNet.rate, Double(c[x.place.told]), place: x.place.index); x.place.told += 1 }
+                while x.place.told < c.count {
+                    let at = x.place.from + Double(x.place.told) / PitchNet.rate
+                    if Self.keeps { shownThere.append([at, now, Double(100 * x.place.round + x.place.index), x.place.place.x, x.place.place.feet, x.place.place.height, Double(c[x.place.told])]) }
+                    search.add(watched: at, Double(c[x.place.told]), place: x.place.index)
+                    x.place.told += 1
+                }
             }
             if !p.isEmpty { video += SpeedMachine.now - from; clock.add(.video, SpeedMachine.now - from) }
         }
@@ -634,7 +643,8 @@ final class PitchGame {
     /// Someone to read each place the search follows.
     private func follow(_ now: Double) {
         let places = search.settled ? [] : search.following.map(\.place)
-        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, round: round, size: size, region: search.around(p), fps: fps) } }
+        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, round: round, size: size, region: search.around(p), fps: fps) }
+            reading = places.indices.filter { search.following[$0].active } }
     }
 
     private func forget(before old: Double, _ now: Double) {

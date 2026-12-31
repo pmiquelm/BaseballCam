@@ -28,6 +28,7 @@ struct PitcherSearch {
     static let history = 10.0            // s: a place says nothing until it has been followed this long
     static var stay = 0.5                // how much better another place must look
     static var most = 6                  // places followed from one look
+    static var patience = 1              // a place not among them at so many looks in a row isn't read any more
     /// From this second on, a place this clearly a mound ends the search.
     static let least = 60.0
     static var certain = 5.0
@@ -40,6 +41,9 @@ struct PitcherSearch {
         fileprivate(set) var track = PitcherTrack(smooth: false)
         fileprivate(set) var frames: [PitchFrame] = []
         fileprivate var video: [(t: Double, v: Double)] = []
+        /// Looks in a row at which it wasn't among the likeliest places.
+        fileprivate var out = 0
+        var active: Bool { out < PitcherSearch.patience }
     }
     private(set) var following: [Followed] = []
     private(set) var settled = false
@@ -130,7 +134,7 @@ struct PitcherSearch {
         if early { chosen = kept ?? old } else if settled { chosen = now } else {
             var best: (grade: Double, place: PitchPlace)?
             for (p, share) in likely {
-                guard let f = following.first(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
+                guard let f = following.last(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
                 var g: Double = e.clear * e.here + 4 * e.sound + 2 * share
                 judged.append(String(format: "%.0f s: %.2f %.2f %.3f clear %.2f here %.2f sound %.2f share %.2f", t, p.x, p.feet, p.height, e.clear, e.here, e.sound, share))
                 let seen = peaks(f)
@@ -193,10 +197,11 @@ struct PitcherSearch {
         var ps = all.filter { p in p.place.x > -0.02 && p.place.x < 1.02 && (home.map { p.place.height < 0.72 * $0.height && p.place.feet < $0.feet - 0.1 * $0.height } ?? true) }
         ps = PitchMath.best(ps.map(worth)).prefix(Self.most).map { ps[$0] }
         for i in ps.indices {
-            if let f = following.first(where: { $0.place.near(ps[i].place, 0.35, 0.25, 1.25) }) { ps[i].place = f.place } else {
+            if let f = following.last(where: { $0.active && $0.place.near(ps[i].place, 0.35, 0.25, 1.25) }) { ps[i].place = f.place } else {
                 following.append(Followed(place: ps[i].place, since: t))
             }
         }
+        for i in following.indices { following[i].out = ps.contains { $0.place == following[i].place } ? 0 : following[i].out + 1 }
         return (ps, home)
     }
 

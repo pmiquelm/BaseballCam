@@ -63,7 +63,11 @@ final class PitchView {
 }
 
 final class PitchDetector {
-    static let decide = 2.2, look = 0.6, gap = 8.0
+    static let decide = 2.2, look = 0.6
+    /// Seconds from one call to the next. Sooner, from 2.5 s on, only a moment that scores `over` more than the last call.
+    static var gap = 7.5, over = 0.5
+    /// The video model's lowest word that counts.
+    static var floor = -8.0
     /// The lowest score that is a call: 0 = as likely as not.
     var least = 0.5
     /// When it learns again from everything before. After 10 minutes it knows the pitcher and the camera.
@@ -87,6 +91,7 @@ final class PitchDetector {
     private var lessons: [Lesson] = []
     private var decided = -Double.infinity
     private(set) var calls: [PitchCall] = []
+    private var lastScore = 0.0
     /// Seconds each lesson took, for the speed test.
     private(set) var lessonTimes: [(t: Double, took: Double)] = []
 
@@ -121,7 +126,7 @@ final class PitchDetector {
         func said(_ t: Double) -> Double? { curve.lazy.filter { abs($0.t - t) <= 0.34 }.map(\.v).max() }
         func weigh(_ s: Double, _ n: Double?) -> Double {
             guard let n else { return s }
-            return mix.both[0] + mix.both[1] * max(-6, min(6, s)) + mix.both[2] * max(-8, min(4, n))
+            return mix.both[0] + mix.both[1] * max(-6, min(6, s)) + mix.both[2] * max(Self.floor, min(4, n))
         }
         for c in all {
             let n = said(c.t)
@@ -174,14 +179,15 @@ final class PitchDetector {
         for i in lessons.indices { all += lessons[i].candidates(self, now: now, since: max(0, decided - 1), last: last) }
         if watches { all = mixed(Self.videoOnly ? [] : all, from: decided - 1, to: now) }
         all.sort { $0.t < $1.t }
-        if keepsAll { for c in all where c.t > decided && c.t <= sure { judged.append([c.t, c.fused, c.net ?? -99]) } }
+        if keepsAll { for c in all where c.t > decided && c.t <= sure { judged.append([c.t, c.fused, c.net ?? -99] + crowd.share(c.t)) } }
         var new: [PitchCall] = []
         for (i, c) in all.enumerated() where c.t > decided && c.t <= sure {
-            if c.score <= least || (calls.last.map { c.t - $0.t < Self.gap } ?? false) { continue }
+            if c.score <= least || (calls.last.map { c.t - $0.t < Self.gap && (c.t - $0.t < 2.5 || c.score < lastScore + Self.over) } ?? false) { continue }
             if all[(i + 1)...].contains(where: { $0.t <= c.t + Self.look && $0.early > c.score }) { continue }
             let call = PitchCall(t: PitchMath.round(c.t, 2), said: PitchMath.round(c.t + Self.decide, 2),
                                  score: PitchMath.round(PitchMath.sigmoid(c.score), 2), why: c.why)
             calls.append(call)
+            lastScore = c.score
             new.append(call)
         }
         decided = sure

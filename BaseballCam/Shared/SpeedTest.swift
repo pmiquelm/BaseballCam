@@ -946,7 +946,7 @@ final class ClipSpeedTest {
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
-    private(set) var judged: [[Double]] = [], searchJudged: [String] = [], again: [(t: Double, why: String)] = []
+    private(set) var judged: [[Double]] = [], searchJudged: [String] = [], again: [(t: Double, why: String)] = [], shownThere: [[Double]] = []
     private(set) var curves: [(from: Double, to: Double, v: [Float])] = []
 
     init(url: URL, detector: PitchVersion, seconds: Double = 600) {
@@ -1137,6 +1137,7 @@ final class ClipSpeedTest {
         judged = game.judged
         searchJudged = game.searchJudged
         again = game.again
+        shownThere = game.shownThere
         result.pitcher = game.regions.map { [$0.t, $0.region.x, $0.region.feet, $0.region.height] }
     }
 

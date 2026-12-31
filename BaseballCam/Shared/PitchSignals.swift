@@ -666,6 +666,12 @@ struct PlateCrowd {
         there.append(share.filter { $0 >= 0.2 }.count >= 2)
     }
 
+    /// How often umpire, batter and catcher were seen in the 3 s until 1 s after t. For the lab.
+    func share(_ t: Double) -> [Double] {
+        let a = PitchMath.place(t - 2, in: at), b = PitchMath.place(t + 1, in: at, after: true)
+        return (0..<3).map { a < b ? Double(sums[b][$0] - sums[a][$0]) / Double(b - a) : -1 }
+    }
+
     /// Judged by what was seen until upTo. True where the analysis can't judge the clip.
     func possible(_ t: Double, upTo: Double) -> Bool {
         let k = PitchMath.place(upTo, in: at, after: true)

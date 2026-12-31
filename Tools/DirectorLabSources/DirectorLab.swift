@@ -707,6 +707,11 @@ func run() async throws {
                 case "certain": PitcherSearch.certain = v
                 case "stay": PitcherSearch.stay = v
                 case "shows": PitchGame.shows = v > 0; PitcherSearch.trust = v
+                case "patience": PitcherSearch.patience = Int(v)
+                case "gap": PitchDetector.gap = v
+                case "over": PitchDetector.over = v
+                case "floor": PitchDetector.floor = v
+                case "keeps": PitchGame.keeps = v > 0
                 case "likely": PitcherSearch.likely = v
                 case "skip": ClipSpeedTest.skip = Int(v)
                 case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
@@ -742,7 +747,7 @@ func run() async throws {
             FileHandle.standardError.write("\n".data(using: .utf8)!)
             if args.options["--net"] != nil || detector.watches, let out = args.options["--out"] {
                 let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
-                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged, "again": test.again.map { [$0.t, $0.why] as [Any] }] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
+                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged, "again": test.again.map { [$0.t, $0.why] as [Any] }, "places": test.shownThere] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
             }
         }
         print(result.summary)
