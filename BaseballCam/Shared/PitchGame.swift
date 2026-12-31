@@ -274,12 +274,14 @@ final class PitchGame {
     var net: PitchNet?
     var mix: PitchDetector.Mix { get { detector.mix } set { detector.mix = newValue; detector.keepsAll = true } }
     var judged: [[Double]] { detector.judged }
+    /// Every sharp sound so far, timed by the game's clock.
+    var sounds: [(t: Double, x: [Double])] { detector.sounds }
     var searchJudged: [String] { search.judged }
     /// What it said: for each place, from which second on, 15 numbers a second.
     var curves: [(from: Double, to: Double, v: [Float])] {
         used.indices.map { (used[$0].sight.from, $0 + 1 < used.count ? used[$0 + 1].sight.from : .infinity, used[$0].watch?.curve ?? []) }
     }
-    private var used: [Used] = [], learned = 0, heardUntil = -1.0, lastSeen = -9.0, first: Double?
+    private var used: [Used] = [], learned = 0, heardUntil = -1.0, lastSeen = -9.0, hears = false
     private(set) var regions: [(t: Double, region: PitchRegion)] = []
 
     /// A place that was read, and what was read there.
@@ -372,9 +374,9 @@ final class PitchGame {
         let who = analysed.prefix { $0.t <= now }
         analysed.removeFirst(who.count)
         lock.unlock()
-        if first == nil {                                       // the sound may begin later than the picture
-            let gap = locked { soundFrom }
-            if gap > 0 { detector.add(samples: [Int16](repeating: 0, count: gap * 160), loudness: [Float](repeating: 0, count: gap)); first = now }
+        if !hears, let gap = locked({ loudness.isEmpty ? nil : soundFrom }) {      // the sound may begin later than the picture
+            hears = true
+            if gap > 0 { detector.add(samples: [Int16](repeating: 0, count: gap * 160), loudness: [Float](repeating: 0, count: gap)) }
         }
         for a in who {
             search.add(analysis: a.f.people, at: a.t, shift: a.shift)

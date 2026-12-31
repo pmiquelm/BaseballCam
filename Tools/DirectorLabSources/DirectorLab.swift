@@ -580,6 +580,32 @@ func run() async throws {
         try await TestVideo.write(to: url)
         print("Wrote \(url.path)")
 
+    case "sound-selftest":
+        // Clicks at known times must reach the detector at those times, whenever the sound starts.
+        var wrong = 0
+        let models = try PitchFiles.models(.lite, clip: nil)
+        for from in [0.0, 0.004, 0.05, 0.1, 1.234, 7.5] {
+            let rate = 48000.0, clicks = stride(from: 9.0, through: 39.0, by: 5.0).map { $0 + 0.37 }
+            let game = PitchGame(version: .lite, models: models, size: CGSize(width: 1920, height: 1080), clock: SpeedClock())
+            var sound = [Float](repeating: 0, count: Int((42 - from) * rate)), seed: UInt32 = 1
+            func noise() -> Float { seed = seed &* 1664525 &+ 1013904223; return Float(Int32(bitPattern: seed)) / Float(Int32.max) }
+            for i in sound.indices { sound[i] = 0.002 * noise() }
+            for c in clicks { let i = Int(((c - from) * rate).rounded()); for k in 0..<960 { sound[i + k] += 0.5 * noise() * exp(-Float(k) / 200) } }
+            var fed = 0
+            for step in 1...420 {                                    // a tenth of a second at a time, as in a game
+                let now = Double(step) / 10, to = min(sound.count, max(0, Int((now - from) * rate)))
+                if to > fed { game.add(sound: Array(sound[fed..<to]), rate: rate, at: from + Double(fed) / rate); fed = to }
+                _ = game.advance(now, last: step == 420)
+            }
+            let heard: [Double] = game.sounds.map { $0.t }
+            var off: [Double] = []
+            for c in clicks { off.append(heard.map { $0 - c }.min(by: { abs($0) < abs($1) }) ?? .infinity) }
+            let worst = off.max(by: { abs($0) < abs($1) })!
+            if abs(worst) > 0.03 { wrong += 1 }
+            print(String(format: "sound from %.3f s: %d of %d clicks heard within 0.03 s, furthest off %+.3f s", from, off.filter { abs($0) <= 0.03 }.count, clicks.count, worst))
+        }
+        if wrong > 0 { throw LabError("the sound reaches the detector at the wrong time") }
+        print("Sound arrives on time.")
     case "speedtest":
         guard let input = args.input else { throw LabError("speedtest needs a saved video") }
         let detector = try pitchVersion(args)

@@ -80,3 +80,15 @@ The first three rows are the Python version, and slightly generous: when the det
 | Dec 31 | *Video model* with V4 Full, and with V4 Lite: a weighted sum, weights and threshold learned on the other nine clips | It makes few false calls where the other signals make many | V4 Full + video model 176+10, 88%, 69%. **V4 Lite + video model 180+15, 88%, 76%**. With the first way of setting the threshold, V4 Full + video model gave 179+17 | V4 Lite + video model frozen as the candidate for V5; it must first keep up when timed alone | 2 ways of setting the threshold, 5 waits |
 
 Two limits of the last row's scores. Each clip's video model never saw it, but the video models that read the other nine clips, from which the weights are learned, did. And the way of setting the threshold was picked after seeing scores on these ten clips. It isn't tuned on them again: the fair test is the next clip marked among those kept apart.
+
+The sound reached the Swift detector 0.1 s late in every score above, where it starts with the picture (`directorlab sound-selftest` fails before the fix and passes after). The detector learns each camera's sound delay, which had hidden most of it. With the sound on time and everything else as it was, weights learned again the same way:
+
+| | Late sound | Sound on time |
+|---|---|---|
+| V4 Full | 174+55, 79%, 55% | 176+55, 79%, 55% |
+| V4 Lite | 170+60, 77%, 54% | 165+63, 74%, 47% |
+| Video model alone | 146+32, 70%, 14% | the same, it doesn't listen |
+| V4 Full + video model | 176+10, 88%, 69% | 174+12, 86%, 67% |
+| V4 Lite + video model, the candidate for V5 | 180+15, 88%, 76% | **174+15, 85%, 56%** |
+
+Every difference is within chance: on SDBM, which has no sound, the candidate went from 11 to 7 of 17 only because the weights changed. The candidate is frozen again with the sound on time.
