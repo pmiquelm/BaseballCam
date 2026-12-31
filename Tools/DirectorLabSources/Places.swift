@@ -11,7 +11,7 @@ import Vision
 /// `places` reads the body pose and the motion at a few places in one go, where the pitcher may be standing. Each place gets
 /// a file like a pitch scan's with only its header, `m` and `j`, so that the delivery signal can be tried on it.
 enum Places {
-    static func people(video url: URL, every: Double, out: URL, progress: (Double) -> Void) async throws {
+    static func people(video url: URL, every: Double, soften: Double = 0, out: URL, progress: (Double) -> Void) async throws {
         let asset = AVURLAsset(url: url)
         let end = try await asset.load(.duration).seconds
         // First the camera's own movement, as in a wide scan; boxes stay where they are in the picture.
@@ -20,6 +20,7 @@ enum Places {
         gen.appliesPreferredTrackTransform = true
         gen.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+        let ctx = CIContext(options: [.cacheIntermediates: false])
         let request = VNDetectHumanRectanglesRequest()
         request.upperBodyOnly = false
         // Three sizes of tile: near, middle and far players.
@@ -34,7 +35,14 @@ enum Places {
         var lines = [String(data: try JSONSerialization.data(withJSONObject: ["moves": moves.map { [$0.t, $0.dx, $0.dy].map(round4) }]), encoding: .utf8)!]
         for t in stride(from: 0.0, to: end, by: every) {
             try autoreleasepool {
-                guard let img = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return }
+                guard let sharp = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return }
+                // Blurred a little, a net in front of the camera goes away and the players stay.
+                var img = sharp
+                if soften > 0 {
+                    let ci = CIImage(cgImage: sharp)
+                    let soft = ci.clampedToExtent().applyingGaussianBlur(sigma: soften * Double(sharp.width) / 1920).cropped(to: ci.extent)
+                    img = ctx.createCGImage(soft, from: ci.extent) ?? sharp
+                }
                 let W = Double(img.width), H = Double(img.height)
                 var found: [(CGRect, Double)] = []
                 for r in tiles {

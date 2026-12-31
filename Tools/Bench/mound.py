@@ -131,7 +131,7 @@ def evidence(name, i, sounds):
 
 
 def grade(e):
-    return e["clear"] + 4 * e["sound"]
+    return e["clear"] + 4 * e["sound"] + 3 * e["here"] + 2 * e["share"]
 
 
 def box_of(rs):
@@ -175,14 +175,16 @@ def choose(name):
     x, feet, h = best["place"]
     old, plates = roles.pop("P", None), list(roles.values())
     same = bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
-    out = {"place": best["place"], "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
+    # Behind a net at night hardly anybody is seen, and whoever is found may be an umpire: better to say so.
+    sure = best["here"] >= 0.5 and best["share"] >= 0.15
+    out = {"place": best["place"], "sure": sure, "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
            "same": same, "tried": every}
     if plates:
         out.update(regions(x, feet, h, plates))
     os.makedirs(os.path.join(DIR, "found"), exist_ok=True)
     with open(os.path.join(DIR, "found", name + ".json"), "w") as f:
         json.dump(out, f, indent=1)
-    print("%-5s %s grade %5.2f, next %s, %s" % (name, best["place"], out["grade"], out["second"], "as the analysis" if same else "NEW"))
+    print("%-5s %s grade %5.2f, next %s, %s" % (name, best["place"], out["grade"], out["second"], ("as the analysis" if same else "NEW") + ("" if sure else ", UNSURE"))
     for e in every:
         print("      ", e)
 

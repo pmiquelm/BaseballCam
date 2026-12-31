@@ -20,7 +20,7 @@ USAGE
       the corridor and its difference image at that time instead.
       --wide also follows the camera when it moves (saved files), reads the bodies at the plate, 30 poses
       a second, and finds the ball against each pixel's own noise (Tools/Bench/ideas.py).
-  directorlab people <video> --out <file.jsonl> [--every <sec>]
+  directorlab people <video> --out <file.jsonl> [--every <sec>] [--soften <pixels at 1920>]
   directorlab places <video> --places x,feet,height[;...] --out <dir>
       Two passes for finding the pitcher without the director's roles (Tools/Bench/mound.py).
   directorlab analyze <video.mov | recording-folder | YouTube link> [options]
@@ -106,7 +106,7 @@ struct Arguments {
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
-                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions"]
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -518,7 +518,7 @@ func run() async throws {
 
     case "people":
         guard let input = args.input, let out = args.options["--out"] else { throw LabError("people needs a saved video and --out <file.jsonl>") }
-        try await Places.people(video: URL(fileURLWithPath: input), every: try args.double("--every") ?? 1, out: URL(fileURLWithPath: out)) { _ in }
+        try await Places.people(video: URL(fileURLWithPath: input), every: try args.double("--every") ?? 1, soften: try args.double("--soften") ?? 0, out: URL(fileURLWithPath: out)) { _ in }
 
     case "places":
         guard let input = args.input, let out = args.options["--out"], let list = args.options["--places"] else {
