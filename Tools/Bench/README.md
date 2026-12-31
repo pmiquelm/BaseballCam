@@ -7,7 +7,7 @@ code.
 | File | What it is |
 | --- | --- |
 | `clips.tsv` | The test set: clip name, YouTube id, start and length, camera |
-| `split.tsv` | Which clips tune the detectors (20) and which are held out to test them (12) |
+| `split.tsv` | Which clips are for development (26) and which are kept aside for a fair test (6) |
 | `truth/<clip>.json` | Ground truth for a clip, marked by a person |
 | `bench.py` | What every tool shares: the clip list, each clip's time base, and the switch between saved files and YouTube streams |
 | `scan.sh` | Runs `directorlab pitchscan` over every clip (ball candidates, motion and pitcher's pose, frame by frame) for the next pitch detector; resumable, about 20 minutes a clip |
@@ -15,11 +15,14 @@ code.
 | `fetch.sh` | Saves clips into `~/DirectorLab/videos/clips/` (video is never committed); only needed to work from files |
 | `check_clip.sh` | Checks a candidate clip by streaming it: camera cuts, field sound, three stills |
 | `pitches.py` | The pitch detector prototype and its score (see `docs/briefs/pitch-detector.md`) |
-| `signals.py`, `signal_models.json` | The detector's learned signals (the pitcher's delivery, the ball's path, the pop) and what they learned from the tuning clips' marks: see *The learned signals* |
+| `signals.py`, `signal_models.json` | The detector's learned signals (the pitcher's delivery, the ball's path, the pop) and what they learned from the marked clips: see *The learned signals* |
 | `ideas.py`, `idea_models.json` | Options on top of those signals, each a switch: see *Options, and rescoring them all* |
 | `history.py` | Scores every recorded run again on the current marks; `rescore.sh` runs it |
 | `mound.py` | Finds the pitcher from the whole clip, for the pitch scans |
-| `rescore.sh` | One command: learns again and scores every option, old and new, for the results page |
+| `live.py` | Reads and scores clips as a live game would, with nothing known from later: see *Judged live* |
+| `versions.json` | The versions' names and which code ids and recorded runs they are: see *Versions* |
+| `cost.py`, `costs.json` | What each version costs to run, and whether a phone could: see *What it costs to run* |
+| `rescore.sh` | One command: learns again and scores every option live, for the results page (`--whole`: with the whole clip known) |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
@@ -166,10 +169,26 @@ Ball and sound count only as far as a clip shows they can be trusted: how often 
 deliveries. How late the sound arrives is measured the same way. Neither uses the clip's marks. A clip with no pitch scan
 (`scan.sh`) falls back to the older `scored` signal, and one without the wide scan (`SCAN_WIDE=1 scan.sh`) to `fused`.
 
-Every tuning clip is scored by models learned without it, so its own marks never help its score. The held-out clips
-are never learned from. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
+Every clip is scored by models learned without it, so its own marks never help its score. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
 so the results page tags a clip without them *loose marks*. Every marked pitch has been exact since Dec 30. A warm-up mark that isn't exact covers
 2 s: a detection there isn't counted as false.
+
+### Versions
+
+`versions.json` maps these names to code ids and to the runs recorded under them; the results page reads it. A score always also says **live** or
+**whole clip**. A new approach that becomes a real version takes the next number; an experiment keeps a plain description.
+
+| Version | Code id | What it is | Live | Whole clip |
+|---|---|---|---|---|
+| V1 Rules | `scored` | Hand-set rules: a sharp sound after movement on the mound | 110, 123 | 129, 83 |
+| V2 Signals | `fused`, before `mound.py` | Learned signals: delivery, ball and pop | not scored | 165, 41 |
+| V3 Pitcher | `fused`, with `mound.py` | V2 that finds the pitcher itself | 181, 36 | 202, 22 |
+| V4 Lite | `plate` | V3 plus batter, catcher and umpire | 186, 26 | 204, 12 |
+| **V4 Full** (the default) | `fine+ball2+plate` | V4 Lite, the pitcher's body 30 times a second, a second ball finder | **187, 24** | 202, 13 |
+
+Found and false of 212 within 0.5 s. The whole-clip scores of V1 to V3 and V4 Lite are from the runs of Dec 31, 00:46 and 05:20, with the models of those runs, V4 Full's with today's models.
+
+V4 Lite and V4 Full are frozen, random draws included: a Swift port is checked against them number by number. New ideas become separate options.
 
 ### Options, and rescoring them all
 
@@ -187,62 +206,95 @@ After marking more pitches, commit, then:
 Tools/Bench/rescore.sh "what changed"
 ```
 
-It scans labelled clips that still need it, learns every model again from the tuning clips, scores every option on every
+It scans labelled clips that still need it, learns every model again, scores every option live on every
 labelled clip within 0.25, 0.5 and 2 s, and adds the run to the results page, in the table *Every option compared*. A clip
 may have only some exact marks: the exact ones teach and are scored on their own within 0.25 and 0.5 s, and a detection
-near a loose one counts neither way there. With `--trial` first, everything goes to a throwaway folder and the held-out
-clips' scores aren't shown. To try options on the tuning clips only: `python3 Tools/Bench/ideas.py tune plate
-ball2+plate`.
+near a loose one counts neither way there. With `--trial` first, everything goes to a throwaway folder. To try options
+with the whole clip known: `python3 Tools/Bench/ideas.py tune plate ball2+plate`.
 
 **Chance.** Learning starts from random draws: the order of the examples, and which moments without a pitch are used. So
 everything is learned six times and averaged (`ORDERS` in `signals.py`), the delivery models after each has adapted to the
 clip, since adapting magnifies small differences. That steadies the results but doesn't remove chance: another set of draws
-(`ORDER_SET=1 Tools/Bench/rescore.sh --trial "other orders"`) still moves an option by up to about 5 pitches of 170. The whole
-command takes about 22 minutes on an M4 iMac.
+(`ORDER_SET=1 Tools/Bench/rescore.sh --trial "other orders"`) still moves an option by up to about 5 pitches of 170. On an M4 iMac
+learning takes about 75 minutes, reading ten new clips live an hour or two, scoring about 15 minutes.
 
 **When the marks change**, `rescore.sh` also scores every earlier run again (`history.py`), so the results page compares all
 runs on the same marks and says which. Only the scoring is new: an old run keeps its detections, from models learned on the
 marks of its day. A clip marked later isn't in the older runs, so runs are compared only on the clips they share. So scores written down earlier, in `docs/AlgorithmEvolution.md` for example, differ from the page's.
 
-**The run of Dec 31, 05:20**, on 212 exact marks in 10 clips (found, false within 0.5 s). Every idea tried on the way, kept or not, is in
-[PitchDetectorLog.md](../../docs/PitchDetectorLog.md).
+### Judged live
 
-| | Tuning (126) | Held out (86) |
+Since Dec 31, 2026 a clip is scored the way a game would show it (`live.py`): every step may use only what came before the moment it
+decides, a call comes at most 2.5 s after the ball reached the plate (the stream runs 5 s behind), and it can't be taken back. Learning may
+use other clips whole. That holds for the camera's movement, who the pitcher is, how loud or bright things usually are, how far ball and sound
+can be trusted, and what the clip's own deliveries teach. Pitches before the detector is ready count as missed.
+
+```bash
+python3 Tools/Bench/live.py prepare          # reads the clips so, once; kept in ~/DirectorLab/bench/live
+python3 Tools/Bench/live.py score plate      # any option, from those notes: minutes, no video read again
+python3 Tools/Bench/live.py check Tke plate  # the proof: cut the clip short, and every call up to there must stay the same
+```
+
+`check` cuts at 47, 152 and 333 s. V4 Full, V4 Lite and V3 Pitcher pass on Tke, zRQc, keR0 and elON, and V4 Full on SDBM.
+
+All ten marked clips are used for development now, always scored by models that never saw the clip. **The clips kept aside are 7pFP, S3Cg, eG63,
+gWPd, n-yl and xgf2**: nobody looks at detections on them or chooses anything by them, so marks there make the next fair test.
+
+**Live, the run of Dec 31, 12:35**, 212 pitches in 10 clips, within 0.5 s. Average and worst camera are F1: 100% is every pitch found and nothing false.
+Compute is minutes of an M4 iMac to read 10 minutes of video.
+
+| | Found | False | Average camera | Worst camera | Without the first minute (194) | Compute |
+|---|---|---|---|---|---|---|
+| **V4 Full** (`fine+ball2+plate`, the default) | **187** | **24** | 87% | 48% SDBM | 178, 20 | 9.6 |
+| **V4 Lite** (`plate`) | 186 | 26 | 87% | 50% SDBM | 178, 18 | 8.6 |
+| V3 + second ball finder (`ball2`) | 184 | 34 | 84% | 46% SDBM | 177, 25 | 8.3 |
+| **V3 Pitcher** (`fused`) | 181 | 36 | 83% | 46% SDBM | 174, 26 | 8.1 |
+| V3 + 30 bodies a second, second ball finder (`fine+ball2`) | 179 | 44 | 81% | 46% SDBM | 172, 36 | 9.1 |
+| V3 + 30 bodies a second (`fine`) | 176 | 43 | 81% | 46% SDBM | 169, 35 | 8.9 |
+| `delivery` alone | 171 | 35 | 81% | 48% SDBM | 162, 30 | 8.1 |
+| `pop` alone | 115 | 128 | 51% | 0% SDBM | 106, 124 | under 0.1 |
+| **V1 Rules** (`scored`) | 110 | 123 | 50% | 0% SDBM | 99, 115 | 7.6 |
+| `ball` alone | 91 | 109 | 41% | 0% edR | 84, 101 | 7.6 |
+| `@plate`: the plate alone | 69 | 155 | 31% | 11% zRQc | 64, 146 | 8.6 |
+
+| Clip | V4 Full, live | V4 Full, whole clip |
 |---|---|---|
-| before the learned signals (`scored`) | 83, 56 | 46, 27 |
-| `delivery` alone | 110, 9 | 79, 10 |
-| `ball` alone | 63, 10 | 12, 6 |
-| `pop` alone | 81, 80 | 58, 23 |
-| `@fine`: delivery, 30 poses a second | 119, 10 | 78, 10 |
-| `@ball2`: ball, both finders | 78, 12 | 15, 6 |
-| `@plate`: the plate alone | 52, 88 | 40, 47 |
-| `fused` (the default until then) | 121, 9 | 81, 13 |
-| `fine` | 125, 10 | 78, 12 |
-| `ball2` | 122, 8 | 81, 13 |
-| `plate` | 124, 5 | 80, 7 |
-| `fine+ball2` | 126, 9 | 78, 12 |
-| **`fine+ball2+plate`** (`best`, the default since) | **126, 7** | **80, 11** |
-| `fine+ball2+plate+live` | 126, 10 | 78, 11 |
+| keR0 (18) | 18, 1 | 18, 1 |
+| Tke (19) | 18, 0 | 19, 0 |
+| QmSA (26) | 25, 1 | 26, 1 |
+| h3fV (25) | 22, 3 | 25, 0 |
+| zRQc (18) | 16, 2 | 16, 4 |
+| elON (20) | 14, 7 | 20, 2 |
+| edR (24) | 22, 0 | 19, 1 |
+| EHYt (23) | 23, 0 | 23, 0 |
+| SDBM (17) | 8, 8 | 14, 3 |
+| 4uVR (22) | 21, 2 | 22, 1 |
+| **All (212)** | **187, 24** | **202, 13** |
 
-| Clip | `fused` before | `fused` | `fine+ball2+plate` |
-|---|---|---|---|
-| keR0 (18) | 17, 2 | 18, 1 ✓ | 18, 1 ✓ |
-| Tke (19) | 19, 0 ✓ | 19, 0 ✓ | 19, 0 ✓ |
-| QmSA (26) | 22, 2 | 23, 3 | 26, 1 ✓ |
-| h3fV (25) | 25, 0 ✓ | 25, 0 ✓ | 25, 0 ✓ |
-| zRQc (18) | 17, 1 | 17, 3 | 18, 2 |
-| elON (20) | 2, 16 | 19, 2 | 20, 3 |
-| edR (held out) (24) | 21, 1 | 22, 0 | 21, 0 |
-| EHYt (held out) (23) | 23, 0 ✓ | 23, 0 ✓ | 23, 0 ✓ |
-| SDBM (held out) (17) | 14, 3 | 14, 11 | 14, 9 |
-| 4uVR (held out) (22) | 5, 16 | 22, 2 | 22, 2 |
+The whole-clip column uses the same models. Of the 25 pitches missed live, 6 come before the pitcher is known, and 2 of elON's are called just over
+0.5 s off. Every idea tried on the way, kept or not, is in [PitchDetectorLog.md](../../docs/PitchDetectorLog.md); whole-clip scores stay on the
+results page, labelled so.
 
-"Before" is the run of 00:46, which watched the wrong person on elON and 4uVR.
+### What it costs to run
 
-**Running live.** `fused` and the options need the whole clip. `live` learns only from what came before and judges the first minute by that
-minute, but still takes the pitcher's place and size from the whole clip. Finding the pitcher from the first 60 s alone was right on 17 of
-17 clips. `plate` needs 1.2 s after the pitch. Nothing here has been tried on a phone; following the pitcher's body 30 times a second and
-the bodies at the plate 10 times is most of the work.
+It has to run on an iPhone 18 Pro through a whole game, next to filming with two cameras, encoding, streaming and the director's own analysis.
+`cost.py` times every step by itself on Tke and 4uVR and writes `costs.json`; each recorded live run keeps the cost of what it uses, and the
+results page shows it. Until there are numbers from a phone, benchmark scores say pitch detection may take **2 minutes of an M4 iMac per 10
+minutes of video, 1 to be comfortable**: up to 1 "fits", up to 2 "tight", more "too heavy".
+
+| Step, minutes per 10 minutes of video | Tke (720p50) | 4uVR (1080p60) |
+|---|---|---|
+| Balls and motion, decoding included | 0.7 | 0.8 |
+| The pitcher's body, 10 / 30 times a second | 0.5 / 1.2 | 0.5 / 1.4 |
+| Bodies at the plate, 10 times a second | 0.4 | 0.5 |
+| Second ball finder | 0.2 | 0.2 |
+| Camera movement | 0.2 | 0.3 |
+| Looking for everybody, every 3 s | 2.2 | 2.4 |
+| Following every place the pitcher could stand, 5 times a second | 3.3 (9 places) | 5.4 (13) |
+| Sound | under 0.1 | under 0.1 |
+| First analysis: the app does it anyway, so not counted | 1.9 | 2.0 |
+
+Two thirds of V4 Full's cost is finding out who the pitcher is.
 
 ## Scoring (`directorlab score`)
 

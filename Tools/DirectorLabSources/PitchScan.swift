@@ -32,6 +32,7 @@ enum PitchScan {
         var poseOnCPU = false      // Vision's pose network on the CPU instead of the GPU
         var start: Double = 0      // seconds into the clip
         var length: Double?        // seconds to scan; nil = to the end
+        var moves: [(t: Double, dx: Double, dy: Double)]?  // the camera's movement as live.py worked it out, instead of cameraShifts
         var wide = false           // the second scan: follow the camera when it moves (o), bodies at the
                                    // plate (q), and ball candidates against each pixel's own noise (c)
         var givenRegions = false   // the regions come from Tools/Bench/mound.py instead of an analysis
@@ -101,6 +102,24 @@ enum PitchScan {
     /// The regions come from where people stand most of the clip, so a shift is counted from the camera's usual place.
     /// Only for saved files; a stream isn't followed.
     static func cameraShifts(_ url: URL, start: Double, length: Double?, pitcherHeight h: Double) async -> [(t: Double, dx: Double, dy: Double)] {
+        let seen = await cameraPlaces(url, start: start, length: length)
+        guard seen.count > 10 else { return [] }
+        func med(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+        let x0 = med(seen.map(\.x)), y0 = med(seen.map(\.y))
+        var out: [(t: Double, dx: Double, dy: Double)] = [], now = (0.0, 0.0)
+        for i in seen.indices {   // the median of three, so one bad match doesn't count
+            let near = seen[max(0, i - 1)...min(seen.count - 1, i + 1)]
+            let dx = med(near.map(\.x)) - x0, dy = med(near.map(\.y)) - y0
+            guard abs(dx) < 0.3, abs(dy) < 0.3, hypot(dx * 16 / 9, dy) < 6 * h else { continue }
+            guard hypot((dx - now.0) * 16 / 9, dy - now.1) > h / 6 else { continue }
+            now = (dx, dy)
+            out.append((seen[i].t, dx, dy))
+        }
+        return out
+    }
+
+    /// Where the picture is every 2 s against the clip's first one. Each entry needs only the picture at its own time.
+    static func cameraPlaces(_ url: URL, start: Double, length: Double?) async -> [(t: Double, x: Double, y: Double)] {
         guard url.isFileURL, url.fragment == nil else { return [] }
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration) else { return [] }
@@ -119,19 +138,13 @@ enum PitchScan {
                 if let m = ref.moved(to: now) { seen.append((t, m.0, m.1)) }
             }
         }
-        guard seen.count > 10 else { return [] }
-        func med(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
-        let x0 = med(seen.map(\.x)), y0 = med(seen.map(\.y))
-        var out: [(t: Double, dx: Double, dy: Double)] = [], now = (0.0, 0.0)
-        for i in seen.indices {   // the median of three, so one bad match doesn't count
-            let near = seen[max(0, i - 1)...min(seen.count - 1, i + 1)]
-            let dx = med(near.map(\.x)) - x0, dy = med(near.map(\.y)) - y0
-            guard abs(dx) < 0.3, abs(dy) < 0.3, hypot(dx * 16 / 9, dy) < 6 * h else { continue }
-            guard hypot((dx - now.0) * 16 / 9, dy - now.1) > h / 6 else { continue }
-            now = (dx, dy)
-            out.append((seen[i].t, dx, dy))
-        }
-        return out
+        return seen
+    }
+
+    /// live.py's [[from second, dx, dy]].
+    static func moves(fromFile path: String) throws -> [(t: Double, dx: Double, dy: Double)] {
+        let v = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [[Double]] ?? []
+        return v.map { ($0[0], $0[1], $0[2]) }
     }
 
     // MARK: scan
@@ -156,7 +169,7 @@ enum PitchScan {
         // Half of the ball's area at the mound, where it is smallest: smaller specks are noise and edges.
         let ballMinArea = max(2, Int(0.5 * .pi / 4 * pow(pitcherPx / 25, 2)))
 
-        var moves = options.wide
+        var moves = options.moves != nil ? options.moves! : options.wide
             ? await cameraShifts(url, start: options.start, length: options.length, pitcherHeight: regions.pitcherHeight) : []
         var shift = (dx: 0.0, dy: 0.0)
         for m in moves { FileHandle.standardError.write("camera moved at \(m.t) s: \(round3(m.dx)), \(round3(m.dy))\n".data(using: .utf8)!) }

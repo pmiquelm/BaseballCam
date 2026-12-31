@@ -293,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             elif path == "/api/pitch-results":
-                self.send_json({"results": recorded_results(), "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
+                self.send_json({"versions": (read_json(os.path.join(BENCH, "versions.json")) or {}).get("versions", []), "results": recorded_results(), "clips": [dict(c, set=bench.split().get(c["name"], "tune"))
                                                            for c in clips()]})
             elif path == "/api/clips":
                 out = []

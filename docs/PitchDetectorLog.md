@@ -1,5 +1,12 @@
 # Pitch detector: log of ideas tried
 
+The versions' names (V1 Rules to V4 Full) are in [Tools/Bench/README.md](../Tools/Bench/README.md#versions): below, "best mix" is V4 Full, `plate` V4 Lite, and `fused` V3 Pitcher
+(V2 Signals before `mound.py`).
+
+**Since Dec 31, 08:11 every idea is judged live** (`live.py`: nothing from later is known, calls at most 2.5 s after the ball) on all ten marked clips, 212
+pitches, each by models that never saw the clip, and by what it costs to run. Those rows are in the second table, *Live*. The first table was judged
+with the whole clip known:
+
 One row per idea. Scores are found + false within 0.5 s on the six **tuning** clips (126 pitches), each judged by models that
 never saw the clip. The held-out clips (edR, EHYt, SDBM, 4uVR) are scored once, at the end, and never used to choose.
 "Best mix" is `fine+ball2+plate`. Two sets of random orders are given as a / b where both were run.
@@ -29,6 +36,13 @@ no version found isn't counted, and some calls behind the net of s0SX are guesse
 | Dec 31 | Warm-ups told from pitches by how many people are at the plate | Only the catcher is there | Splits them cleanly on five of six tuning clips (pitches 1.7 people or more, warm-ups 1.7 or fewer), but on some unmarked cameras only one body can be read during real pitches too | For later; needs exact warm-up marks | 2 |
 | Dec 31 | Options `follow`, `learn` and `rhythm` | Earlier ideas | `learn` 125+6 / 124+10 against 126+8 / 126+12; `follow` is part of `fine`; `rhythm` never helped | Removed | – |
 | Dec 31 | Leave out bodies more than 1.6 times the pitcher's size. Thought of after seeing SDBM's false ones (below), tried on tuning and unmarked cameras only | On SDBM and s0SX a batter or umpire walking between camera and mound is read as the pitcher | Tuning 126+9 against 126+7; unmarked 109+25 against 114+23 | Dropped | 1 |
+| Dec 31 | Round 3, on the tuning and unmarked tuning clips only. Find the pitcher live: judged every 30 s by what came before (`mound.py live`) | A game has no "whole clip" | From 60 s on right on all 6 marked clips and 18 of 20 in all, 20 of 20 by 9 minutes. EmlD (softball) takes 7 to 8 minutes, ayNC 2, and s0SX changes its mind from 2.5 to 6. Cost on the marked clips: the 9 pitches of the first minute, 116 of 126 found | Kept, as a replay | 1 |
+| Dec 31 | `live` takes the pitcher's sizes and usual place in his box from the past too | They came from the whole clip | Tuning 126+10 → 125+12 | Kept: it's what a live version would see | 1 |
+| Dec 31 | Live finder: less for a place out of line with the plate; or hold on to the place chosen; or trust the analysis's pitcher more | EmlD, ayNC and s0SX start on the wrong place | Right choices out of 260 / 240: 234 as it is, 237 at best with the line; 221 as it is, 219 at best with holding on or trusting more | Dropped | 6 + 11 |
+| Dec 31 | Of all the bodies in the pitcher's box, take the one that fits his usual place and size; or read nobody if all are far too big | On s0SX the batter in the box is read as the pitcher (the box itself is right: earlier I took it for too big) | On the same reading of the video: tuning 126+7 against 125+6, live 125+14 against 124+12, six unmarked cameras 109+36 against 106+37. When the batter is read, the pitcher beside him is seen in only 49 of 1041 frames | Dropped | 2 |
+| Dec 31 | Read the pitcher twice, from boxes a hair apart, and average | On the hard cameras a hair's difference in the box changes the result: 114+23 on one reading, 106+37 on another. Part of that is that the marks by eye came from the first | 106+28 averaged | Dropped | 1 |
+| Dec 31 | Brighten dark pictures before looking for people | I63g and s0SX are dark | s0SX's pitcher seen in 14 and 11 of 50 pictures, 14 without | Dropped | 2 |
+| Dec 31 | Take the net out of the picture (thin dark lines filled from beside them) before looking for people | s0SX, xXKA and I63g are behind nets | Looks right to the eye, but s0SX's pitcher is seen in 10 and 8 of 50 pictures against 14, xXKA's in 28 and 2 against 35 | Dropped | 4 |
 
 ## The final score, Dec 31
 
@@ -48,3 +62,13 @@ Design fixed in 5b2a38e, then the held-out clips scored, once. Found + false wit
 - On the held-out clips the best mix is no better than `fused`, or `plate` alone added to it (80+7): differences of that size are chance.
   Its case rests on the tuning clips and the unmarked cameras.
 - `fine+ball2+plate` is the default since c945b2a (the owner's decision).
+
+## Live
+
+Found + false of 212 within 0.5 s, then the average and the worst camera (F1), then minutes of an M4 iMac per 10 minutes of video (a phone: up to 2).
+
+| Date | Idea | Why | Result | Kept? | Variants tried |
+|---|---|---|---|---|---|
+| Dec 31 | Play each clip as a game: past only, a call 2.2 s after the ball, never taken back | The owner's rule: it has to work live | V4 Full 187+24, 87%, 48% (SDBM), 9.6 min. The same models with the whole clip: 202+13. Cut short at three moments, every call stays the same (45 checks) | Kept: the way everything is judged | 1 |
+| Dec 31 | The same for the options | Which mix is best live? | V4 Lite 186+26 (8.6 min), `ball2` 184+34, V3 Pitcher 181+36, `fine` 176+43. V4 Lite is as good as V4 Full within chance, and cheaper | V4 Lite is the starting point for a light version | 11 options |
+| Dec 31 | The pitcher's box from a whole-clip reading, used only once the live choice had found him | One reading per clip instead of one per place chosen | 73+12 against 70+10 on 4 clips; but the box itself knows the future | Dropped | 1 |

@@ -1520,8 +1520,8 @@ details that matter:
 
 ### 13.2 The test bench: saved clips or streams, one switch
 
-The bench (`Tools/Bench`) runs the director over 32 ten-minute clips of real games found on YouTube, all filmed from behind home plate (20 to tune,
-12 held back to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
+The bench (`Tools/Bench`) runs the director over 32 ten-minute clips of real games found on YouTube, all filmed from behind home plate (26 for
+development, 6 kept aside to test, in `split.tsv`) and scores it against ground truth labelled by hand. Every bench tool
 reads its clips through `bench.py`, so where they come from is one setting:
 
 ```
@@ -1553,7 +1553,8 @@ Each tool, from files or a stream:
 reaches the plate, with signals learned from the marked clips:
 
 - **Delivery**: the pitcher's body over the 2.4 s before that moment, 30 times a second. It adapts to each clip's pitcher from
-  the clip's own clearest deliveries. Which person is the pitcher is worked out from the whole clip (`mound.py`).
+  the clip's own clearest deliveries. Which person is the pitcher is worked out by reading every place where somebody often stands
+  (`mound.py`), again every 30 s.
 - **Ball**: small moving dots that link into one smooth path from the pitcher's hand to the plate.
 - **Pop**: whether a sharp sound is like a mitt or a bat.
 - **Plate**: what the batter, the catcher and the umpire do around that moment.
@@ -1561,6 +1562,10 @@ reaches the plate, with signals learned from the marked clips:
 A delivery is the base; the others add to it as far as the clip shows they can be trusted. The best moment in each 8 s, if it
 scores enough, is a pitch. A clip without the scans these need falls back to an older detector that uses fewer of them. How it was
 learned, and its scores: [Tools/Bench/README.md](../Tools/Bench/README.md).
+
+It is judged **as a live game**: a clip is scored by what was seen and heard up to each moment, a call comes at most 2.5 s after the ball
+and can't be taken back (`live.py`). Today's version, V4 Full, finds 187 of 212 pitches live with 24 false; with the whole clip known it was 202 and 13. It takes about
+9.6 minutes of an M4 iMac per 10 minutes of video, and a phone can probably spare 1 to 2, so a lighter version is the next step.
 
 **Plausibility** comes first: a pitch is only possible while two of umpire, batter and catcher are in place (judged over
 2 s, from `analysis.jsonl`). The rest is dropped. That keeps 124 of the 126 pitches marked on the tuning clips. In a clip where the

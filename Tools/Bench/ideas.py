@@ -10,8 +10,8 @@
            pictures, each list with a model of its own
 - plate    what batter, catcher and umpire do around the moment: motion at the plate, and their bodies. It also helps to
            choose the deliveries that teach the clip's own pitcher
-- live     looking only back: everything learned from the clip comes from before the minute being judged. Its delivery model
-           is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
+- live     looking only back: everything learned from the clip, and the pitcher's sizes and usual place in his box, comes from
+           before the minute being judged (his box is the whole clip's: see `mound.py live`). Its delivery model is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
 
 A name is options joined by +: "ball2+plate" is fused with both; "fine+ball2+plate" is what pitches.py uses (its `best`). "@plate", "@ball2" and
 "@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan
@@ -78,6 +78,14 @@ def plate_tracks(name):
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         _plate[name] = json.load(open(cache))
         return _plate[name]
+    out = in_own_spread(*plate_rows(path))
+    S.save(out, cache)
+    _plate[name] = out
+    return out
+
+
+def plate_rows(path):
+    """The six channels as read, [[(t, value)]], and the last second."""
     raw = [[] for _ in range(6)]
     prev = None
     with open(path, encoding="utf-8") as f:
@@ -113,22 +121,24 @@ def plate_tracks(name):
                 if wrist:
                     raw[3].append((d["t"], max(wrist)))
             prev = (d["t"], now)
-    end = max([r[-1][0] for r in raw if r] or [0])
+    return raw, max([r[-1][0] for r in raw if r] or [0])
+
+
+def in_own_spread(raw, end, until=1e9):
+    """plate_tracks() from plate_rows(); what is ordinary taken from before `until` only."""
     out = []
     for k, r in enumerate(raw):
         ts = [t for t, _ in r]
-        mid = S.median([v for _, v in r])
+        mid = S.median([v for t, v in r if t < until])
         col = []
         for i in range(int(end * GRID) + 1):
             t, half = i / float(GRID), 0.05 if k < 3 else 0.1
             v = [x for _, x in r[bisect.bisect_left(ts, t - half):bisect.bisect_right(ts, t + half)]]
             v = sum(v) / len(v) if v else mid
             col.append(v if k == 5 else math.log(v / max(mid, 0.02) + 0.15, 2))
-        s = sorted(col)
+        s = sorted(col[:max(1, int(min(until, end + 1) * GRID))])
         m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.05)
         out.append([round(max(-4.0, min(4.0, (v - m) / sp)), 3) for v in col])
-    S.save(out, cache)
-    _plate[name] = out
     return out
 
 
@@ -165,17 +175,20 @@ def plate_curve(name, models):
     """How much each moment looks like a pitch arriving, from the plate only: 0 = the clip's ordinary moment, 1 = a clear one
     (its 97th percentile)."""
     tr = plate_tracks(name)
-    if not tr:
-        return None
+    return tr and likeness(tr, models)
+
+
+def likeness(tr, models, until=1e9):
     c = [S.logit(models["plate"], plate_x(tr, i / float(GRID))) for i in range(len(tr[0]))]
-    s = sorted(c)
+    s = sorted(c[:max(1, int(min(until, 1e6) * GRID))])
     lo, hi = s[len(s) // 2], s[int(0.97 * len(s))]
     return [(v - lo) / max(hi - lo, 1e-6) for v in c]
 
 
-def plate_at(c, t):
+def plate_at(c, t, upto=None):
+    """upto: only what could be known then; a moment of the curve needs the 1.35 s after it."""
     i = int(round(t * GRID))
-    return max(c[max(0, i - 6):i + 7] or [0.0])
+    return max(c[max(0, i - 6):i + 7 if upto is None else max(0, min(i + 7, int((upto - 1.35) * GRID) + 1))] or [0.0])
 
 
 # ---------------------------------------------------------------- the clip teaches the models
@@ -307,7 +320,7 @@ def live(name, m, opts, kind, bkind, heard, ok, every=60):
     out, parts, start = {"delivery": [], "ball": [], "pop": None if heard is None else []}, [], 0.0
     while start < end:
         past = max(start, every)
-        tr = rescaled(base, past)
+        tr = rescaled(S.read_tracks(S.scan_path(name, kind), kind, past), past)
         cut = dict((c, v[:int(past * GRID)]) for c, v in tr.items())
         top = max(3, min(S.TOP, int(past / 60)))
         mm = dict(m, delivery=S.adapted(m["delivery"], cut, ok))
@@ -465,7 +478,8 @@ def unmarked_clips():
     import pitches
     marked = lambda n: os.path.exists(os.path.join(pitches.TRUTH_DIR, n + ".json")) and \
         json.load(open(os.path.join(pitches.TRUTH_DIR, n + ".json"), encoding="utf-8")).get("pitches")
-    return sorted(n for n, kind in bench.split().items() if kind == "tune" and not marked(n) and S.scan_path(n, "fine"))
+    return sorted(n for n, kind in bench.split().items()
+                  if kind == "tune" and not marked(n) and S.scan_path(n, "fine") and S.sure_place(n))
 
 
 def read_unmarked(job):
