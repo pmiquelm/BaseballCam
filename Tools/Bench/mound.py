@@ -5,12 +5,15 @@
     python3 Tools/Bench/mound.py people [clip ...]    everybody in the picture, every 3 s
     python3 Tools/Bench/mound.py places [clip ...]    body and motion at each place where the pitcher could be standing
     python3 Tools/Bench/mound.py choose [clip ...]    scores the places and keeps the best: ~/DirectorLab/bench/pitcher/found/<clip>.json
+    python3 Tools/Bench/mound.py live [clip ...]      what it would have chosen every 30 s from what came before; reads the
+                                                      places that only looked likely early on too (~2 min each)
     python3 Tools/Bench/mound.py scan [clip ...]      a new pitch scan where the pitcher is surely not the analysis's
 
 A place is somewhere people often stand: the detections of `people` and of the analysis, grouped (each corrected for the
 camera's movement). Every place is then read as if it were the mound, and scored by what only a pitcher does there: a
 delivery, again and again, by the delivery model learned on the other clips; and a sound at the plate at the same delay
 after each. No marks are read."""
+import bisect
 import json
 import math
 import os
@@ -69,10 +72,18 @@ def look(name, lab):
         subprocess.check_call([lab, "people", bench.video_path(name), "--every", "3", "--out", out])
 
 
-def places(name):
-    """[(x, feet, height, share of the time)] most used first, and the plate group's (x, feet, height) or None."""
+def everybody(name):
+    """(people(), analysed(), seconds looked at)"""
     own, seen, moves = people(name)
-    theirs = analysed(name, moves)
+    return own, analysed(name, moves), seen
+
+
+def places(name, until=None, who=None):
+    """[(x, feet, height, share of the time)] most used first, and the plate group's (x, feet, height) or None.
+    until: from what was seen before this time only."""
+    own, theirs, seen = who or everybody(name)
+    if until:
+        own, theirs, seen = [p for p in own if p[0] < until], [p for p in theirs if p[0] < until], until / 3.0
     plate = [p for p in theirs if p[4] in "UC"]
     home = None
     if len(plate) > 0.1 * seen:
@@ -95,9 +106,9 @@ def possible(p, home):
     return home is None or (p[2] < 0.72 * home[2] and p[1] < home[1] - 0.1 * home[2])
 
 
-def tries(name):
+def tries(name, until=None, who=None):
     """The places worth reading: often used, farther than the plate, and not far to the side."""
-    all_, home = places(name)
+    all_, home = places(name, until, who)
     ps = [p for p in all_ if possible(p, home) and -0.02 < p[0] < 1.02]
     x = home[0] if home else 0.5
     ps.sort(key=lambda p: -(p[3] - 0.4 * abs(p[0] - x)))
@@ -124,25 +135,69 @@ def heard(name):
     return sorted(p["t"] for p in ps or [] if p["score"] >= S.TRUSTED["pop"])
 
 
-def evidence(name, i, sounds):
-    """What place i looks like as a mound: {clear: how much its clearest deliveries look like one, sound: how much more often
+def evidence(name, tr, sounds, until=None):
+    """What a place whose tracks are tr looks like as a mound: {clear: how much its clearest deliveries look like one, sound: how much more often
     than by chance a sharp sound follows them at one delay, here: share of time a body was read}."""
-    import bisect
-    tr = S.in_spreads(S.read_tracks(os.path.join(DIR, "places", name, "place%d.jsonl" % i)))
+    part = min(1.0, (until or 600) / 600.0)       # fewer deliveries to expect
+    if until:
+        tr, sounds = dict((c, v[:int(until * S.GRID)]) for c, v in tr.items()), [t for t in sounds if t < until]
+    tr = S.in_spreads(dict(tr))
     here = sum(tr["here"]) / len(tr["here"])
-    ps = [(v, t) for v, t in S.peaks(S.curve(S.models_for(name)["delivery"], tr), 8.0)][:15]
+    ps = [(v, t) for v, t in S.peaks(S.curve(S.models_for(name)["delivery"], tr), 8.0)][:max(4, int(15 * part))]
+    top = [v for v, _ in ps[:max(3, int(10 * part + 0.5))]]
     best, end = 0.0, len(tr["here"]) / float(S.GRID)
-    if sounds:
+    if sounds and ps:
         hit = lambda t: bisect.bisect_right(sounds, t + 0.15) > bisect.bisect_left(sounds, t - 0.15)
         chance = sum(hit(k * 0.5) for k in range(int(end * 2))) / (end * 2)
         best = max(sum(hit(t + d / 20.0) for _, t in ps) / float(len(ps)) for d in range(-2, 13)) - chance
-    return {"clear": round(sum(v for v, _ in ps[:10]) / 10, 2), "sound": round(best, 2), "here": round(here, 2)}
+    return {"clear": round(sum(top) / max(1, len(top)), 2), "sound": round(best, 2), "here": round(here, 2)}
 
 
 def grade(e):
     """The analysis's own pitcher gets a point: it is right on most cameras, and this decides where little else does.
     Deliveries count for as much of the time as a body could be read there: a place seen now and then looks wild when it is."""
     return e["clear"] * e["here"] + 4 * e["sound"] + 2 * e["share"] + (1 if e["analysis"] else 0)
+
+
+def alike(p, q):
+    """The same place, or as good as."""
+    return near((0,) + tuple(p[:3]), (0,) + tuple(q[:3]), 0.5, 0.35, 1.5)
+
+
+def live(name, lab):
+    """[(second, place)]: the choice every 30 s, judged by what came before. Every likely place is read all along, as it would be
+    in a live game. Prints + where that is the whole clip's choice."""
+    right = json.load(open(os.path.join(DIR, "found", name + ".json")))["place"]
+    who, folder, early = everybody(name), os.path.join(DIR, "places", name), os.path.join(DIR, "places-early", name)
+    known = [tuple(p[:3]) for p in json.load(open(os.path.join(folder, "tried.json")))["places"]]
+    times = [30 * k for k in range(1, 7)] + [60 * k for k in range(4, 11)]
+    likely = dict((t, tries(name, t, who)[0]) for t in times)
+    if not os.path.exists(os.path.join(early, "tried.json")):
+        more = []
+        for p in (p for t in times for p in likely[t]):
+            if not any(alike(q, p) for q in known + more):
+                more.append(tuple(p[:3]))
+        os.makedirs(early, exist_ok=True)
+        if more:
+            subprocess.check_call([lab, "places", bench.video_path(name), "--places",
+                                   ";".join("%.4f,%.4f,%.4f" % p for p in more), "--out", early])
+        with open(os.path.join(early, "tried.json"), "w") as f:
+            json.dump(more, f)
+    more = [tuple(p) for p in json.load(open(os.path.join(early, "tried.json")))]
+    read = [(p, S.read_tracks(os.path.join(d, "place%d.jsonl" % i))) for d, ps in ((folder, known), (early, more)) for i, p in enumerate(ps)]
+    sounds, theirs, out = heard(name), [(q[0],) + q[1:] for q in who[1] if q[4] == "P"], []
+    for t in times:
+        box = [q for q in theirs if q[0] < t]
+        box = (0,) + tuple(median([q[i] for q in box]) for i in (1, 2, 3)) if len(box) >= 4 else None
+        best = []
+        for p, tr in read:
+            if any(alike(p, q) for q in likely[t]):
+                here = len(set(int(q[0] / 3) for q in who[0] + who[1] if q[0] < t and near((0,) + p, q, 0.5, 0.35, 1.5))) / (t / 3.0)
+                own = bool(box) and near((0,) + p, box, 0.6, 0.5, 1.4)
+                best.append((grade(dict(evidence(name, tr, sounds, t), share=here, analysis=own)), p))
+        out.append((t, max(best)[1] if best else None))
+    print("%-5s %s" % (name, " ".join("%d%s" % (t, "-" if not p else "+" if alike(right, p) else "x") for t, p in out)), flush=True)
+    return out
 
 
 def box_of(rs):
@@ -184,7 +239,7 @@ def choose(name):
 
     def same(x, feet, h):
         return bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
-    every = [dict(evidence(name, i, snd), place=p[:3], share=p[3], analysis=same(*p[:3])) for i, p in enumerate(j["places"])]
+    every = [dict(evidence(name, S.read_tracks(os.path.join(DIR, "places", name, "place%d.jsonl" % i)), snd), place=p[:3], share=p[3], analysis=same(*p[:3])) for i, p in enumerate(j["places"])]
     every.sort(key=lambda e: -grade(e))
     best = every[0]
     x, feet, h = best["place"]
@@ -244,6 +299,8 @@ def main():
             look(n, lab)
         elif what == "places":
             read_places(n, lab)
+        elif what == "live":
+            live(n, lab)
         elif what == "scan":
             scan(n, lab)
         elif what == "choose":

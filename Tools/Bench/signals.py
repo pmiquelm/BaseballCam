@@ -174,7 +174,8 @@ def tracks(name, kind="scan"):
     return out
 
 
-def read_tracks(path, kind="scan"):
+def read_tracks(path, kind="scan", until=1e9):
+    """until: the clip's usual sizes, place and motion are taken from before this time only."""
     poses, mt, mv, seen = [], [], [], 0
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
@@ -194,9 +195,9 @@ def read_tracks(path, kind="scan"):
     end = max(mt[-1] if mt else 0, poses[-1][0] if poses else 0)
     n = int(end * GRID) + 1
     # body height: ankles to neck while standing
-    H = median([(p[11][1] + p[14][1]) / 2 - p[1][1] for _, p in poses if min(p[11][2], p[14][2], p[1][2]) > 0.2]) or 0.05
-    rootx = median([p[8][0] for _, p in poses if p[8][2] > 0.2])
-    rooty = median([p[8][1] for _, p in poses if p[8][2] > 0.2])
+    H = median([(p[11][1] + p[14][1]) / 2 - p[1][1] for u, p in poses if u < until and min(p[11][2], p[14][2], p[1][2]) > 0.2]) or 0.05
+    rootx = median([p[8][0] for u, p in poses if u < until and p[8][2] > 0.2])
+    rooty = median([p[8][1] for u, p in poses if u < until and p[8][2] > 0.2])
     names = CHANNELS[:9]
     raw = {c: [] for c in names}   # [(t, value)]
     prev = []
@@ -227,7 +228,7 @@ def read_tracks(path, kind="scan"):
     out = {}
     for c in names:
         ts = [a for a, _ in raw[c]]
-        rest = median([v for _, v in raw[c]])
+        rest = median([v for u, v in raw[c] if u < until])
         col, near = [], []
         for i in range(n):
             t = i / float(GRID)
@@ -245,7 +246,7 @@ def read_tracks(path, kind="scan"):
         if c == "drop":
             out["here"] = near
     for q, c in enumerate(CHANNELS[10:]):
-        med = max(median([v[q] for v in mv]), 0.02)
+        med = max(median([v[q] for u, v in zip(mt, mv) if u < until]), 0.02)
         col, k = [], 0
         for i in range(n):
             t = i / float(GRID)
