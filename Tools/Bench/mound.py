@@ -132,7 +132,8 @@ def evidence(name, i, sounds):
 
 
 def grade(e):
-    return e["clear"] + 4 * e["sound"] + 3 * e["here"] + 2 * e["share"]
+    """Deliveries count for as much of the time as a body could be read there: a place seen now and then looks wild when it is."""
+    return e["clear"] * e["here"] + 4 * e["sound"] + 2 * e["share"]
 
 
 def box_of(rs):
