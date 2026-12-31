@@ -254,7 +254,10 @@ struct CameraWatch {
 
 /// One game (or clip) being watched. Readings may be handed over from any queue; `advance` belongs to one.
 final class PitchGame {
-    let version: PitchVersion, size: CGSize
+    let version: PitchVersion
+    /// The pictures' size. Only `resize` changes it.
+    private(set) var size: CGSize
+    private var resized = false
     private let models: PitchModels, clock: SpeedClock
     private let lock = NSLock()
 
@@ -328,6 +331,10 @@ final class PitchGame {
     var places: [PlaceSight] { locked { searched } }
     /// The camera's movement so far.
     var shift: (x: Double, y: Double) { locked { turned } }
+
+    /// The pictures have another size from now on: heat lowers the camera's resolution in the middle of a game. Everything known is in
+    /// fractions of the picture and stays; only what reads the pictures is made anew. Call from the queue that asks for `sights`.
+    func resize(_ s: CGSize) { locked { size = s; resized = true; current = nil; leaving = nil; searched = [] } }
 
     /// A new frame has come, whatever will be read in it.
     func arrived(_ t: Double, fps f: Double) { locked { newest = max(newest, t); fps = f } }
@@ -443,9 +450,13 @@ final class PitchGame {
         for x in c { search.add(people: x.p, at: x.t, shift: x.shift) }
         for x in l { search.add(x.f, place: x.place) }
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
+        if locked({ defer { resized = false }; return resized }) {
+            follow(now)
+            if let r = regions.last?.region { begin(r, now) }
+        }
         let calls = detector.step(now, last: last)
         var spent = video
-        for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.001 { clock.add(.learning, l.took); spent += l.took }
+        for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.0001 { clock.add(.learning, l.took); spent += l.took }
         learned = detector.lessonTimes.count
         if now >= search.next, !last {
             for e in detector.sounds where e.t > heardUntil { heardUntil = e.t; if models.pop.score(e.x) >= -2 { search.add(sound: e.t) } }
@@ -454,15 +465,18 @@ final class PitchGame {
             clock.add(.choosing, SpeedMachine.now - from)
             spent += SpeedMachine.now - from
             searching = !search.settled
-            let all = search.settled ? [] : search.following.enumerated().map { ($0, $1.place) }
-            let old = locked { searched }
-            let new = all.map { i, p in i < old.count ? old[i] : PlaceSight(index: i, place: p, from: now, size: size) }
-            locked { searched = new }
+            follow(now)
             if let r = told ?? r, regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
         }
         if now >= forgotten + 30 { forgotten = now; forget(before: now - Self.memory, now) }
         clock.add(.deciding, SpeedMachine.now - from - spent)
         return calls
+    }
+
+    /// Someone to read each place the search follows.
+    private func follow(_ now: Double) {
+        let places = search.settled ? [] : search.following.map(\.place)
+        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, size: size) } }
     }
 
     private func forget(before old: Double, _ now: Double) {
@@ -479,7 +493,7 @@ final class PitchGame {
     /// what following the place gave; the plate as it was read all along; and all the sound. Times go on.
     private func begin(_ r: PitchRegion, _ now: Double) {
         lock.lock()
-        let s = PitchSight(id: (current?.id ?? 0) + 1, from: max(now, newest), region: r, size: size, version: version, fps: fps)
+        let s = PitchSight(id: (used.last?.sight.id ?? 0) + 1, from: max(now, newest), region: r, size: size, version: version, fps: fps)
         if let c = current { leaving = (c, s.from + Self.after) }
         current = s
         lock.unlock()

@@ -624,6 +624,38 @@ func run() async throws {
         }
         if end > half + 20 { throw LabError(String(format: "it still grows: %.0f MB more after the first hour", end - half)) }
         print("It stops growing.")
+    case "resize-selftest":
+        // Heat lowers the camera's resolution after 12 minutes: the same pitcher is read on, the search doesn't start again, and its looks don't pile up.
+        let models = try PitchFiles.models(.lite, clip: nil)
+        let game = PitchGame(version: .lite, models: models, size: CGSize(width: 1920, height: 1080), clock: SpeedClock())
+        func box(_ x: Double, _ y: Double, _ h: Double) -> CGRect { CGRect(x: x - 0.2 * h, y: y - h, width: 0.4 * h, height: h) }
+        var before: [Double] = [], gap = 0
+        for i in 1...7500 {
+            let t = Double(i) / 10, small = CGSize(width: 1280, height: 720)
+            if i == 7200 { before = game.regions.last.map { [$0.region.x, $0.region.feet, $0.region.height] } ?? []; game.resize(small) }
+            game.arrived(t, fps: 30)
+            let sights = game.sights(at: t)
+            if i > 7200, sights.isEmpty { gap += 1 }
+            if i > 7205, sights.contains(where: { $0.size != small }) || !game.places.isEmpty || game.searching { throw LabError("the game starts over at \(t) s") }
+            for s in sights {
+                var f = PitchFrame()
+                f.t = t; f.mound = (1, 1, 1); f.plate = (1, 1, 1)
+                var joints: [Double] = []
+                for k in 0..<15 {
+                    let x: Double = 0.5 + 0.01 * sin(t + Double(k)), y: Double = 0.3 + 0.007 * Double(k)
+                    joints += [x, y, 0.8]
+                }
+                f.pitcher = joints
+                game.add(frame: f, from: s)
+            }
+            var who = PitchSeen()
+            who.people = [(box(0.5, 0.4, 0.12), "P"), (box(0.5, 0.8, 0.2), "C"), (box(0.45, 0.8, 0.22), "B"), (box(0.5, 0.85, 0.25), "U")]
+            game.add(analysis: who, at: t)
+            _ = game.advance(t)
+        }
+        let after = game.regions.last.map { [$0.region.x, $0.region.feet, $0.region.height] } ?? []
+        if before.isEmpty || before != after || gap > 2 { throw LabError("not the same place: \(before) \(after), \(gap) frames without a reader") }
+        print("The game goes on where it was.")
     case "sound-selftest":
         // Clicks at known times must reach the detector at those times, whenever the sound starts.
         var wrong = 0
@@ -673,6 +705,8 @@ func run() async throws {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v
+                case "shrink": ClipSpeedTest.shrink = v
+                case "late": ClipSpeedTest.late = v
                 case "most": PitcherSearch.most = Int(v)
                 case "plate": ClipSpeedTest.fewer[.plate] = Int(v)
                 case "pitcher": ClipSpeedTest.fewer[.pitcher] = Int(v)

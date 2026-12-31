@@ -655,7 +655,8 @@ final class LivePitches {
         if fromCamera, t > last { fps += 0.05 * (min(240, 1 / (t - last)) - fps) }
         last = t
         let size = LivePitches.image(buffer, orientation).extent.size
-        if game?.size != size {                                  // the first frame, or the heat lowered the resolution
+        if let game, game.size != size { game.resize(size) }     // the heat lowered the resolution
+        if game == nil {
             let g = PitchGame(version: detector, models: models, size: size, clock: clock, told: told)
             if let video { g.net = video.net; g.mix = video.mix }
             game = g
@@ -763,8 +764,7 @@ final class LivePitches {
             self.lock.lock()
             var t = self.newest
             for busy in [self.ballAt, self.bodyAt, self.placeAt, self.watchAt, self.analysisAt] { if let busy { t = min(t, busy - 0.001) } }
-            // The look for everybody is used at the choice 5 s later. If it isn't done by then, waiting longer would make calls too late.
-            if let p = self.peopleAt, self.newest < p + 5.2 { t = min(t, p + 4.9) }
+            // Not for the look for everybody: it counts from when it's done, at the next choice of the pitcher's place.
             if self.soundUntil > 0 { t = min(t, max(self.soundUntil, self.newest - 1)) }
             self.lock.unlock()
             self.take(game.advance(t), game)
@@ -930,6 +930,10 @@ final class ClipSpeedTest {
     var savedAnalysis: PitchReadings?
     /// For the lab: only every so many looks of a step; 0 is none.
     static var fewer: [SpeedStage: Int] = [:]
+    /// For the lab: from this second on the pictures are two thirds as large, as when heat lowers the camera's resolution.
+    static var shrink = Double.infinity
+    /// For the lab: the look for everybody is done so many seconds late, as on a slow phone.
+    static var late = 0.0
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
@@ -1022,11 +1026,21 @@ final class ClipSpeedTest {
             try readings?.frame(kind, place, from, t, make) ?? make()
         }
         var minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
+        var crowds: [(at: Double, t: Double, shift: (x: Double, y: Double), people: [CGRect])] = []
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
             t = frame.t
             if minutes.isOver(at: t) { minutes.close(at: t, spent: clock.spent) }
+            var size = frames.size
+            func picture() throws -> CIImage {
+                let i = try frame.image()
+                return t < Self.shrink ? i : i.transformed(by: CGAffineTransform(scaleX: size.width / frames.size.width, y: size.height / frames.size.height))
+            }
+            if t >= Self.shrink {
+                size = CGSize(width: size.width * 2 / 3, height: size.height * 2 / 3)
+                if game.size != size { game.resize(size) }
+            }
             game.arrived(t, fps: fps)
             func due(_ stage: SpeedStage) -> Bool { paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: true) }
             let shift = game.shift, ball = due(.crops), pitcher = due(.pitcher), plate = due(.plate), body = due(.search)
@@ -1037,12 +1051,12 @@ final class ClipSpeedTest {
                 keep[s] = n > 0 && seen[s, default: 0] % n == 0
             }
             for sight in game.sights(at: t) {
-                if ball { game.add(frame: try kept(readings != nil ? "sight2" : "sight", sight.region.name, sight.from, t) { sight.crops(try frame.image(), t, shift: shift, clock) }, from: sight) }
+                if ball { game.add(frame: try kept(readings != nil ? "sight2" : "sight", sight.region.name, sight.from, t) { sight.crops(try picture(), t, shift: shift, clock) }, from: sight) }
                 if pitcher || plate {
                     // Saved readings have every look; the ones left out are dropped here.
                     let (one, two) = readings == nil ? (pitcher && keep[.pitcher]!, plate && keep[.plate]!) : (pitcher, plate)
                     var f = try kept("bodies\(Int(detector.poseRate))", sight.region.name, sight.from, t) {
-                        sight.bodies(try frame.image(), t, pitcher: one, plate: two, shift: shift, clock)
+                        sight.bodies(try picture(), t, pitcher: one, plate: two, shift: shift, clock)
                     }
                     if !keep[.pitcher]! { f.pitcher = nil }
                     if !plate || !keep[.plate]! { f.bodies = [] }
@@ -1052,24 +1066,25 @@ final class ClipSpeedTest {
             if net != nil {
                 for sight in game.sights(at: t) where game.watches(sight, at: t) {
                     let v = try numbers("watch-\(sight.region.name)-\(String(format: "%.2f", sight.from))", t) {
-                        PitchReadings.packed(try clock.time(.videoCrops) { sight.watch.read(try frame.image(), shift: shift) })
+                        PitchReadings.packed(try clock.time(.videoCrops) { sight.watch.read(try picture(), shift: shift) })
                     }
                     game.add(watched: PitchReadings.unpacked(v), at: t, from: sight)
                 }
             }
             if game.wantsPeople(at: t) {
                 let v = try numbers("people", t) {
-                    try clock.time(.people) { crowd.read(try frame.image(), frame: frames.size) }.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
+                    try clock.time(.people) { crowd.read(try picture(), frame: size) }.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
                 }
-                game.add(people: stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }, at: t, shift: shift)
+                crowds.append((t + Self.late, t, shift, stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }))
             }
+            while let c = crowds.first, c.at <= t { crowds.removeFirst(); game.add(people: c.people, at: c.t, shift: c.shift) }
             for p in game.places {
-                var f = try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: readings == nil ? body && keep[.search]! : body, shift: shift, clock) }
+                var f = try kept("place", p.place.name, p.from, t) { p.read(try picture(), t, body: readings == nil ? body && keep[.search]! : body, shift: shift, clock) }
                 if !keep[.search]! { f.pitcher = nil }
                 game.add(place: f, from: p)
             }
             if due(.camera) {
-                let s = try numbers("camera", t) { game.look(try frame.image()); return [game.shift.x, game.shift.y] }
+                let s = try numbers("camera", t) { game.look(try picture()); return [game.shift.x, game.shift.y] }
                 game.move((s[0], s[1]))
             }
             if t - analysedAt >= 0.095 { // 10 a second, like the app

@@ -121,4 +121,6 @@ Tried on the way:
 | Pitcher's body 5 times a second, not 10 | 180+13 | No |
 | Places looked at 2.5 or 1.7 times a second while searching, not 5 | 188+10, 164+20: too close to the edge for a few seconds | No |
 
+**Calls never wait for the look for everybody.** It counts from when it's done, at the next choice of the pitcher's place. Done at once or 3 s late the calls are the same on all ten clips; 6 s late, so after the choice it was meant for, 187+11 instead of 190+13.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
