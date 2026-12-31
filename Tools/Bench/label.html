@@ -371,9 +371,10 @@ class YouTubePlayer {
       const me = { owner: this, ready: false };
       if (PHONE) kept = me;
       loadYouTubeApi().then(() => {
-        me.p = me.owner.p = new YT.Player("yt", {
-          videoId: PHONE ? undefined : c.youtube,
-          playerVars: { start: PHONE ? undefined : Math.floor(this.c0), controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3, origin: location.origin },
+        const first = me.owner; me.shows = first.clip.youtube;   // a player made without a video never gets ready
+        me.p = first.p = new YT.Player("yt", {
+          videoId: me.shows,
+          playerVars: { start: Math.floor(first.c0 + first.seekTo), controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3, origin: location.origin },
           events: { onReady: () => { me.ready = true; me.owner.begin(); }, onStateChange: e => me.owner.changed(e.data), onError: e => me.owner.failed(e.data) },
         });
       });
@@ -389,7 +390,8 @@ class YouTubePlayer {
     if (!PHONE) { this.p.seekTo(this.c0, true); this.p.pauseVideo(); }
     this.p.setPlaybackRate(this.rate);
     if (this.onloadedmetadata) this.onloadedmetadata();
-    if (PHONE) this.p.cueVideoById({ videoId: this.clip.youtube, startSeconds: this.c0 + this.seekTo });
+    if (PHONE && kept.shows !== this.clip.youtube) this.p.cueVideoById({ videoId: this.clip.youtube, startSeconds: this.c0 + this.seekTo });
+    if (kept) kept.shows = this.clip.youtube;
   }
   changed(state) {
     if (state !== 1 || this.started) return;
