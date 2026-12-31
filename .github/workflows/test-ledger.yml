@@ -18,5 +18,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: The regression check itself works
         run: python3 Tools/ci/test_check_ledger.py
+      - name: The labelling page saves the same files from the web and on the Mac
+        run: python3 Tools/ci/test_label_page.py
       - name: Detection code has a recorded bench run, no worse than main's
         run: Tools/ci/check_test_ledger.sh
