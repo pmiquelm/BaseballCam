@@ -1,3 +1,4 @@
+import Accelerate
 import CoreImage
 import Foundation
 import Vision
@@ -140,8 +141,73 @@ final class WatchSight {
                  (CGRect(x: Double(r.plate.midX) * W - side / 2, y: Double(r.plate.midY) * H - side / 2, width: side, height: side), 72, 72)]
     }
 
+    /// Core Image waits for the graphics chip; off only to compare.
+    static var direct = true
+    private struct Taps { var at: [Int], w: [Float], n: Int }            // for each pixel: its first one in the frame, and n weights
+    private var taps: [(x: Double, y: Double, across: Taps, down: Taps)?] = [nil, nil]
+
+    /// Lanczos over 3 pixels of the smaller picture, as Core Image's own scaling.
+    private static func lanczos(from a: Double, scale s: Double, _ count: Int) -> Taps {
+        let r = max(1, 1 / s), reach = 3 * r, n = Int((2 * reach).rounded(.up)) + 1
+        var t = Taps(at: [], w: [], n: n)
+        for i in 0..<count {
+            let mid = a + (Double(i) + 0.5) / s - 0.5, first = Int((mid - reach).rounded(.up))
+            var w = (0..<n).map { k -> Double in
+                let u = Double.pi * (Double(first + k) - mid) / r
+                return abs(u) >= 3 * Double.pi ? 0 : abs(u) < 1e-9 ? 1 : 3 * sin(u) * sin(u / 3) / (u * u)
+            }
+            let sum = w.reduce(0, +)
+            for k in 0..<n { w[k] /= sum }
+            t.at.append(first)
+            t.w += w.map(Float.init)
+        }
+        return t
+    }
+
+    /// The same picture taken straight from the frame's grey plane.
+    private func plain(_ i: Int, _ b: CVPixelBuffer, _ x: Double, _ y: Double, _ s: Double) -> [UInt8] {
+        let w = boxes[i].w, h = boxes[i].h
+        if taps[i].map({ $0.x != x || $0.y != y }) ?? true { taps[i] = (x, y, Self.lanczos(from: x, scale: s, w), Self.lanczos(from: y, scale: s, h)) }
+        let (_, _, across, down) = taps[i]!
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let p = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        let W = CVPixelBufferGetWidthOfPlane(b, 0), H = CVPixelBufferGetHeightOfPlane(b, 0)
+        let left = across.at[0], n = across.at[w - 1] + across.n - left, top = down.at[0], rows = down.at[h - 1] + down.n - top
+        // The part of the frame it needs, the border going on outside it.
+        var part = [Float](repeating: 0, count: n * rows)
+        let a = min(max(0, left), W - 1), z = max(a + 1, min(W, left + n)), lead = min(n - 1, max(0, a - left)), count = min(z - a, n - lead)
+        part.withUnsafeMutableBufferPointer { o in
+            for r in 0..<rows {
+                let from = p + min(H - 1, max(0, top + r)) * row, to = o.baseAddress! + r * n
+                vDSP_vfltu8(from + a, 1, to + lead, 1, vDSP_Length(count))
+                for k in 0..<lead { to[k] = to[lead] }
+                for k in (lead + count)..<max(lead + count, n) { to[k] = to[lead + count - 1] }
+            }
+        }
+        var line = [Float](repeating: 0, count: n), out = [UInt8](repeating: 0, count: w * h)
+        for yy in 0..<h {
+            part.withUnsafeBufferPointer { q in down.w.withUnsafeBufferPointer { d in
+                vDSP_mmul(d.baseAddress! + yy * down.n, 1, q.baseAddress! + (down.at[yy] - top) * n, 1, &line, 1, 1, vDSP_Length(n), vDSP_Length(down.n))
+            } }
+            line.withUnsafeBufferPointer { l in across.w.withUnsafeBufferPointer { c in
+                for xx in 0..<w {
+                    var v: Float = 0
+                    vDSP_dotpr(l.baseAddress! + across.at[xx] - left, 1, c.baseAddress! + xx * across.n, 1, &v, vDSP_Length(across.n))
+                    out[yy * w + xx] = UInt8(max(0, min(255, v + 0.5)))
+                }
+            } }
+        }
+        return out
+    }
+
     func read(_ image: CIImage, shift: (x: Double, y: Double)) -> [[UInt8]] {
-        boxes.map { b, w, h in
+        if Self.direct, let b = image.pixelBuffer, CVPixelBufferIsPlanar(b) {
+            return boxes.indices.map { i in
+                let q = boxes[i].box
+                return plain(i, b, Double(q.minX) + shift.x * Double(size.width), Double(q.minY) + shift.y * Double(size.height), Double(boxes[i].w) / Double(q.width))
+            }
+        }
+        return boxes.map { b, w, h in
             let s = Double(w) / Double(b.width), W = Double(size.width), H = Double(size.height)
             let x = Double(b.minX) + shift.x * W, y = H - (Double(b.minY) + shift.y * H) - Double(b.height)
             let img = image.clampedToExtent()

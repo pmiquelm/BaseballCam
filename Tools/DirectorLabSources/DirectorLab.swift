@@ -721,6 +721,7 @@ func run() async throws {
                 case "videoonly": PitchDetector.videoOnly = true
                 case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
+                case "slowwatch": WatchSight.direct = false
                 default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }
