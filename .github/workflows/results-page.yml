@@ -12,6 +12,7 @@ on:
     paths:
       - Tools/Bench/pitch_results.jsonl
       - Tools/Bench/pitches.html
+      - Tools/Bench/versions.json
       - Tools/Bench/build_site.py
       - Tools/Bench/history.py
       - Tools/Bench/pitches.py

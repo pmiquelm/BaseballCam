@@ -73,7 +73,7 @@ enum Places {
     }
 
     /// places: [x, y of the feet, height], normalised, top-left.
-    static func scan(video url: URL, places: [[Double]], out: URL, progress: (Double) -> Void) async throws {
+    static func scan(video url: URL, places: [[Double]], moves given: [(t: Double, dx: Double, dy: Double)]? = nil, rate: Double = 10, out: URL, progress: (Double) -> Void) async throws {
         let source = try await FrameSource.open(url, maxWidth: 3840)
         let size = source.size
         let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
@@ -86,8 +86,9 @@ enum Places {
             return String(data: try! JSONSerialization.data(withJSONObject: h, options: [.sortedKeys]), encoding: .utf8)! + "\n"
         }
         let pose = VNDetectHumanBodyPoseRequest()
-        let every = max(1, Int((source.fps / 10).rounded()))
-        var moves = await PitchScan.cameraShifts(url, start: 0, length: nil, pitcherHeight: places.map { $0[2] }.min() ?? 0.06)
+        let every = max(1, Int((source.fps / rate).rounded()))
+        var moves: [(t: Double, dx: Double, dy: Double)]
+        if let given = given { moves = given } else { moves = await PitchScan.cameraShifts(url, start: 0, length: nil, pitcherHeight: places.map { $0[2] }.min() ?? 0.06) }
         var shift = (dx: 0.0, dy: 0.0)
         var frame = 0
         let total = max(1, source.duration * source.fps)

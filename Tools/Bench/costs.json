@@ -1,0 +1,42 @@
+{
+ "machine": "Apple M4, one clip at a time",
+ "at": "2026-12-31",
+ "limits": [
+  1.0,
+  2.0
+ ],
+ "clips": {
+  "Tke": {
+   "steps": {
+    "balls and motion": 0.65,
+    "pitcher's body, 10 a second": 0.49,
+    "pitcher's body, 30 a second": 1.16,
+    "bodies at the plate": 0.43,
+    "second ball finder": 0.21,
+    "camera movement": 0.22,
+    "looking for everybody": 2.16,
+    "following 9 places": 3.3,
+    "sound": 0.01,
+    "first analysis": 1.87
+   },
+   "places": 9,
+   "deciding": 1.28
+  },
+  "4uVR": {
+   "steps": {
+    "balls and motion": 0.84,
+    "pitcher's body, 10 a second": 0.52,
+    "pitcher's body, 30 a second": 1.41,
+    "bodies at the plate": 0.5,
+    "second ball finder": 0.24,
+    "camera movement": 0.28,
+    "looking for everybody": 2.39,
+    "following 13 places": 5.36,
+    "sound": 0.01,
+    "first analysis": 2.02
+   },
+   "places": 13,
+   "deciding": 2.24
+  }
+ }
+}

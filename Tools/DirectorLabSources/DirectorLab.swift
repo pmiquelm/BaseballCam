@@ -111,7 +111,7 @@ struct Arguments {
         let valued: Set<String> = ["--out", "--load", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
-                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften"]
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -531,7 +531,13 @@ func run() async throws {
         }
         let places = list.split(separator: ";").map { $0.split(separator: ",").compactMap { Double($0) } }
         guard !places.isEmpty, places.allSatisfy({ $0.count == 3 }) else { throw LabError("--places wants x,feet,height[;x,feet,height...]") }
-        try await Places.scan(video: URL(fileURLWithPath: input), places: places, out: URL(fileURLWithPath: out)) { _ in }
+        try await Places.scan(video: URL(fileURLWithPath: input), places: places, moves: try args.options["--moves"].map(PitchScan.moves(fromFile:)),
+                              rate: try args.double("--pose-rate") ?? 10, out: URL(fileURLWithPath: out)) { _ in }
+
+    case "moves":
+        guard let input = args.input, let out = args.options["--out"] else { throw LabError("moves needs a saved video and --out <file.json>") }
+        let seen = await PitchScan.cameraPlaces(URL(fileURLWithPath: input), start: 0, length: try args.double("--duration"))
+        try JSONSerialization.data(withJSONObject: seen.map { [$0.t, $0.x, $0.y] }).write(to: URL(fileURLWithPath: out), options: .atomic)
 
     case "pitchscan":
         guard let input = args.input, let analysis = args.options["--analysis"] ?? args.options["--regions"] else {
@@ -545,6 +551,7 @@ func run() async throws {
         options.debugFrameAt = try args.double("--debug-frame")
         options.poseOnCPU = args.options["--pose-on"] == "cpu"
         options.givenRegions = args.options["--regions"] != nil
+        options.moves = try args.options["--moves"].map(PitchScan.moves(fromFile:))
         options.start = try args.double("--start") ?? 0
         options.length = try args.double("--duration")
         print("Pitch scan of \(input)")

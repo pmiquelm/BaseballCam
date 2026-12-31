@@ -56,7 +56,9 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sets = bench.split()
-    data = {"results": history.rescored(results()), "clips": [dict(c, set=sets[c["name"]]) for c in bench.clips()]}
+    with open(os.path.join(bench.BENCH, "versions.json"), encoding="utf-8") as f:
+        versions = json.load(f)["versions"]
+    data = {"versions": versions, "results": history.rescored(results()), "clips": [dict(c, set=sets[c["name"]]) for c in bench.clips()]}
     with open(os.path.join(bench.BENCH, "pitches.html"), encoding="utf-8") as f:
         page = f.read()
     # "<" escaped, so no text in the data can end the script.
