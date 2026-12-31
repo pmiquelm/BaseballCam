@@ -28,3 +28,23 @@ no version found isn't counted, and some calls behind the net of s0SX are guesse
 | Dec 31 | Confident pitches on the clips without marks teach the delivery model. Six clips read by the first version, then 14 read by the better one | More cameras to learn from | First try: 124+9 against 126+8. Second: whole clip 126+6 / 126+7, but fewer found on the unmarked cameras (108 / 106 against 114 / 109). Live: 125+16 → **126+11** / 120+18 → **125+11** | Kept for `live` only | 5 |
 | Dec 31 | Warm-ups told from pitches by how many people are at the plate | Only the catcher is there | Splits them cleanly on five of six tuning clips (pitches 1.7 people or more, warm-ups 1.7 or fewer), but on some unmarked cameras only one body can be read during real pitches too | For later; needs exact warm-up marks | 2 |
 | Dec 31 | Options `follow`, `learn` and `rhythm` | Earlier ideas | `learn` 125+6 / 124+10 against 126+8 / 126+12; `follow` is part of `fine`; `rhythm` never helped | Removed | – |
+| Dec 31 | Leave out bodies more than 1.6 times the pitcher's size. Thought of after seeing SDBM's false ones (below), tried on tuning and unmarked cameras only | On SDBM and s0SX a batter or umpire walking between camera and mound is read as the pitcher | Tuning 126+9 against 126+7; unmarked 109+25 against 114+23 | Dropped | 1 |
+
+## The final score, Dec 31
+
+Design fixed in 5b2a38e, then the held-out clips scored, once. Found + false within 0.5 s:
+
+| | Tuning (126) | Held out (86) |
+|---|---|---|
+| Before: `fused` (the default) | 102+21 | 63+20 |
+| Before: best mix with `learn` | 108+16 | 63+15 |
+| `fused` now | 121+9 | 81+13 |
+| **Best mix now** | **126+7** | **80+11** |
+| Best mix as if live (whole-clip pitcher place and sizes, learning only from the past) | 126+10 | 78+11 |
+
+- Nearly all the gain on the held-out clips is 4uVR (4+12 → 22+2), where the detector now watches the right person. edR 21+1 → 21+0,
+  EHYt 23+0 → 23+0. **SDBM got worse: 15+2 → 14+9.** It is silent, and a batter stepping in front of the camera is read as the
+  pitcher delivering.
+- On the held-out clips the best mix is no better than `fused`, or `plate` alone added to it (80+7): differences of that size are chance.
+  Its case rests on the tuning clips and the unmarked cameras.
+- Proposed default: `fine+ball2+plate`. Not switched: that's the owner's call.
