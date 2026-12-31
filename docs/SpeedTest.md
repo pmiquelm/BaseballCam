@@ -6,10 +6,13 @@ It does the detector's work and throws the answers away; no pitches are detected
 
 ## On the phone
 
-1. **On a saved clip.** Pick a clip that's also on the iMac. It first times each step alone, on 10 seconds of the clip, and then runs
-   the chosen version on up to 10 minutes of it, as fast as it can. The cameras are off meanwhile. A pose request is also timed on
+1. **On a saved clip, cameras filming** (the default). The clip is played at normal speed into the detector's work while the phone
+   records as in a game, so a real game is analysed under the full load. A short clip repeats. It notes the same things as test 3.
+   Reading the clip is a little extra work that a game doesn't have.
+2. **On a saved clip, cameras off.** To compare with the iMac: pick a clip that's also there. It first times each step alone, on 10 seconds of the clip, and then runs
+   the chosen version on up to 10 minutes of it, as fast as it can. A pose request is also timed on
    each part of the chip (Neural Engine, graphics, processor), at the crop sizes timed on the iMac.
-2. **While filming.** Records as in a game, does the work on the live picture and notes every 5 seconds how much was done in time,
+3. **On the cameras' picture.** Records as in a game, does the work on the live picture and notes every 5 seconds how much was done in time,
    the heat, the frames the cameras lost, the battery and what the app lowered because of the heat. Unplug the phone.
    Run *Filming only* for the same time too: the difference between the two is what the detection costs.
 

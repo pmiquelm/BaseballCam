@@ -22,6 +22,7 @@ final class SpeedTestRunner: ObservableObject {
 
     // While filming.
     private var live: LiveLoad?
+    private var player: ClipPlayer?
     private var liveResult: SpeedResult?
     private var sampler: ClipSpeedTest.Sampler?
     private var timer: Timer?
@@ -135,8 +136,9 @@ final class SpeedTestRunner: ObservableObject {
 
     // MARK: - While filming
 
-    /// Starts recording too if it isn't running. `minutes` nil = until stopped.
-    func startFilming(_ load: PitchLoad, minutes: Double?) {
+    /// Starts recording too if it isn't running. `minutes` nil = until stopped. With a `clip`, the detector's work is done
+    /// on that, played at normal speed, instead of on the camera's picture; the cameras film all the same.
+    func startFilming(_ load: PitchLoad, minutes: Double?, clip: URL? = nil) {
         guard running == nil else { return }
         problem = nil
         result = nil
@@ -149,7 +151,7 @@ final class SpeedTestRunner: ObservableObject {
             }
             startedRecording = true
         }
-        let test = LiveLoad(load: load)
+        let test = LiveLoad(load: load, playsClip: clip != nil)
         let now = SpeedMachine.now
         var s = ClipSpeedTest.Sampler(began: now)
         var r = SpeedResult(kind: "filming", load: load)
@@ -167,12 +169,30 @@ final class SpeedTestRunner: ObservableObject {
         status = "Starting"
         running = .filming
         model.speedLoad.set(test)
+        if let clip { play(clip, into: test) }
         model.updateIdleTimer()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
     }
 
+    private func play(_ url: URL, into test: LiveLoad) {
+        if url.startAccessingSecurityScopedResource() { scoped = url }
+        let player = ClipPlayer(url: url, into: test)
+        self.player = player
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do { try await player.run() } catch {
+                let why = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.player === player else { return }
+                    self.stopFilming(note: "Stopped early: the clip couldn't be played.")
+                    self.problem = why
+                }
+            }
+        }
+    }
+
     func stopFilming(note: String? = nil) {
         guard running == .filming, let live else { return }
+        player?.stop()
         timer?.invalidate()
         timer = nil
         model.speedLoad.set(nil)
@@ -184,6 +204,9 @@ final class SpeedTestRunner: ObservableObject {
             save(r, to: file)
         }
         self.live = nil
+        player = nil
+        scoped?.stopAccessingSecurityScopedResource()
+        scoped = nil
         liveResult = nil
         sampler = nil
         running = nil
@@ -239,6 +262,10 @@ final class SpeedTestRunner: ObservableObject {
         r.framesLost = lost
         r.finished = finished
         r.note = note
+        if let state = player?.state {
+            r.video = state.video
+            if state.late > 0 { r.note = [note, String(format: "The clip fell %.0f s behind: the phone couldn't read it fast enough.", state.late)].compactMap { $0 }.joined(separator: " ") }
+        }
         liveResult = r
         result = r
         let share = r.samples.last?.inTime.map { String(format: " · %.0f%% in time", 100 * $0) } ?? ""

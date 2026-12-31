@@ -746,7 +746,7 @@ extension AppModel: MultiCamControllerDelegate {
         if analyzeFrames.get() { analyzer.submit(sampleBuffer, role: role) }
         if let test = speedLoad.get() {
             // The detector watches the wide camera, or the only one.
-            if role == .wide || !analyzeFrames.get(), let buffer = sampleBuffer.imageBuffer {
+            if !test.playsClip, role == .wide || !analyzeFrames.get(), let buffer = sampleBuffer.imageBuffer {
                 test.submit(buffer, time: sampleBuffer.presentationTimeStamp.seconds)
             } else {
                 test.count()

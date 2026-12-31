@@ -25,12 +25,12 @@ grep -q "to wide" "$OUT/lab/summary.txt"
 
 # The pitch detection speed test (also in the app): both ways end to end, with body readings timed and work done.
 "$LAB" speedtest "$OUT/test.mov" --load full --duration 20 --out "$OUT/speed-clip.json"
-"$LAB" speedtest "$OUT/test.mov" --load light --duration 10 --live --out "$OUT/speed-live.json"
+"$LAB" speedtest "$OUT/test.mov" --load light --duration 45 --live --out "$OUT/speed-live.json"
 python3 Tools/Bench/speed_compare.py "$OUT/speed-clip.json" "$OUT/speed-clip.json"
 python3 - "$OUT/speed-clip.json" "$OUT/speed-live.json" <<'PY'
 import json, sys
 clip, live = (json.load(open(p)) for p in sys.argv[1:])
 stages = {s["stage"] for s in clip["mix"]}
 assert clip["finished"] and {"crops", "ball", "ballNoise", "pitcher", "plate", "places", "tiles", "director"} <= stages, stages
-assert live["finished"] and any(w["stage"] == "pitcher" and w["due"] > 50 for w in live["work"]), live["work"]
+assert live["finished"] and live["video"]["seconds"] > 44 and any(w["stage"] == "pitcher" and w["due"] > 50 for w in live["work"]), live["work"]
 PY

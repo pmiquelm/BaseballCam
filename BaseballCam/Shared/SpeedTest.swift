@@ -170,7 +170,7 @@ struct SpeedResult: Codable {
 
     /// Clip: seconds of work for 10 minutes of video, without reading the file (a camera doesn't need it) and without the director.
     var detectorPer10Min: Double? {
-        guard let video, video.seconds > 0, !mix.isEmpty else { return nil }
+        guard kind == "clip", let video, video.seconds > 0, !mix.isEmpty else { return nil }
         return mix.filter { $0.stage != .decode && $0.stage != .director }.reduce(0) { $0 + $1.mean * Double($1.count) } / 1000 / video.seconds * 600
     }
 
@@ -192,7 +192,7 @@ struct SpeedResult: Codable {
     /// Plain text to read on the phone or paste in a chat.
     var summary: String {
         var s: [String] = []
-        let kindText = kind == "clip" ? "saved clip" : "while filming"
+        let kindText = kind == "clip" ? "saved clip" : video == nil ? "while filming" : "saved clip played while filming"
         s.append("BaseballCam speed test, \(kindText), \(load.label)")
         s.append("\(machine.model), \(machine.system), app \(machine.app)" + (machine.lowPower ? ", LOW POWER MODE" : ""))
         if !finished { s.append("Not finished.") }
@@ -628,11 +628,17 @@ final class LiveLoad {
     private var last = 0.0
     private var fps = 30.0
 
-    init(load: PitchLoad) { self.load = load }
+    /// The detector's pictures come from a ClipPlayer, not from the cameras.
+    let playsClip: Bool
+
+    init(load: PitchLoad, playsClip: Bool = false) {
+        self.load = load
+        self.playsClip = playsClip
+    }
 
     func stop() { lock.lock(); stopped = true; lock.unlock() }
 
-    /// Counts a frame of the other camera, which the detector doesn't look at.
+    /// Counts a camera frame the detector doesn't look at: the other camera's, or any while a clip is played instead.
     func count() { lock.lock(); frames += 1; lock.unlock() }
 
     /// Waits for work in progress. Not from the camera's queue.
@@ -641,20 +647,20 @@ final class LiveLoad {
         for q in [ballQueue, bodyQueue, searchQueue, soundQueue] { q.sync {} }
     }
 
-    /// One frame of the camera the detector watches. Call from one queue; returns at once.
-    func submit(_ buffer: CVPixelBuffer, time: Double) {
+    /// One frame of the camera the detector watches, or of a clip played instead. Call from one queue; returns at once.
+    func submit(_ buffer: CVPixelBuffer, time: Double, orientation: CGImagePropertyOrientation = .up, fromCamera: Bool = true) {
         let arrived = SpeedMachine.now
         let from = start ?? time
         start = from
         let t = time - from
         if t > last { fps += 0.05 * (min(240, 1 / (t - last)) - fps) }
         last = t
-        let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        let size = LiveLoad.image(buffer, orientation).extent.size
         if worker?.frame != size { worker = PitchWorker(frame: size) } // the first frame, or the heat lowered the resolution
         guard let worker else { return }
 
         lock.lock()
-        frames += 1
+        if fromCamera { frames += 1 }
         guard !stopped else { lock.unlock(); return }
         func take(_ stage: SpeedStage, perFrame: Bool, free: Bool) -> Int {
             paces[stage, default: SpeedPace()].take(at: t, rate: load.rate(stage, at: t), perFrame: perFrame, free: free)
@@ -672,14 +678,14 @@ final class LiveLoad {
         let clock = self.clock, fps = self.fps
         if ball > 0 {
             ballQueue.async {
-                autoreleasepool { worker.ball(CIImage(cvPixelBuffer: buffer), fps: fps, clock) }
+                autoreleasepool { worker.ball(LiveLoad.image(buffer, orientation), fps: fps, clock) }
                 self.lock.lock(); self.ballBusy = false; self.lock.unlock()
             }
         }
         if pitcher + plate > 0 {
             bodyQueue.async {
                 autoreleasepool {
-                    let image = CIImage(cvPixelBuffer: buffer)
+                    let image = LiveLoad.image(buffer, orientation)
                     if pitcher > 0 { worker.pitcher(image, clock) }
                     if plate > 0 { worker.plate(image, clock) }
                 }
@@ -692,13 +698,21 @@ final class LiveLoad {
         if places + tiles > 0 {
             searchQueue.async {
                 autoreleasepool {
-                    let image = CIImage(cvPixelBuffer: buffer)
+                    let image = LiveLoad.image(buffer, orientation)
                     for _ in 0..<places { worker.place(image, clock) }
                     for _ in 0..<tiles { worker.tile(image, clock) }
                 }
                 self.lock.lock(); self.searchBusy = false; self.lock.unlock()
             }
         }
+    }
+
+    /// Upright, with its corner at zero.
+    static func image(_ buffer: CVPixelBuffer, _ orientation: CGImagePropertyOrientation) -> CIImage {
+        let image = CIImage(cvPixelBuffer: buffer)
+        guard orientation != .up else { return image }
+        let turned = image.oriented(orientation)
+        return turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX, y: -turned.extent.minY))
     }
 
     /// Sound from the microphone, in whatever format it comes.
@@ -929,10 +943,10 @@ final class ClipSpeedTest {
     }
 
     /// Frames of the clip, upright, as the lab reads them.
-    private final class Reader {
+    fileprivate final class Reader {
         let size: CGSize
         private let reader: AVAssetReader, output: AVAssetReaderTrackOutput
-        private let orientation: CGImagePropertyOrientation
+        let orientation: CGImagePropertyOrientation
 
         init(_ asset: AVAsset, _ track: AVAssetTrack, _ transform: CGAffineTransform, start: Double, length: Double) throws {
             switch Int((atan2(transform.b, transform.a) * 180 / .pi).rounded()) {
@@ -956,11 +970,66 @@ final class ClipSpeedTest {
         func next() -> (t: Double, buffer: CVPixelBuffer, image: CIImage)? {
             while let sample = output.copyNextSampleBuffer() {
                 guard let buffer = sample.imageBuffer else { continue }
-                var image = CIImage(cvPixelBuffer: buffer).oriented(orientation)
-                image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-                return (sample.presentationTimeStamp.seconds, buffer, image)
+                return (sample.presentationTimeStamp.seconds, buffer, LiveLoad.image(buffer, orientation))
             }
             return nil
         }
     }
+}
+
+/// Plays a saved clip at normal speed, over and over, into the code used while filming: the detector sees a real game
+/// while the cameras do their own work.
+final class ClipPlayer {
+    private let url: URL, load: LiveLoad
+    private let lock = NSLock()
+    private var stopped = false
+    private var played = 0.0, late = 0.0
+    private var details: SpeedResult.Video?
+
+    init(url: URL, into load: LiveLoad) {
+        self.url = url
+        self.load = load
+    }
+
+    func stop() { lock.lock(); stopped = true; lock.unlock() }
+    private var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+
+    /// The clip and how much was played, and the seconds the machine fell behind in reading it (0 if all is well).
+    var state: (video: SpeedResult.Video?, late: Double) {
+        lock.lock(); defer { lock.unlock() }
+        var v = details
+        v?.seconds = played
+        return (v, late)
+    }
+
+    /// Until `stop`, or for `most` seconds.
+    func run(most: Double = .infinity) async throws {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ClipSpeedTest.Failure.unreadable("That file has no video.") }
+        let (transform, nominal) = try await track.load(.preferredTransform, .nominalFrameRate)
+        let length = try await asset.load(.duration).seconds
+        var began = SpeedMachine.now, base = 0.0
+        while !isStopped, base < most {
+            let reader = try ClipSpeedTest.Reader(asset, track, transform, start: 0, length: length)
+            set(SpeedResult.Video(name: url.lastPathComponent, width: Int(reader.size.width), height: Int(reader.size.height),
+                                  fps: nominal > 0 ? Double(nominal) : 30, seconds: 0))
+            var t = 0.0, any = false
+            while !isStopped, let frame = autoreleasepool(invoking: { reader.next() }) {
+                any = true
+                t = base + frame.t
+                if t >= most { return }
+                let wait = began + t - SpeedMachine.now
+                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+                if wait < -0.5 { began -= wait } // too slow to play it: go on from here instead of racing to catch up
+                advance(to: t, late: wait < -0.5 ? -wait : 0)
+                autoreleasepool { load.submit(frame.buffer, time: t, orientation: reader.orientation, fromCamera: false) }
+            }
+            guard any || isStopped else { throw ClipSpeedTest.Failure.unreadable("Couldn't read the clip's frames.") }
+            base = t + 1 / (nominal > 0 ? Double(nominal) : 30)
+        }
+    }
+
+    // Locks can't be held across an await, so these are on their own.
+    private func set(_ v: SpeedResult.Video) { lock.lock(); details = v; lock.unlock() }
+    private func advance(to t: Double, late more: Double) { lock.lock(); played = t; late += more; lock.unlock() }
 }
