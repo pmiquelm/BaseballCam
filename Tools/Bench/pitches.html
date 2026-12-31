@@ -137,8 +137,8 @@ const OPTIONS = [
     ["delivery", "Delivery"], ["opt:@follow", "Delivery, following the camera"], ["opt:@fine", "Delivery, 30 poses a second"],
     ["ball", "Ball"], ["opt:@ball-follow", "Ball, following the camera"], ["opt:@ball2", "Ball, finder for grainy video"], ["pop", "Pop"], ["opt:@plate", "Plate: batter, catcher, umpire"]] },
   { group: "All signals together", rows: [
-    ["opt:before", "Before the learned signals"], ["combined", "Combined"]] },
-  { group: "Combined, plus one idea", rows: [
+    ["opt:before", "Before the learned signals"], ["opt:fused", "Delivery, ball and pop (the default until Dec 31)"], ["combined", "Combined: what the detector proposes"]] },
+  { group: "Delivery, ball and pop, plus one idea", rows: [
     ["opt:follow", "+ following the camera"], ["opt:fine", "+ 30 poses a second"], ["opt:ball2", "+ ball finder for grainy video"],
     ["opt:plate", "+ plate"], ["opt:learn", "+ learning from the whole clip"], ["opt:live", "+ learning, looking only back"],
     ["opt:rhythm", "+ rhythm of the game"]] },
@@ -204,15 +204,16 @@ function optionTable(run, set) {
   const rows = runRows(run, set), known = new Set(OPTIONS.flatMap(g => g.rows.map(r => r[0])));
   const rest = [...have].filter(k => k.startsWith("opt:") && !known.has(k)).map(k => [k, "+ " + k.slice(4).split("+").map(o => ({
     follow: "following", fine: "30 poses", ball2: "ball finder", learn: "learning", live: "learning back" })[o] || o).join(", ")]);
-  const base = sum(rows.filter(r => r.criterion === "combined"));
-  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences from Combined are noise.</div>
+  const plain = have.has("opt:fused") ? "opt:fused" : "combined";   // until Dec 31, 2026 Combined was delivery, ball and pop
+  const base = sum(rows.filter(r => r.criterion === plain));
+  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences are noise. The small numbers compare with delivery, ball and pop.</div>
     <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th></tr></thead><tbody>`;
-  for (const g of [...OPTIONS, { group: "Combined, plus several ideas", rows: rest }]) {
+  for (const g of [...OPTIONS, { group: "Delivery, ball and pop, plus several ideas", rows: rest }]) {
     const mine = g.rows.filter(([k]) => have.has(k));
     if (mine.length) t += `<tr><th colspan="4">${g.group}</th></tr>`;
     for (const [k, name] of mine) {
       const s = sum(rows.filter(r => r.criterion === k));
-      const diff = s && base && k !== "combined" && g.group.startsWith("Combined") ? s.found - base.found : 0;
+      const diff = s && base && g.group.startsWith("Delivery,") ? s.found - base.found : 0;
       t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${esc(name)}</td>` + (s
         ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td></tr>`
         : `<td class="num muted" colspan="3">no data</td></tr>`);

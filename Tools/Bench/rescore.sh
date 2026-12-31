@@ -7,7 +7,7 @@
 # 1. Scans labelled clips that don't have the pitch scan or the wide scan yet (~3 min a clip, several at once).
 #    Finds the pitcher on each (mound.py), and scans again where that isn't the person the analysis took.
 # 2. Learns the models again, from the tuning clips' marks only (split.tsv): signals.py, then ideas.py.
-# 3. Scores each labelled clip by each signal, the detector before them, and each option alone and added to fused, within
+# 3. Scores each labelled clip by each signal, the detector before them, the default and each option alone and added to fused, within
 #    0.25, 0.5 and 2 s. A clip may have only some exact marks: the narrow windows then count just those.
 # 4. Scores every earlier run in the history again on these marks (history.py), so that all runs compare.
 #

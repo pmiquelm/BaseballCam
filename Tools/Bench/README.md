@@ -153,7 +153,8 @@ ledger marks the clip's truth as incomplete.
 
 ## The learned signals
 
-`pitches.py` finds pitches with three signals learned from the marks (`signals.py`) and puts them together (`fused`):
+`pitches.py` finds pitches with three signals learned from the marks (`signals.py`) and puts them together (`fused`).
+Since Dec 31 the default, `best`, adds three options to that (below): 30 poses a second, a second ball finder and what happens at the plate:
 
 - **delivery**: the pitcher's body over the 2.4 s before the ball arrives, from the pitch scan. It adapts to each clip's
   pitcher from the clip's own clearest deliveries, and also gives the windup's start.
@@ -163,7 +164,7 @@ ledger marks the clip's truth as incomplete.
 
 Ball and sound count only as far as a clip shows they can be trusted: how often they are there at its clearest
 deliveries. How late the sound arrives is measured the same way. Neither uses the clip's marks. A clip with no pitch scan
-(`scan.sh`) falls back to the older `scored` signal.
+(`scan.sh`) falls back to the older `scored` signal, and one without the wide scan (`SCAN_WIDE=1 scan.sh`) to `fused`.
 
 Every tuning clip is scored by models learned without it, so its own marks never help its score. The held-out clips
 are never learned from. Only exact marks (`snapped`) make ±0.5 s a fair test: the others can be a second or more off,
@@ -172,8 +173,8 @@ so the results page tags a clip without them *loose marks*. Every marked pitch h
 
 ### Options, and rescoring them all
 
-`ideas.py` holds options that can be switched on on top of `fused`; its first lines say what each one is. None is on by
-default. They read a second scan (`SCAN_WIDE=1 Tools/Bench/scan.sh`, into `~/DirectorLab/bench/scan2/`), which moves its
+`ideas.py` holds options that can be switched on on top of `fused`; its first lines say what each one is. `fine+ball2+plate`
+is the default. They read a second scan (`SCAN_WIDE=1 Tools/Bench/scan.sh`, into `~/DirectorLab/bench/scan2/`), which moves its
 boxes along when the camera moves, reads the bodies at the plate and has a ball finder for grainy pictures.
 
 Where the pitcher stands comes from `mound.py`: it reads every place where somebody often stands as if it were the mound, and keeps the one
@@ -215,12 +216,12 @@ marks of its day. A clip marked later isn't in the older runs, so runs are compa
 | `@fine`: delivery, 30 poses a second | 119, 10 | 78, 10 |
 | `@ball2`: ball, both finders | 78, 12 | 15, 6 |
 | `@plate`: the plate alone | 52, 88 | 40, 47 |
-| `fused` (the default) | 121, 9 | 81, 13 |
+| `fused` (the default until then) | 121, 9 | 81, 13 |
 | `fine` | 125, 10 | 78, 12 |
 | `ball2` | 122, 8 | 81, 13 |
 | `plate` | 124, 5 | 80, 7 |
 | `fine+ball2` | 126, 9 | 78, 12 |
-| **`fine+ball2+plate`** (proposed default) | **126, 7** | **80, 11** |
+| **`fine+ball2+plate`** (`best`, the default since) | **126, 7** | **80, 11** |
 | `fine+ball2+plate+live` | 126, 10 | 78, 11 |
 
 | Clip | `fused` before | `fused` | `fine+ball2+plate` |
