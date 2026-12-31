@@ -240,8 +240,10 @@ marks of its day. A clip marked later isn't in the older runs, so runs are compa
 "Before" is the run of 00:46, which watched the wrong person on elON and 4uVR.
 
 **Running live.** `fused` and the options need the whole clip. `live` learns only from what came before and judges the first minute by that
-minute, but still takes the pitcher's place and size from the whole clip. Finding the pitcher from the first 60 s alone was right on 17 of
-17 clips. `plate` needs 1.2 s after the pitch. Nothing here has been tried on a phone; following the pitcher's body 30 times a second and
+minute. Since the run above it also takes the pitcher's sizes from the past only: 125, 12 on the tuning clips instead of 126, 10. His box is
+still the whole clip's. `mound.py live` replays what a live version would choose from the past: right from 60 s on for all 6 marked tuning
+clips and 18 of 20 tuning clips in all; EmlD (softball) takes 7 to 8 minutes. On the marked clips that costs only the 9 pitches of the first minute.
+It has to read every likely place, up to six, all along. `plate` needs 1.2 s after the pitch. Nothing here has been tried on a phone; following the pitcher's body 30 times a second and
 the bodies at the plate 10 times is most of the work.
 
 ## Scoring (`directorlab score`)

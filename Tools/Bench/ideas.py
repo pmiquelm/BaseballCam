@@ -10,8 +10,8 @@
            pictures, each list with a model of its own
 - plate    what batter, catcher and umpire do around the moment: motion at the plate, and their bodies. It also helps to
            choose the deliveries that teach the clip's own pitcher
-- live     looking only back: everything learned from the clip comes from before the minute being judged. Its delivery model
-           is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
+- live     looking only back: everything learned from the clip, and the pitcher's sizes and usual place in his box, comes from
+           before the minute being judged (his box is the whole clip's: see `mound.py live`). Its delivery model is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
 
 A name is options joined by +: "ball2+plate" is fused with both; "fine+ball2+plate" is what pitches.py uses (its `best`). "@plate", "@ball2" and
 "@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan
@@ -307,7 +307,7 @@ def live(name, m, opts, kind, bkind, heard, ok, every=60):
     out, parts, start = {"delivery": [], "ball": [], "pop": None if heard is None else []}, [], 0.0
     while start < end:
         past = max(start, every)
-        tr = rescaled(base, past)
+        tr = rescaled(S.read_tracks(S.scan_path(name, kind), kind, past), past)
         cut = dict((c, v[:int(past * GRID)]) for c, v in tr.items())
         top = max(3, min(S.TOP, int(past / 60)))
         mm = dict(m, delivery=S.adapted(m["delivery"], cut, ok))
