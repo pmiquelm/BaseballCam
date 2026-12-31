@@ -339,13 +339,14 @@ def elsewhere(tr, avoid, count, rnd, out):
             count -= 1
 
 
-def train_delivery(truths, field="t", kind="scan"):
-    each = [train_delivery_once(truths, field, kind, o) for o in orders()]
+def train_delivery(truths, field="t", kind="scan", unmarked=None):
+    each = [train_delivery_once(truths, field, kind, o, unmarked) for o in orders()]
     return dict(average(each), each=each) if field == "t" else average(each)
 
 
-def train_delivery_once(truths, field, kind, order):
-    """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby."""
+def train_delivery_once(truths, field, kind, order, unmarked=None):
+    """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby.
+    unmarked: {clip: {sure: [t], any: [t]}}, pitches found on clips without marks, which count half as much."""
     rnd, rows = random.Random(3 + 1000 * order), []
     clips = [n for n in sorted(truths) if normal(n, kind)]
     for n in clips:
@@ -356,6 +357,10 @@ def train_delivery_once(truths, field, kind, order):
         for p in exact:
             around(normal(n, kind), p[field], rows, 2.0, rnd)
         elsewhere(normal(n, kind), avoid, 1500, rnd, rows)
+    for n in sorted(unmarked or {}):
+        for t in unmarked[n]["sure"]:
+            around(normal(n, kind), t, rows, 1.0, rnd)
+        elsewhere(normal(n, kind), [(t, 1.0) for t in unmarked[n]["any"]], 900, rnd, rows)
     model = fit(rows, l2=1e-2, epochs=20, seed=1 + order)
     if field != "t":
         return model

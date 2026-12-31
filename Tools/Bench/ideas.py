@@ -10,7 +10,8 @@
            pictures, each list with a model of its own
 - plate    what batter, catcher and umpire do around the moment: motion at the plate, and their bodies. It also helps to
            choose the deliveries that teach the clip's own pitcher
-- live     looking only back: everything learned from the clip comes from before the minute being judged
+- live     looking only back: everything learned from the clip comes from before the minute being judged. Its delivery model
+           is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
 
 A name is options joined by +: "ball2+plate" is fused with both; the best mix is "fine+ball2+plate". "@plate", "@ball2" and
 "@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan
@@ -262,6 +263,7 @@ def evaluate(name, src, models, opts=()):
     m["ball"] = models["ball:" + ball_kinds(opts)[0]]
     heard = S.heard(name, src)
     if "live" in opts:
+        m["delivery"] = models.get("delivery:taught", m["delivery"]) if kind == "fine" else m["delivery"]
         return live(name, m, opts, kind, bkind, heard, ok)
     plate = plate_curve(name, m) if "plate" in opts else None
     at = plate and (lambda t: plate_at(plate, t))
@@ -455,6 +457,28 @@ def level3(job):
                 for u in (("delivery",), ("ball", "pop"), ("delivery", "pop"), ("delivery", "ball"), S.SIGNALS))
 
 
+SURE = 0.9        # the score from which a pitch found on a clip without marks teaches
+MIX = "fine+ball2+plate"
+
+
+def unmarked_clips():
+    import pitches
+    marked = lambda n: os.path.exists(os.path.join(pitches.TRUTH_DIR, n + ".json")) and \
+        json.load(open(os.path.join(pitches.TRUTH_DIR, n + ".json"), encoding="utf-8")).get("pitches")
+    return sorted(n for n, kind in bench.split().items() if kind == "tune" and not marked(n) and S.scan_path(n, "fine"))
+
+
+def read_unmarked(job):
+    n, models = job
+    got = detect(n, MIX, "files", models) or []
+    return {"sure": [d["t"] for d in got if d["score"] >= SURE], "any": [d["t"] for d in got]}
+
+
+def taught(job):
+    names, truths, found = job
+    return S.train_delivery(dict((n, truths[n]) for n in names), "t", "fine", found)
+
+
 def tuning_truths():
     import pitches
     out = {}
@@ -499,8 +523,17 @@ def train():
             sigs[s, k][n] = e[k]
     for (s, k), f in zip(groups, p.map(level3, [(dict((n, truths[n]) for n in s), sigs[s, k]) for s, k in groups], 1)):
         base[s]["fused:" + k] = f
+    # The pitches that each set of models is sure of, on the clips without marks, teach live's delivery model.
+    others = unmarked_clips()
+    if others and all(S.scan_path(n, "fine") for n in names):
+        p.map(warm, others, 1)
+        jobs = [(s, n) for s in outer for n in others]
+        read = dict(zip(jobs, p.map(read_unmarked, [(n, base[s]) for s, n in jobs], 1)))
+        found = [dict((n, read[s, n]) for n in others if len(read[s, n]["sure"]) >= 8) for s in outer]
+        for s, m in zip(outer, p.map(taught, [(s, truths, f) for s, f in zip(outer, found)], 1)):
+            base[s]["delivery:taught"] = m
     p.close()
-    out = {"clips": names, "all": base[outer[0]], "without": dict((a, base[tuple(x for x in names if x != a)]) for a in names)}
+    out = {"clips": names, "others": others, "all": base[outer[0]], "without": dict((a, base[tuple(x for x in names if x != a)]) for a in names)}
     trim = lambda o: dict((k, trim(v)) for k, v in o.items()) if isinstance(o, dict) else \
         [trim(v) for v in o] if isinstance(o, list) else float("%.4g" % o) if isinstance(o, float) else o
     with open(MODELS, "w", encoding="utf-8") as f:
