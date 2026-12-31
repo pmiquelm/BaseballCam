@@ -89,11 +89,24 @@ def places(name, until=None, who=None):
     if len(plate) > 0.1 * seen:
         us = [p for p in plate if p[4] == "U"] or plate
         home = tuple(median([p[i] for p in us]) for i in (1, 2, 3))
-    left, out = own + [p[:4] for p in theirs], []
-    while left and len(out) < 40:
-        best = max(left, key=lambda p: sum(near(p, q, 0.35, 0.25, 1.33) for q in left))
-        group = [q for q in left if near(best, q, 0.5, 0.35, 1.5)]
-        left = [q for q in left if not near(best, q, 0.5, 0.35, 1.5)]
+    who, out = own + [p[:4] for p in theirs], []
+    order = sorted(range(len(who)), key=lambda i: who[i][1])      # by x, so that only the ones close by are compared
+    xs, there = [who[i][1] for i in order], [True] * len(who)
+    close = []                                                     # for each, everybody standing where they do
+    for p in who:
+        a, b = bisect.bisect_left(xs, p[1] - 0.35 * p[3] - 1e-9), bisect.bisect_right(xs, p[1] + 0.35 * p[3] + 1e-9)
+        close.append([i for i in order[a:b] if near(p, who[i], 0.35, 0.25, 1.33)])
+    count = [len(c) for c in close]
+    while any(there) and len(out) < 40:
+        best = who[max((i for i in range(len(who)) if there[i]), key=lambda i: count[i])]
+        group = [i for i in range(len(who)) if there[i] and near(best, who[i], 0.5, 0.35, 1.5)]
+        for i in group:
+            there[i] = False
+        gone = set(group)
+        for i in range(len(who)):
+            if there[i] and not gone.isdisjoint(close[i]):
+                count[i] = sum(there[j] for j in close[i])
+        group = [who[i] for i in group]
         share = len(set(int(q[0] / 3) for q in group)) / float(seen)
         if share < 0.04:
             break

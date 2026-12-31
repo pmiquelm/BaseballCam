@@ -318,7 +318,10 @@ def hide(x, k):
 
 
 def curve(model, tr):
-    return [logit(model, moment(tr, i / float(GRID))) for i in range(len(tr["here"]))]
+    same = [tr[c] for c in USED]
+    if not (tr.get("moments") and all(a is b for a, b in zip(tr["moments"][0], same))):      # several models read the same track
+        tr["moments"] = same, [moment(tr, i / float(GRID)) for i in range(len(tr["here"]))]
+    return [logit(model, m) for m in tr["moments"][1]]
 
 
 def peaks(c, gap=8.0):

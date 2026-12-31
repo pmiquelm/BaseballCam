@@ -33,7 +33,7 @@ import mound    # noqa: E402
 import pitches  # noqa: E402
 import signals as S  # noqa: E402
 
-DIR = os.path.join(bench.BENCH_DIR, "live")
+DIR = os.environ.get("LIVE_DIR", os.path.join(bench.BENCH_DIR, "live"))      # another folder: notes thinned out, to try a cheaper reading
 FIRST = (10, 20)                               # s: the analysis's own pitcher, if it has one
 CHOOSE = tuple(range(30, 601, 30))             # s: when the pitcher's place is judged again
 LEARN = (0, 20, 40, 60, 90) + tuple(range(120, 601, 60))
@@ -80,6 +80,7 @@ class Clip(object):
         self.models = S.models_for(name)
         self.end = self.boxes[-1]["t"]
         self._place, self._heard, self._read, self._tried, self._known = {}, None, {}, {}, []
+        self._chosen, self._own = None, {}
 
     def path(self, *p):
         return os.path.join(self.dir, *p)
@@ -145,6 +146,11 @@ class Clip(object):
 
     def choices(self):
         """[(second, region)]: where the pitcher and the plate are taken to be from then on."""
+        if self._chosen is None:
+            self._chosen = self._choose()
+        return self._chosen
+
+    def _choose(self):
         pops = self.heard()
         sounds = sorted(p["t"] for p in S.pops(pops, self.models) or [] if p["score"] >= S.TRUSTED["pop"])
         now, out = None, []
@@ -280,7 +286,10 @@ def part(clip, region, m, opts, start, end):
     heard = clip.heard()
     top = max(3, min(S.TOP, int(past / 60)))
     if "same" not in opts:
-        mm["delivery"] = S.adapted(mm["delivery"], cut, ok)
+        own = (rd.path, kind, "taught" in opts, start)    # the same for every option with the same poses
+        if own not in clip._own:
+            clip._own[own] = S.adapted(mm["delivery"], cut, ok)
+        mm["delivery"] = clip._own[own]
     else:
         mm["delivery"] = S.average(mm["delivery"]["each"])
     plate = ideas.likeness(ideas.in_own_spread(rd.plate[0], min(rd.plate[1], end + 4), past), m, past) if "plate" in opts else None
@@ -346,7 +355,8 @@ def calls(clip, option):
     for a, b in zip(marks, marks[1:] + [clip.end + 1]):
         region = [r for t, r in regions if t <= a][-1:]
         if region:
-            cands += candidates(clip, part(clip, region[0], m, opts, a, b), m, opts, alone, a, b)
+            sig = part(clip, region[0], m, opts, a, b)
+            cands += candidates(clip, sig, m, opts, alone, a, b) if sig else []
     return choose(cands, 0.0 if alone else pitches.FUSED_MIN)
 
 
@@ -404,8 +414,8 @@ def scored(clip):
         i = int(t * pitches.FPS)
         pre = max(0.0, max(env[max(0, i - 150):i - 5]) - bg[i]) if i > 160 else 0.0
         region, mo = [r for u, r in clip.regions if u <= t][-1:], 0.0
-        if region:
-            rd = clip.reader(region[0])
+        rd = clip.reader(region[0]) if region else None
+        if rd:
             if "scan" not in rd.poses:
                 rd.poses["scan"] = S.read_poses(rd.path, "scan")
             _, mt, mv, _ = rd.poses["scan"]
@@ -480,6 +490,7 @@ def prepare(name):
             subprocess.check_call([lab(), "pitchscan", video, "--regions", os.path.join(out + ".part", "region.json"), "--wide", "--moves", moves,
                                    "--out", out + ".part"], **quiet)
             os.rename(out + ".part", out)
+    in_place(clip.path("ready"), "")
     print("%-5s %d places read; pitcher: %s" % (name, len(os.listdir(clip.path("places"))),
           "  ".join("%ds %s" % (t, key(r["place"])) for t, r in regions)), flush=True)
 
@@ -541,9 +552,8 @@ def check(names, options, cuts=(47.3, 151.9, 333.3)):
 # ---------------------------------------------------------------- scores
 
 def one(job):
-    name, option = job
-    c = Clip(name)
-    return job, calls(c, option)
+    name, options = job
+    return name, dict((o, kept_calls(name, o)) for o in options)
 
 
 def on_time(found, truth):
@@ -596,7 +606,7 @@ def table(option, got, truths):
 
 def marked():
     truths = ideas.tuning_truths()
-    return dict((n, t) for n, t in truths.items() if os.path.exists(os.path.join(DIR, n, "scans")))
+    return dict((n, t) for n, t in truths.items() if os.path.exists(os.path.join(DIR, n, "ready")))
 
 
 # The results history's name of each detector scored live, the default first.
@@ -606,9 +616,30 @@ CALLED = {"combined": pitches.BEST, "delivery": "@delivery", "ball": "@ball", "p
 
 def called(name, criterion):
     """A clip's calls by one of EVERY; None where the clip hasn't been read the live way."""
-    if not os.path.exists(os.path.join(DIR, name, "scans")):
+    if not os.path.exists(os.path.join(DIR, name, "ready")):
         return None
-    return calls(Clip(name), CALLED.get(criterion, criterion.replace("opt:", "")))
+    return kept_calls(name, CALLED.get(criterion, criterion.replace("opt:", "")))
+
+
+_open = {}
+
+
+def kept_calls(name, option):
+    """calls(), kept with the clip for as long as the code and the models stay the same: a clip takes minutes."""
+    import hashlib
+    h = hashlib.md5()
+    for p in (__file__, S.__file__, ideas.__file__, mound.__file__, ideas.MODELS, S.MODELS):
+        with open(p, "rb") as f:
+            h.update(f.read())
+    path = os.path.join(DIR, name, "calls", "%s-%s.json" % (option, h.hexdigest()[:10]))
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if name not in _open:
+            _open.clear()
+            _open[name] = Clip(name)
+        in_place(path, json.dumps(calls(_open[name], option)))
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 OPTIONS = ("fine+ball2+plate", "fine+ball2", "fine", "base", "@delivery", "@ball", "@pop", "@plate", "scored")
@@ -626,10 +657,10 @@ if __name__ == "__main__":
         options = args or OPTIONS
         p = ideas.pool()
         got = {}
-        for (n, o), c in p.imap_unordered(one, [(n, o) for o in options for n in truths], 1):
-            got[n, o] = c
-            if all((m, o) in got for m in truths):
-                table(o, dict((m, got[m, o]) for m in truths), truths)
+        for n, c in p.imap_unordered(one, [(n, options) for n in truths], 1):
+            got[n] = c
+        for o in options:
+            table(o, dict((n, got[n][o]) for n in truths), truths)
         p.close()
     elif what == ["check"]:
         names = [a for a in args if os.path.isdir(os.path.join(DIR, a))]
