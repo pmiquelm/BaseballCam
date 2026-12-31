@@ -149,6 +149,8 @@
   .phone main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 0; padding: 0; }
   .phone section { min-width: 0; } .phone section > .bar { display: none; }
   .phone #screen { overflow: hidden; } .phone #ytwrap { border-radius: 0; }
+  /* Three times the size, shrunk to fit: YouTube then picks a sharper picture, and what it draws over a paused video stays small. */
+  .phone #ytwrap iframe { width: 300%; height: 300%; transform-origin: 0 0; transform: scale(calc(1 / 3)); }
   .phone #ytcover { touch-action: none; }
   .phone #zoomReset { position: absolute; right: 8px; top: 8px; min-height: 32px; padding: 2px 10px; background: rgba(0,0,0,.65); color: #fff; border: 0; }
   .phone .tlwrap { margin: 5px 8px 0; grid-template-columns: minmax(0, 1fr); }
@@ -1283,7 +1285,7 @@ function applyZoom() {
   const f = $("yt"), box = $("ytwrap").getBoundingClientRect(); if (!PHONE || !f) return;
   zoom.k = Math.min(6, Math.max(1, zoom.k));
   zoom.x = Math.min(0, Math.max(box.width * (1 - zoom.k), zoom.x)); zoom.y = Math.min(0, Math.max(box.height * (1 - zoom.k), zoom.y));
-  f.style.transformOrigin = "0 0"; f.style.transform = zoom.k === 1 ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.k})`;
+  f.style.transform = zoom.k === 1 ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.k / 3})`;   // 3: see the CSS
   $("zoomReset").hidden = zoom.k === 1; $("zoomReset").textContent = zoom.k.toFixed(1) + "× ✕";
 }
 function setTab(t) {
