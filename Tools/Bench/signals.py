@@ -107,8 +107,22 @@ def logit(model, x):
 
 # ---------------------------------------------------------------- the scan
 
+def found_scan(name):
+    p = os.path.join(bench.BENCH_DIR, "pitcher", "scan", name, "pitchscan.jsonl")
+    return p if os.environ.get("PITCHER") != "analysis" and os.path.exists(p) else None
+
+
+def cached(name, what, kind):
+    """The cache file of something read from a clip's scan; the scans of places mound.py found have their own."""
+    return os.path.join(CACHE, "%s%s-%s%s.json" % (name, "@found" if found_scan(name) else "", what, "" if kind == "scan" else "-" + kind))
+
+
 def scan_path(name, kind="scan"):
-    """The newest directorlab pitchscan of a clip, or None. Any other kind reads the wide scan (SCAN_WIDE=1 scan.sh)."""
+    """The newest directorlab pitchscan of a clip, or None. Any other kind reads the wide scan (SCAN_WIDE=1 scan.sh).
+    Where mound.py found the pitcher somewhere else than the analysis, one wide scan of the right place serves for all."""
+    p = found_scan(name)
+    if p:
+        return p
     if kind != "scan":
         p = os.path.join(bench.BENCH_DIR, "scan2", name, "pitchscan.jsonl")
         return p if os.path.exists(p) else None
@@ -152,9 +166,15 @@ def tracks(name, kind="scan"):
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-tracks%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
+    cache = cached(name, "tracks%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
+    out = read_tracks(path, kind)
+    save(out, cache)
+    return out
+
+
+def read_tracks(path, kind="scan"):
     poses, mt, mv, seen = [], [], [], 0
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
@@ -167,7 +187,7 @@ def tracks(name, kind="scan"):
             if d.get("j"):
                 j, (ox, oy) = d["j"], d.get("o", (0, 0))
                 seen += 1
-                if kind != "follow" or seen % 3 == 0:
+                if kind == "fine" or (kind == "scan" and head["pitchscan"] == 1) or seen % 3 == 0:
                     poses.append((d["t"], [((j[3 * i] - ox) * asp, j[3 * i + 1] - oy, j[3 * i + 2]) for i in range(15)]))
     if kind == "fine":
         poses = steadier(poses)
@@ -238,9 +258,7 @@ def tracks(name, kind="scan"):
                 kk += 1
             col.append(math.log((sum(s) / len(s) if s else med) / med + 0.3, 2))
         out[c] = col
-    out = {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
-    save(out, cache)
-    return out
+    return {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
 
 
 # ---------------------------------------------------------------- delivery
@@ -256,13 +274,16 @@ def normal(name, kind="scan"):
     """tracks() with every channel in units of its own spread in the clip, so cameras compare. None without a scan."""
     if (name, kind) not in _tracks:
         tr = tracks(name, kind)
-        if tr:
-            for c in USED:
-                s = sorted(tr[c])
-                m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.02)
-                tr[c] = [max(-4.0, min(4.0, (v - m) / sp)) for v in tr[c]]
-        _tracks[name, kind] = tr
+        _tracks[name, kind] = tr and in_spreads(tr)
     return _tracks[name, kind]
+
+
+def in_spreads(tr):
+    for c in USED:
+        s = sorted(tr[c])
+        m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.02)
+        tr[c] = [max(-4.0, min(4.0, (v - m) / sp)) for v in tr[c]]
+    return tr
 
 
 def moment(tr, t):
@@ -318,13 +339,14 @@ def elsewhere(tr, avoid, count, rnd, out):
             count -= 1
 
 
-def train_delivery(truths, field="t", kind="scan"):
-    each = [train_delivery_once(truths, field, kind, o) for o in orders()]
+def train_delivery(truths, field="t", kind="scan", unmarked=None):
+    each = [train_delivery_once(truths, field, kind, o, unmarked) for o in orders()]
     return dict(average(each), each=each) if field == "t" else average(each)
 
 
-def train_delivery_once(truths, field, kind, order):
-    """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby."""
+def train_delivery_once(truths, field, kind, order, unmarked=None):
+    """truths: {clip: truth}. Exact marks first; then the loose ones, moved to the first model's best moment nearby.
+    unmarked: {clip: {sure: [t], any: [t]}}, pitches found on clips without marks, which count half as much."""
     rnd, rows = random.Random(3 + 1000 * order), []
     clips = [n for n in sorted(truths) if normal(n, kind)]
     for n in clips:
@@ -335,6 +357,10 @@ def train_delivery_once(truths, field, kind, order):
         for p in exact:
             around(normal(n, kind), p[field], rows, 2.0, rnd)
         elsewhere(normal(n, kind), avoid, 1500, rnd, rows)
+    for n in sorted(unmarked or {}):
+        for t in unmarked[n]["sure"]:
+            around(normal(n, kind), t, rows, 1.0, rnd)
+        elsewhere(normal(n, kind), [(t, 1.0) for t in unmarked[n]["any"]], 900, rnd, rows)
     model = fit(rows, l2=1e-2, epochs=20, seed=1 + order)
     if field != "t":
         return model
@@ -356,17 +382,22 @@ def train_delivery_once(truths, field, kind, order):
     return fit(rows + more, l2=1e-2, epochs=20, seed=1 + order) if more else model
 
 
-def adapted(model, tr, plausible):
+def adapted(model, tr, plausible, plate=None):
     """Each of the model's parts bent toward this clip, and then averaged."""
-    return average([adapted_once(m, tr, plausible, o) for o, m in zip(orders(), model["each"])])
+    return average([adapted_once(m, tr, plausible, o, plate) for o, m in zip(orders(), model["each"])])
 
 
-def adapted_once(model, tr, plausible, order, rounds=2):
-    """The model bent toward this clip: its TOP clearest deliveries against the rest of the clip, averaged half and half."""
+def adapted_once(model, tr, plausible, order, plate=None, rounds=3):
+    """The model bent toward this clip: its TOP clearest deliveries against the rest of the clip, averaged half and half.
+    plate(t): how much t looks like a pitch at the plate; it helps to choose them, so nobody teaches who only walks about."""
     rnd, step = random.Random(5 + 1000 * order), 1.0 / GRID
     for _ in range(rounds):
         c = curve(model, tr)
-        ps = [t for _, t in peaks(c) if plausible(t)]
+        ps = [(v, t) for v, t in peaks(c) if plausible(t)]
+        if plate:
+            s1 = spread(c[::3])
+            ps = sorted(((v / s1 + 2 * max(-1.0, min(1.2, plate(t))), t) for v, t in ps), reverse=True)
+        ps = [t for _, t in ps]
         rows = []
         for t in ps[:TOP]:
             rows += [(moment(tr, t + d), 1, 1.0) for d in (-0.05, 0, 0.05)]
@@ -382,12 +413,12 @@ def adapted_once(model, tr, plausible, order, rounds=2):
     return model
 
 
-def deliveries(name, models, plausible, kind="scan"):
+def deliveries(name, models, plausible, kind="scan", plate=None):
     """[{t, score, windup}]: every delivery-like moment. Score: 0 = the clip's ordinary peak, 1 = its TOP clearest."""
     tr = normal(name, kind)
     if not tr:
         return None
-    c = curve(adapted(models["delivery"], tr, plausible), tr)
+    c = curve(adapted(models["delivery"], tr, plausible, plate), tr)
     ps = [(v, t) for v, t in peaks(c, 3.0)]
     if len(ps) < TOP:
         return []
@@ -403,6 +434,65 @@ def deliveries(name, models, plausible, kind="scan"):
 
 
 # ---------------------------------------------------------------- ball
+
+def roots(name):
+    """[(t, x, y)] of the pitcher's hips, in his heights, wherever a body was read. Cached."""
+    kind = "wide" if scan_path(name, "wide") else "scan"
+    path = scan_path(name, kind)
+    if not path:
+        return []
+    cache = cached(name, "roots%d" % VERSION, kind)
+    if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
+        return json.load(open(cache))
+    out = []
+    with open(path, encoding="utf-8") as f:
+        h = json.loads(f.readline())
+        asp, H = h["size"][0] / float(h["size"][1]), h["pitcherHeight"]
+        for line in f:
+            d = json.loads(line)
+            j = d.get("j")
+            seen = [i for i in (8, 9, 12) if j and j[3 * i + 2] > 0.2]
+            if seen:
+                ox, oy = d.get("o", (0, 0))
+                out.append((d["t"], round((sum(j[3 * i] for i in seen) / len(seen) - ox) * asp / H, 3),
+                            round((sum(j[3 * i + 1] for i in seen) / len(seen) - oy) / H, 3)))
+    os.makedirs(CACHE, exist_ok=True)
+    save(out, cache)
+    return out
+
+
+SET = (2.2, 1.0)      # s before the plate: the pitcher stands on the rubber
+ON = 0.35             # heights from the clip's usual place that still count as there
+
+
+def standing(rt, t):
+    """The pitcher's median place while he should be set for a pitch at t, or None if he was hardly seen then."""
+    lo, hi = bisect.bisect_left(rt["ts"], t - SET[0]), bisect.bisect_left(rt["ts"], t - SET[1])
+    if hi - lo < 0.25 * (SET[0] - SET[1]) * rt["rate"]:
+        return None
+    return median([r[1] for r in rt["at"][lo:hi]]), median([r[2] for r in rt["at"][lo:hi]])
+
+
+def rubber(name, dels):
+    """Where the pitcher stands before the clip's clearest deliveries: a pitcher always starts from the same few inches."""
+    at = roots(name)
+    if len(at) < 50:
+        return None
+    gaps = sorted(b[0] - a[0] for a, b in zip(at, at[1:]))
+    rt = {"at": at, "ts": [r[0] for r in at], "rate": 1.0 / max(0.02, gaps[len(gaps) // 2])}
+    where = [w for w in (standing(rt, d["t"]) for d in sorted(dels or [], key=lambda d: -d["score"])[:20]) if w]
+    if len(where) < 3:
+        return None
+    rt["x"], rt["y"] = median([w[0] for w in where]), median([w[1] for w in where])
+    return rt
+
+
+def on_rubber(sig, t):
+    """1 = set on the usual spot before t, -1 = somewhere else, 0 = not seen."""
+    rt = sig.get("rubber")
+    w = standing(rt, t) if rt else None
+    return 0 if w is None else 1 if abs(w[0] - rt["x"]) < ON and abs(w[1] - rt["y"]) < ON else -1
+
 
 def parabola(ts, vs):
     """Least squares a + b u + c u^2 with u from the mean time: ((a, b, c), rms error), or None."""
@@ -440,7 +530,7 @@ def ball_paths(name, kind="scan"):
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-ball%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
+    cache = cached(name, "ball%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
     fr = []
@@ -713,7 +803,8 @@ def clip_score(c, k):
 
 
 def delivery_part(c):
-    return [1.0 if "delivery" in c["near"] else 0.0, clip_score(c, "delivery"), 1.0 if c["plausible"] else 0.0]
+    return [1.0 if "delivery" in c["near"] else 0.0, clip_score(c, "delivery"), 1.0 if c["plausible"] else 0.0,
+            1.0 if c["set"] > 0 else 0.0, 1.0 if c["set"] < 0 else 0.0]
 
 
 def agree(c, sig):
@@ -754,7 +845,7 @@ def train_fused(truths, sigs, plausible, use):
         marks = truths[n]["pitches"]
         cs = candidates(dict((k, v) for k, v in sigs[n].items() if k in use or k in ("delay", "trust")))
         for c in cs:
-            c["plausible"] = plausible(n, c["t"])
+            c["plausible"], c["set"] = plausible(n, c["t"]), on_rubber(sigs[n], c["t"])
             t = refine(c, sigs[n])
             p = min(marks, key=lambda p: abs(p["t"] - t))
             if p.get("snapped"):
@@ -788,7 +879,7 @@ def fused(name, sig, models, plausible, use=SIGNALS):
     m = models["fused"]["+".join(use)]
     out = []
     for c in candidates(dict((k, v) for k, v in sig.items() if k in use or k in ("delay", "trust"))):
-        c["plausible"] = plausible(name, c["t"])
+        c["plausible"], c["set"] = plausible(name, c["t"]), on_rubber(sig, c["t"])
         if "delivery" in use:
             s = logit(m["delivery"], delivery_part(c))
             s += logit(m["support"], support_part(c, use, sig)) if len(use) > 1 else 0.0
@@ -823,6 +914,7 @@ def evaluate(name, src, models):
     sig["pop"] = pops(heard(name, src), models)
     sig["delay"] = sound_delay(sig["pop"], sig["delivery"])
     sig["trust"] = dict((k, trust(sig, k)) for k in ("ball", "pop"))
+    sig["rubber"] = rubber(name, sig["delivery"])
     return sig
 
 

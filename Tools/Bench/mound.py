@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Finds the pitcher from the whole clip, instead of believing the analysis's "P" (wrong on 4 of the 32 clips and missing on 1).
+
+    python3 Tools/Bench/mound.py find [clip ...]      all four steps below for clips that haven't been looked at (~5 min each)
+    python3 Tools/Bench/mound.py people [clip ...]    everybody in the picture, every 3 s
+    python3 Tools/Bench/mound.py places [clip ...]    body and motion at each place where the pitcher could be standing
+    python3 Tools/Bench/mound.py choose [clip ...]    scores the places and keeps the best: ~/DirectorLab/bench/pitcher/found/<clip>.json
+    python3 Tools/Bench/mound.py scan [clip ...]      a new pitch scan where the pitcher is surely not the analysis's
+
+A place is somewhere people often stand: the detections of `people` and of the analysis, grouped (each corrected for the
+camera's movement). Every place is then read as if it were the mound, and scored by what only a pitcher does there: a
+delivery, again and again, by the delivery model learned on the other clips; and a sound at the plate at the same delay
+after each. No marks are read."""
+import json
+import math
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench
+import signals as S
+
+DIR = os.path.join(bench.BENCH_DIR, "pitcher")
+MOST = 6           # places tried per clip
+
+
+def median(v):
+    return sorted(v)[len(v) // 2]
+
+
+def people(name):
+    """[(t, x, feet, height)] in the camera's usual place, the seconds looked at, and the camera's moves."""
+    lines = open(os.path.join(DIR, "people", name + ".jsonl"), encoding="utf-8").read().splitlines()
+    moves = json.loads(lines[0])["moves"]
+    out, seen = [], 0
+    for line in lines[1:]:
+        d = json.loads(line)
+        dx, dy = ([(0, 0)] + [m[1:] for m in moves if m[0] <= d["t"]])[-1]
+        seen += 1
+        out += [(d["t"], x + w / 2 - dx, y + h - dy, h) for x, y, w, h, _ in d["p"]]
+    return out, seen, moves
+
+
+def analysed(name, moves):
+    """The same from the analysis, every 3 s, with its roles."""
+    import pitches
+    out, path, last = [], pitches.analysis_path(name), -9
+    for line in open(path, encoding="utf-8") if path else []:
+        d = json.loads(line)
+        if d["t"] - last < 3:
+            continue
+        last = d["t"]
+        dx, dy = ([(0, 0)] + [m[1:] for m in moves if m[0] <= d["t"]])[-1]
+        out += [(d["t"], p["x"] + p["w"] / 2 - dx, p["y"] + p["h"] - dy, p["h"], p["role"])
+                for p in d["features"].get("personBoxes", [])]
+    return out
+
+
+def near(p, q, x, y, h):
+    """Standing where p does, within x and y of its heights, and about as tall."""
+    return abs(q[1] - p[1]) < x * p[3] and abs(q[2] - p[2]) < y * p[3] and 1 / h < q[3] / p[3] < h
+
+
+def look(name, lab):
+    out = os.path.join(DIR, "people", name + ".jsonl")
+    if not os.path.exists(out):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        subprocess.check_call([lab, "people", bench.video_path(name), "--every", "3", "--out", out])
+
+
+def places(name):
+    """[(x, feet, height, share of the time)] most used first, and the plate group's (x, feet, height) or None."""
+    own, seen, moves = people(name)
+    theirs = analysed(name, moves)
+    plate = [p for p in theirs if p[4] in "UC"]
+    home = None
+    if len(plate) > 0.1 * seen:
+        us = [p for p in plate if p[4] == "U"] or plate
+        home = tuple(median([p[i] for p in us]) for i in (1, 2, 3))
+    left, out = own + [p[:4] for p in theirs], []
+    while left and len(out) < 40:
+        best = max(left, key=lambda p: sum(near(p, q, 0.35, 0.25, 1.33) for q in left))
+        group = [q for q in left if near(best, q, 0.5, 0.35, 1.5)]
+        left = [q for q in left if not near(best, q, 0.5, 0.35, 1.5)]
+        share = len(set(int(q[0] / 3) for q in group)) / float(seen)
+        if share < 0.04:
+            break
+        out.append(tuple(round(median([q[i] for q in group]), 4) for i in (1, 2, 3)) + (round(share, 3),))
+    return out, home
+
+
+def possible(p, home):
+    """The camera stands behind the plate: the pitcher is farther away, so smaller and higher in the picture."""
+    return home is None or (p[2] < 0.72 * home[2] and p[1] < home[1] - 0.1 * home[2])
+
+
+def tries(name):
+    """The places worth reading: often used, farther than the plate, and not far to the side."""
+    all_, home = places(name)
+    ps = [p for p in all_ if possible(p, home) and -0.02 < p[0] < 1.02]
+    x = home[0] if home else 0.5
+    ps.sort(key=lambda p: -(p[3] - 0.4 * abs(p[0] - x)))
+    return ps[:MOST], home
+
+
+def read_places(name, lab):
+    out = os.path.join(DIR, "places", name)
+    if os.path.exists(os.path.join(out, "tried.json")):
+        return
+    ps, home = tries(name)
+    if not ps:
+        return
+    os.makedirs(out, exist_ok=True)
+    subprocess.check_call([lab, "places", bench.video_path(name), "--places", ";".join("%.4f,%.4f,%.4f" % p[:3] for p in ps),
+                           "--out", out])
+    with open(os.path.join(out, "tried.json"), "w") as f:
+        json.dump({"places": ps, "home": home}, f)
+
+
+def heard(name):
+    models = S.models_for(name)
+    ps = S.pops(S.heard(name, "files"), models)
+    return sorted(p["t"] for p in ps or [] if p["score"] >= S.TRUSTED["pop"])
+
+
+def evidence(name, i, sounds):
+    """What place i looks like as a mound: {clear: how much its clearest deliveries look like one, sound: how much more often
+    than by chance a sharp sound follows them at one delay, here: share of time a body was read}."""
+    import bisect
+    tr = S.in_spreads(S.read_tracks(os.path.join(DIR, "places", name, "place%d.jsonl" % i)))
+    here = sum(tr["here"]) / len(tr["here"])
+    ps = [(v, t) for v, t in S.peaks(S.curve(S.models_for(name)["delivery"], tr), 8.0)][:15]
+    best, end = 0.0, len(tr["here"]) / float(S.GRID)
+    if sounds:
+        hit = lambda t: bisect.bisect_right(sounds, t + 0.15) > bisect.bisect_left(sounds, t - 0.15)
+        chance = sum(hit(k * 0.5) for k in range(int(end * 2))) / (end * 2)
+        best = max(sum(hit(t + d / 20.0) for _, t in ps) / float(len(ps)) for d in range(-2, 13)) - chance
+    return {"clear": round(sum(v for v, _ in ps[:10]) / 10, 2), "sound": round(best, 2), "here": round(here, 2)}
+
+
+def grade(e):
+    """The analysis's own pitcher gets a point: it is right on most cameras, and this decides where little else does.
+    Deliveries count for as much of the time as a body could be read there: a place seen now and then looks wild when it is."""
+    return e["clear"] * e["here"] + 4 * e["sound"] + 2 * e["share"] + (1 if e["analysis"] else 0)
+
+
+def box_of(rs):
+    return [median([r[i] for r in rs]) for i in range(4)]
+
+
+def analysis_boxes(name):
+    """{role: its median box} from the analysis, where the role was seen at all often."""
+    import pitches
+    got, path = {}, pitches.analysis_path(name)
+    for k, line in enumerate(open(path, encoding="utf-8") if path else []):
+        if k % 3 == 0:
+            for p in json.loads(line)["features"].get("personBoxes", []):
+                if p["role"] in "PCBU":
+                    got.setdefault(p["role"], []).append((p["x"], p["y"], p["w"], p["h"]))
+    return dict((k, box_of(v)) for k, v in got.items() if len(v) >= 20)
+
+
+def regions(x, feet, h, plates):
+    """The parts of the picture a pitch scan reads, as PitchScan.swift works them out, for a pitcher standing at x."""
+    p = (x - 0.22 * h, feet - h, 0.44 * h, h)
+    u = (min(b[0] for b in plates), min(b[1] for b in plates), max(b[0] + b[2] for b in plates), max(b[1] + b[3] for b in plates))
+    w, t = u[2] - u[0], u[3] - u[1]
+
+    def inside(a, b, c, d):
+        a, b, c, d = max(0.0, a), max(0.0, b), min(1.0, c), min(1.0, d)
+        return [round(v, 4) for v in (a, b, c - a, d - b)]
+    return {"mound": inside(x - 0.9 * h, p[1] - 0.35 * h, x + 0.9 * h, p[1] + 1.25 * h),
+            "plate": inside(u[0] - 0.2 * w, u[1] - 0.15 * t, u[2] + 0.2 * w, u[3] + 0.15 * t),
+            "corridor": inside(min(p[0], u[0]) - 0.5 * h, p[1] - 0.3 * h, max(p[0] + p[2], u[2]) + 0.5 * h, u[1] + 0.75 * t),
+            "pitcherHeight": round(h, 4)}
+
+
+def choose(name):
+    """Scores the places tried and writes the best with its regions. Also says whether the analysis had the same place."""
+    j = json.load(open(os.path.join(DIR, "places", name, "tried.json")))
+    snd, roles = heard(name), analysis_boxes(name)
+    old, plates = roles.pop("P", None), list(roles.values())
+
+    def same(x, feet, h):
+        return bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
+    every = [dict(evidence(name, i, snd), place=p[:3], share=p[3], analysis=same(*p[:3])) for i, p in enumerate(j["places"])]
+    every.sort(key=lambda e: -grade(e))
+    best = every[0]
+    x, feet, h = best["place"]
+    # Behind a net at night hardly anybody is seen, and whoever is found may be an umpire: better to say so.
+    sure = best["here"] >= 0.5 and best["share"] >= 0.15
+    out = {"place": best["place"], "sure": sure, "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
+           "same": best["analysis"], "tried": every}
+    if not plates:   # the analysis saw nobody at the plate either: whoever stands nearer the camera, below the pitcher
+        near_ = [p for p in places(name)[0] if p[2] > 1.4 * h and p[1] > feet + 0.5 * h and abs(p[0] - x) < 0.25]
+        if near_:
+            a, b, c, _ = max(near_, key=lambda p: p[3])
+            plates = [[a - 0.6 * c, b - c, 1.2 * c, c]]
+    if plates:
+        out.update(regions(x, feet, h, plates))
+    os.makedirs(os.path.join(DIR, "found"), exist_ok=True)
+    with open(os.path.join(DIR, "found", name + ".json"), "w") as f:
+        json.dump(out, f, indent=1)
+    print("%-5s %s grade %5.2f, next %s, %s%s" % (name, best["place"], out["grade"], out["second"],
+                                                  "as the analysis" if best["analysis"] else "NEW", "" if sure else ", UNSURE"))
+    for e in every:
+        print("      ", e)
+
+
+def scan(name, lab):
+    """The wide pitch scan of the place found, where the analysis had another (or none)."""
+    found = os.path.join(DIR, "found", name + ".json")
+    j, out = json.load(open(found)), os.path.join(DIR, "scan", name)
+    if j["same"] or not j["sure"] or "mound" not in j or os.path.exists(out):
+        return
+    os.makedirs(out + ".part", exist_ok=True)
+    subprocess.check_call([lab, "pitchscan", bench.video_path(name), "--regions", found, "--wide", "--out", out + ".part"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.rename(out + ".part", out)
+
+
+def main():
+    what, names = sys.argv[1], sys.argv[2:] or [r.split("\t")[0] for r in open(os.path.join(bench.BENCH, "clips.tsv")) if r[:1] not in "#\n"]
+    is_new = lambda n: not os.path.exists(os.path.join(DIR, "found", n + ".json"))
+    if what == "find":
+        names = [n for n in names if is_new(n)]
+        if not names:
+            return
+        what = "all"
+    lab = os.environ.get("LAB")
+    if not lab and what != "choose":
+        subprocess.check_call([os.path.join(bench.BENCH, "scan.sh")], env=dict(os.environ, SCAN_WIDE="1", SCAN_BUILD="1"))
+        lab = os.path.join(bench.BENCH_DIR, "scan2", "directorlab-scan")
+    if what == "all":
+        for n in names:
+            look(n, lab)
+            read_places(n, lab)
+            choose(n)
+            scan(n, lab)
+        return
+    for n in names:
+        if what == "people":
+            look(n, lab)
+        elif what == "places":
+            read_places(n, lab)
+        elif what == "scan":
+            scan(n, lab)
+        elif what == "choose":
+            choose(n)
+
+
+if __name__ == "__main__":
+    main()

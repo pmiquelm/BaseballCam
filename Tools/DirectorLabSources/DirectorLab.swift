@@ -14,12 +14,15 @@ let usage = """
 DirectorLab: replay video through BaseballCam's auto director.
 
 USAGE
-  directorlab pitchscan <video | stream window> --analysis <analysis.jsonl> [--out <dir>] [--pose-rate N] [--start s] [--duration s]
+  directorlab pitchscan <video | stream window> --analysis <analysis.jsonl> | --regions <found.json> [--out <dir>] [--pose-rate N] [--start s] [--duration s]
       Every frame at full rate: mound and plate motion, the pitcher's pose, and ball candidates
       between them. Writes pitchscan.jsonl for Tools/Bench/pitches.py. --debug-frame <sec> writes
       the corridor and its difference image at that time instead.
       --wide also follows the camera when it moves (saved files), reads the bodies at the plate, 30 poses
       a second, and finds the ball against each pixel's own noise (Tools/Bench/ideas.py).
+  directorlab people <video> --out <file.jsonl> [--every <sec>] [--soften <pixels at 1920>]
+  directorlab places <video> --places x,feet,height[;...] --out <dir>
+      Two passes for finding the pitcher without the director's roles (Tools/Bench/mound.py).
   directorlab analyze <video.mov | recording-folder | YouTube link> [options]
       Runs Vision + the director over the video (10 analysed frames/s, like the app).
       Writes switches.json, analysis.jsonl and summary.txt.
@@ -103,7 +106,7 @@ struct Arguments {
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
-                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame"]
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -513,9 +516,21 @@ func run() async throws {
         print("Detecting at \(times.count) moments of \(wideSequence[0].url.lastPathComponent)")
         try await Detect.run(video: wideSequence, config: config, options: options, out: folder)
 
+    case "people":
+        guard let input = args.input, let out = args.options["--out"] else { throw LabError("people needs a saved video and --out <file.jsonl>") }
+        try await Places.people(video: URL(fileURLWithPath: input), every: try args.double("--every") ?? 1, soften: try args.double("--soften") ?? 0, out: URL(fileURLWithPath: out)) { _ in }
+
+    case "places":
+        guard let input = args.input, let out = args.options["--out"], let list = args.options["--places"] else {
+            throw LabError("places needs a saved video, --places x,feet,height[;...] and --out <dir>")
+        }
+        let places = list.split(separator: ";").map { $0.split(separator: ",").compactMap { Double($0) } }
+        guard !places.isEmpty, places.allSatisfy({ $0.count == 3 }) else { throw LabError("--places wants x,feet,height[;x,feet,height...]") }
+        try await Places.scan(video: URL(fileURLWithPath: input), places: places, out: URL(fileURLWithPath: out)) { _ in }
+
     case "pitchscan":
-        guard let input = args.input, let analysis = args.options["--analysis"] else {
-            throw LabError("pitchscan needs a video (or stream window) and --analysis <the bench run's analysis.jsonl>")
+        guard let input = args.input, let analysis = args.options["--analysis"] ?? args.options["--regions"] else {
+            throw LabError("pitchscan needs a video (or stream window) and --analysis <the bench run's analysis.jsonl> or --regions <mound.py's file>")
         }
         let out = URL(fileURLWithPath: ((args.options["--out"] ?? ".") as NSString).expandingTildeInPath)
         var options = PitchScan.Options()
@@ -524,6 +539,7 @@ func run() async throws {
         if let r = try args.double("--pose-rate") { options.poseRate = r }
         options.debugFrameAt = try args.double("--debug-frame")
         options.poseOnCPU = args.options["--pose-on"] == "cpu"
+        options.givenRegions = args.options["--regions"] != nil
         options.start = try args.double("--start") ?? 0
         options.length = try args.double("--duration")
         print("Pitch scan of \(input)")

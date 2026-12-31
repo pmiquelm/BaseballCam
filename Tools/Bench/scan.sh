@@ -45,6 +45,7 @@ if [ -n "${SCAN_LAB:-}" ]; then cp "$SCAN_LAB" "$lab"; else
     || { tail -20 "$out/scan-build.log"; exit 1; }
   mv "$lab.new" "$lab"
 fi
+[ -n "${SCAN_BUILD:-}" ] && exit 0      # only the program, for mound.py
 
 saved=(); streamed=()
 while IFS=$'\t' read -r name youtube start dur rest; do
