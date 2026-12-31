@@ -113,4 +113,12 @@ Tried on the way:
 | The video model's pitches count toward the place's grade (with the rule above) | 181+10 against 178+10 | No |
 | After a change of place wait 20 s, or learn sooner too | V4 Lite + video model: 186+12, 189+12 against 189+12 | No |
 
+**Less work for V4 Lite + video model** (Dec 31, frozen weights and mix, ten clips from saved readings). It needed 121 to 128 s for 10 minutes of video, and the limit is 120:
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Bodies at the plate 10, 5, 3.3 or 0 times a second | 189+12, 189+13, 190+14, 190+13. The video model sees the plate itself; without the bodies it's about 38 s less | None |
+| Pitcher's body 5 times a second, not 10 | 180+13 | No |
+| Places looked at 2.5 or 1.7 times a second while searching, not 5 | 188+10, 164+20: too close to the edge for a few seconds | No |
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.

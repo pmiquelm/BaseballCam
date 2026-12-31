@@ -48,7 +48,7 @@ extension PitchVersion {
         switch stage {
         case .crops: return 1000
         case .pitcher: return poseRate
-        case .plate: return 10
+        case .plate: return watches ? 0 : 10            // PitchNet sees the plate: with it the bodies there add nothing
         case .camera: return 0.5
         case .search: return PitcherSearch.looks
         case .videoCrops: return watches ? PitchNet.rate : 0
@@ -928,6 +928,8 @@ final class ClipSpeedTest {
     var readings: PitchReadings?
     /// The app's analysis as saved, for timings: it isn't the detector's work.
     var savedAnalysis: PitchReadings?
+    /// For the lab: only every so many looks of a step; 0 is none.
+    static var fewer: [SpeedStage: Int] = [:]
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
@@ -1019,7 +1021,7 @@ final class ClipSpeedTest {
         func kept(_ kind: String, _ place: String, _ from: Double, _ t: Double, _ make: () throws -> PitchFrame) throws -> PitchFrame {
             try readings?.frame(kind, place, from, t, make) ?? make()
         }
-        var minutes = SpeedMinutes()
+        var minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
@@ -1028,12 +1030,23 @@ final class ClipSpeedTest {
             game.arrived(t, fps: fps)
             func due(_ stage: SpeedStage) -> Bool { paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: true) }
             let shift = game.shift, ball = due(.crops), pitcher = due(.pitcher), plate = due(.plate), body = due(.search)
+            var keep: [SpeedStage: Bool] = [:]
+            for (s, d) in [(SpeedStage.pitcher, pitcher), (.plate, plate), (.search, body)] {
+                if d { seen[s, default: -1] += 1 }
+                let n = Self.fewer[s] ?? 1
+                keep[s] = n > 0 && seen[s, default: 0] % n == 0
+            }
             for sight in game.sights(at: t) {
                 if ball { game.add(frame: try kept(readings != nil ? "sight2" : "sight", sight.region.name, sight.from, t) { sight.crops(try frame.image(), t, shift: shift, clock) }, from: sight) }
                 if pitcher || plate {
-                    game.add(bodies: try kept("bodies\(Int(detector.poseRate))", sight.region.name, sight.from, t) {
-                        sight.bodies(try frame.image(), t, pitcher: pitcher, plate: plate, shift: shift, clock)
-                    }, from: sight)
+                    // Saved readings have every look; the ones left out are dropped here.
+                    let (one, two) = readings == nil ? (pitcher && keep[.pitcher]!, plate && keep[.plate]!) : (pitcher, plate)
+                    var f = try kept("bodies\(Int(detector.poseRate))", sight.region.name, sight.from, t) {
+                        sight.bodies(try frame.image(), t, pitcher: one, plate: two, shift: shift, clock)
+                    }
+                    if !keep[.pitcher]! { f.pitcher = nil }
+                    if !plate || !keep[.plate]! { f.bodies = [] }
+                    game.add(bodies: f, from: sight)
                 }
             }
             if net != nil {
@@ -1051,7 +1064,9 @@ final class ClipSpeedTest {
                 game.add(people: stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }, at: t, shift: shift)
             }
             for p in game.places {
-                game.add(place: try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: body, shift: shift, clock) }, from: p)
+                var f = try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: readings == nil ? body && keep[.search]! : body, shift: shift, clock) }
+                if !keep[.search]! { f.pitcher = nil }
+                game.add(place: f, from: p)
             }
             if due(.camera) {
                 let s = try numbers("camera", t) { game.look(try frame.image()); return [game.shift.x, game.shift.y] }

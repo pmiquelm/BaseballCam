@@ -27,7 +27,7 @@ struct PitcherSearch {
     static let first = [10.0, 20.0], every = 30.0
     static let history = 10.0            // s: a place says nothing until it has been followed this long
     static let stay = 0.5                // how much better another place must look
-    static let most = 6                  // places followed from one look
+    static var most = 6                  // places followed from one look
     /// From this second on, a place this clearly a mound ends the search.
     static let least = 60.0
     static var certain = 5.0
