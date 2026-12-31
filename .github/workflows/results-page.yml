@@ -1,7 +1,7 @@
 name: Results page
 
-# Publishes the Pitch results page (Tools/Bench/pitches.html) at https://pmiquelm.github.io/BaseballCam/ whenever
-# recorded results are pushed to a pull request or reach main, and when the marks on main change.
+# Publishes the Pitch results page (Tools/Bench/pitches.html) at https://pmiquelm.github.io/BaseballCam/ and the ground
+# truth labeller (label.html) at https://pmiquelm.github.io/BaseballCam/label/ whenever recorded results are pushed to a pull request or reach main, and when the marks on main change.
 # Needs Settings > Pages > Source: GitHub Actions.
 #
 # pull_request_target runs main's copy of this file and checks out main, so a pull request's code never runs here;
@@ -12,6 +12,10 @@ on:
     paths:
       - Tools/Bench/pitch_results.jsonl
       - Tools/Bench/pitches.html
+      - Tools/Bench/label.html
+      - Tools/Bench/label.py
+      - Tools/Bench/bench.py
+      - Tools/Bench/auto_labels.json
       - Tools/Bench/versions.json
       - Tools/Bench/build_site.py
       - Tools/Bench/history.py
