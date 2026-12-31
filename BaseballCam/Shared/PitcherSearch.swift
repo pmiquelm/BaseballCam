@@ -26,7 +26,7 @@ struct PitcherSearch {
     static let looks = 5.0
     static let first = [10.0, 20.0], every = 30.0
     static let history = 10.0            // s: a place says nothing until it has been followed this long
-    static let stay = 0.5                // how much better another place must look
+    static var stay = 0.5                // how much better another place must look
     static var most = 6                  // places followed from one look
     /// From this second on, a place this clearly a mound ends the search.
     static let least = 60.0
@@ -60,6 +60,8 @@ struct PitcherSearch {
     private var now: PitchPlace?
     /// A second search, because nothing happened for long: the last place is kept unless another is clearly a mound.
     private let kept: PitchPlace?
+    /// Below this grade no place looks like a mound, and the one it has is kept.
+    static var likely = -Double.infinity
     static let second = 300.0
 
     /// delivery: the general model for 10 poses a second.
@@ -133,7 +135,7 @@ struct PitcherSearch {
                 if best == nil || g > best!.grade { best = (g, p) }
             }
             good = best?.grade ?? good
-            chosen = kept != nil && good < Self.certain ? now : best?.place ?? now ?? old
+            chosen = good < (kept != nil ? Self.certain : now != nil ? Self.likely : -.infinity) ? now : best?.place ?? now ?? old
         }
         if let given = Self.given {
             settled = false

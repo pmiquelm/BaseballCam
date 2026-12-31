@@ -930,6 +930,8 @@ final class ClipSpeedTest {
     var savedAnalysis: PitchReadings?
     /// For the lab: only every so many looks of a step; 0 is none.
     static var fewer: [SpeedStage: Int] = [:]
+    /// For the lab: leaves out the first frames, so that every reading falls on another frame.
+    static var skip = 0
     /// For the lab: from this second on the pictures are two thirds as large, as when heat lowers the camera's resolution.
     static var shrink = Double.infinity
     /// For the lab: the look for everybody is done so many seconds late, as on a slow phone.
@@ -937,7 +939,7 @@ final class ClipSpeedTest {
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
-    private(set) var judged: [[Double]] = [], searchJudged: [String] = []
+    private(set) var judged: [[Double]] = [], searchJudged: [String] = [], again: [(t: Double, why: String)] = []
     private(set) var curves: [(from: Double, to: Double, v: [Float])] = []
 
     init(url: URL, detector: PitchVersion, seconds: Double = 600) {
@@ -1025,11 +1027,12 @@ final class ClipSpeedTest {
         func kept(_ kind: String, _ place: String, _ from: Double, _ t: Double, _ make: () throws -> PitchFrame) throws -> PitchFrame {
             try readings?.frame(kind, place, from, t, make) ?? make()
         }
-        var minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
+        var skipped = 0, minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
         var crowds: [(at: Double, t: Double, shift: (x: Double, y: Double), people: [CGRect])] = []
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
+            if skipped < Self.skip { skipped += 1; return true }
             t = frame.t
             if minutes.isOver(at: t) { minutes.close(at: t, spent: clock.spent) }
             var size = frames.size
@@ -1084,8 +1087,8 @@ final class ClipSpeedTest {
                 game.add(place: f, from: p)
             }
             if due(.camera) {
-                let s = try numbers("camera2", t) { let new = game.look(try picture()); return [game.shift.x, game.shift.y, new ? 1 : 0] }
-                game.move((s[0], s[1]), elsewhere: s[2] > 0)
+                let s = try numbers("camera3", t) { game.look(try picture()); return [game.shift.x, game.shift.y, Double(game.view)] }
+                game.move((s[0], s[1]), view: Int(s[2]))
             }
             if t - analysedAt >= 0.095 { // 10 a second, like the app
                 analysedAt = t
@@ -1121,6 +1124,7 @@ final class ClipSpeedTest {
         curves = game.curves
         judged = game.judged
         searchJudged = game.searchJudged
+        again = game.again
         result.pitcher = game.regions.map { [$0.t, $0.region.x, $0.region.feet, $0.region.height] }
     }
 

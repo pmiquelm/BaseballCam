@@ -705,6 +705,9 @@ func run() async throws {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v
+                case "stay": PitcherSearch.stay = v
+                case "likely": PitcherSearch.likely = v
+                case "skip": ClipSpeedTest.skip = Int(v)
                 case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
                 case "moved": PitchGame.watchesCamera = v > 0
                 case "shrink": ClipSpeedTest.shrink = v
@@ -734,9 +737,9 @@ func run() async throws {
             if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
-            if args.options["--net"] != nil, let out = args.options["--out"] {
+            if args.options["--net"] != nil || detector.watches, let out = args.options["--out"] {
                 let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
-                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
+                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged, "again": test.again.map { [$0.t, $0.why] as [Any] }] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
             }
         }
         print(result.summary)
