@@ -144,5 +144,15 @@ The ten clips stay as they were: 190+12 against 190+13. Kept.
 | **The video model watches every place followed, and its three clearest moments count twice in the grade** | 192+12 | 186+10 | **189+11** | Yes. elON 19 of 20 on both, 17 before |
 | The same, counting 1, 3 or 4 times | 192+13, 192+12, 186+17 | 186+10, 186+10, 187+8 | 189+11.5, 189+11, 186.5+12.5 | |
 | A model of its own for that, which only sees the mound and learned from 80 wrong places too | 192+12 | 187+11 | 189.5+11.5 | No: another model, no better |
+| A second video model for each clip, trained on the pictures the app cut from the other clips too, in place of the first | 189+11 | 189+11 | 189+11 | No: chance, though the same on both |
+| Both models, averaged | 191+10 | 186+8 | 188.5+9 | No: chance |
+| The weighing learned again on both readings, for one model, the other, both | 192+11, 189+10, 190+15 | 185+9, 189+9, 187+9 | 188.5+10, 189+9.5, 188.5+12 | No: chance |
+| **The video model's pictures cut straight from the frame** (Lanczos on its grey plane), not by Core Image | 192+12 | 188+10 | **190+11** | Yes: 0.3 ms instead of 1.7 a place |
+
+Clean timing of the last row, 10 minutes of video on the M4 iMac, everything but the app's own analysis: Tke 67 s, zRQc 84 s, elON 118 s (phone build: Tke 73 s, elON 112 s).
+Once the search has stopped it's 5 s a minute. elON's busiest minute, in the middle of its search, is 36 s.
+
+What's still lost on either reading: 5 pitches in the first 25 s, before there's a place; 7 or 8 in SDBM, silent, at night and zooming; the rest one or two a clip.
+Of the false calls, two in QmSA are marked pickoffs, one in elON a warm-up throw, and QmSA at 258.7 s looks like a pitch that isn't marked.
 
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
