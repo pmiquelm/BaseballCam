@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Finds the pitcher from the whole clip, instead of believing the analysis's "P" (wrong on 4 of the 32 clips and missing on 1).
 
+    python3 Tools/Bench/mound.py find [clip ...]      all four steps below for clips that haven't been looked at (~5 min each)
     python3 Tools/Bench/mound.py people [clip ...]    everybody in the picture, every 3 s
     python3 Tools/Bench/mound.py places [clip ...]    body and motion at each place where the pitcher could be standing
-    python3 Tools/Bench/mound.py scan [clip ...]      after choose: a new pitch scan where the pitcher is not the analysis's
     python3 Tools/Bench/mound.py choose [clip ...]    scores the places and keeps the best: ~/DirectorLab/bench/pitcher/found/<clip>.json
+    python3 Tools/Bench/mound.py scan [clip ...]      a new pitch scan where the pitcher is surely not the analysis's
 
 A place is somewhere people often stand: the detections of `people` and of the analysis, grouped (each corrected for the
 camera's movement). Every place is then read as if it were the mound, and scored by what only a pitcher does there: a
@@ -59,6 +60,13 @@ def analysed(name, moves):
 def near(p, q, x, y, h):
     """Standing where p does, within x and y of its heights, and about as tall."""
     return abs(q[1] - p[1]) < x * p[3] and abs(q[2] - p[2]) < y * p[3] and 1 / h < q[3] / p[3] < h
+
+
+def look(name, lab):
+    out = os.path.join(DIR, "people", name + ".jsonl")
+    if not os.path.exists(out):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        subprocess.check_call([lab, "people", bench.video_path(name), "--every", "3", "--out", out])
 
 
 def places(name):
@@ -214,12 +222,26 @@ def scan(name, lab):
 
 def main():
     what, names = sys.argv[1], sys.argv[2:] or [r.split("\t")[0] for r in open(os.path.join(bench.BENCH, "clips.tsv")) if r[:1] not in "#\n"]
-    lab = os.environ.get("LAB") or os.path.join(bench.BENCH_DIR, "..", "bin", "directorlab")
+    is_new = lambda n: not os.path.exists(os.path.join(DIR, "found", n + ".json"))
+    if what == "find":
+        names = [n for n in names if is_new(n)]
+        if not names:
+            return
+        what = "all"
+    lab = os.environ.get("LAB")
+    if not lab and what != "choose":
+        subprocess.check_call([os.path.join(bench.BENCH, "scan.sh")], env=dict(os.environ, SCAN_WIDE="1", SCAN_BUILD="1"))
+        lab = os.path.join(bench.BENCH_DIR, "scan2", "directorlab-scan")
+    if what == "all":
+        for n in names:
+            look(n, lab)
+            read_places(n, lab)
+            choose(n)
+            scan(n, lab)
+        return
     for n in names:
         if what == "people":
-            out = os.path.join(DIR, "people", n + ".jsonl")
-            if not os.path.exists(out):
-                subprocess.check_call([lab, "people", bench.video_path(n), "--every", "3", "--out", out])
+            look(n, lab)
         elif what == "places":
             read_places(n, lab)
         elif what == "scan":

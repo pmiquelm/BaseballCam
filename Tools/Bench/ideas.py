@@ -4,17 +4,17 @@
     python3 Tools/Bench/ideas.py train      learn what they need from the tuning clips; writes idea_models.json
     python3 Tools/Bench/ideas.py tune       every option on the tuning clips only, each clip by models that never saw it
 
-- follow   delivery and ball from the wide scan, whose boxes follow the pitcher when the camera moves
-- fine     the same with every pose (30 a second) instead of 10
+- fine     delivery from the wide scan, whose boxes follow the pitcher when the camera moves, every pose (30 a second); and
+           the ball from that scan
 - ball2    the ball from both lists of the wide scan: the first scan's way, and against each pixel's own noise for grainy
            pictures, each list with a model of its own
-- plate    what batter, catcher and umpire do around the moment: motion at the plate, and their bodies
-- learn    a second look at the clip: its own clearest pitches teach the delivery, ball and pop models (no marks used)
-- live     the same looking only back: everything learned from the clip comes from before the minute being judged
-- rhythm   the best whole sequence of pitches, by how long pitches are usually apart, instead of one per 8 s
+- plate    what batter, catcher and umpire do around the moment: motion at the plate, and their bodies. It also helps to
+           choose the deliveries that teach the clip's own pitcher
+- live     looking only back: everything learned from the clip comes from before the minute being judged
 
-A name is options joined by +: "plate+learn" is fused with both. "@plate", "@ball2", "@ball-follow" (the ball), "@follow"
-and "@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan for follow, fine and ball2.
+A name is options joined by +: "ball2+plate" is fused with both; the best mix is "fine+ball2+plate". "@plate", "@ball2" and
+"@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan
+for fine and ball2. Ideas that didn't earn a place, and their numbers: docs/PitchDetectorLog.md.
 Standard library only, Python 3.8.
 """
 import bisect
@@ -30,8 +30,8 @@ import bench  # noqa: E402
 import signals as S  # noqa: E402
 
 MODELS = os.environ.get("IDEA_MODELS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "idea_models.json")
-OPTIONS = ("follow", "fine", "ball2", "plate", "learn", "live", "rhythm")
-ALONE = ("@follow", "@fine", "@ball-follow", "@ball2", "@plate")
+OPTIONS = ("fine", "ball2", "plate")
+ALONE = ("@fine", "@ball2", "@plate")
 GRID = S.GRID
 
 
@@ -40,14 +40,14 @@ def have(name, kind):
 
 
 def track_kind(opts):
-    return "fine" if "fine" in opts else "follow" if "follow" in opts else "scan"
+    return "fine" if "fine" in opts else "scan"
 
 
 def ball_kinds(opts):
     """The lists of ball candidates to use, the main one first."""
     if "ball2" in opts:
         return ("wide", "quiet")
-    return ("wide",) if "follow" in opts or "fine" in opts else ("scan",)
+    return ("wide",) if "fine" in opts else ("scan",)
 
 
 def balls(name, m, kinds):
@@ -263,26 +263,19 @@ def evaluate(name, src, models, opts=()):
     heard = S.heard(name, src)
     if "live" in opts:
         return live(name, m, opts, kind, bkind, heard, ok)
-    sig = finish({"delivery": S.deliveries(name, m, ok, kind), "ball": balls(name, m, bkind), "pop": S.pops(heard, m)})
+    plate = plate_curve(name, m) if "plate" in opts else None
+    at = plate and (lambda t: plate_at(plate, t))
+    sig = finish({"delivery": S.deliveries(name, m, ok, kind, at), "ball": balls(name, m, bkind), "pop": S.pops(heard, m)}, name)
     if "plate" in opts:
-        sig["plate"] = plate_curve(name, m)
-    if "learn" in opts and sig["delivery"] is not None:
-        tr = S.normal(name, kind)
-        picks = clearest(together(name, sig, m, ok, opts), 1e9)
-        end = len(tr["here"]) / float(GRID)
-        m = lessons(sig, dict(m, delivery=S.adapted(m["delivery"], tr, ok)), picks, tr, S.ball_paths(name, bkind[0]), heard, end)
-        ev = curve_events(S.curve(m["delivery"], tr), ok, end, S.TOP)
-        new = finish({"delivery": [{"t": t, "score": s, "windup": windup(m, tr, t)} for t, s in ev],
-                      "ball": balls(name, m, bkind), "pop": S.pops(heard, m)})
-        if "plate" in sig:
-            new["plate"] = sig["plate"]
-        sig = new
+        sig["plate"] = plate
     return sig
 
 
-def finish(sig):
+def finish(sig, name=None):
     sig["delay"] = S.sound_delay(sig["pop"], sig["delivery"])
     sig["trust"] = dict((k, S.trust(sig, k)) for k in ("ball", "pop"))
+    if name:
+        sig["rubber"] = S.rubber(name, sig["delivery"])
     return sig
 
 
@@ -322,8 +315,8 @@ def live(name, m, opts, kind, bkind, heard, ok, every=60):
             sig = {"delivery": [{"t": t, "score": s, "windup": windup(mm, tr, t)}
                                 for t, s in curve_events(S.curve(mm["delivery"], now), ok, past, top)],
                    "ball": balls(name, mm, bkind), "pop": S.pops(heard, mm)}
-            seen = finish(upto(sig, past))
-            sig["delay"], sig["trust"] = seen["delay"], seen["trust"]
+            seen = finish(upto(sig, past), name)
+            sig["delay"], sig["trust"], sig["rubber"] = seen["delay"], seen["trust"], seen["rubber"]
             if plate:
                 sig["plate"] = seen["plate"] = plate
             if not again:
@@ -344,7 +337,7 @@ def live(name, m, opts, kind, bkind, heard, ok, every=60):
 
 def key(opts):
     """Which fused model an option set needs: only what changes the signals themselves."""
-    return "+".join([k for k in ("follow", "fine", "ball2", "plate") if k in opts]) or "base"
+    return "+".join([k for k in OPTIONS if k in opts]) or "base"
 
 
 def together(name, sig, models, ok, opts):
@@ -355,37 +348,6 @@ def together(name, sig, models, ok, opts):
             out += [c for c in S.fused(name, part, {"fused": models["fused:" + key(opts)]}, plausible) if a <= c["t"] < b]
         return out
     return S.fused(name, sig, {"fused": models["fused:" + key(opts)]}, plausible)
-
-
-def density(gaps):
-    """How common a gap between two pitches is, against pitches at random: smoothed over the training clips' marks."""
-    mean = sum(gaps) / len(gaps)
-
-    def ratio(g):
-        x = math.log(g)
-        h = sum(math.exp(-0.5 * ((x - math.log(u)) / 0.2) ** 2) for u in gaps) / len(gaps) / (0.2 * 2.5066) / g
-        return math.log((h + 1e-5) / (math.exp(-g / mean) / mean))
-    return ratio
-
-
-def sequence(cands, gaps, least, shortest=6.0, weight=0.5):
-    """The best sequence of pitches: the sum of their scores above `least` and of how usual the gaps between them are."""
-    ratio, cs, best = density(gaps), sorted(cands, key=lambda c: c["t"]), []
-    for i, c in enumerate(cs):
-        top = (0.0, None)
-        for j in range(i - 1, -1, -1):
-            g = c["t"] - cs[j]["t"]
-            if g >= shortest:
-                v = best[j][0] + (0.0 if g > 45 else max(-3.0, min(1.5, weight * ratio(g))))
-                if v > top[0]:
-                    top = (v, j)
-        best.append((top[0] + c["score"] - least, top[1]))
-    i = max(range(len(best)), key=lambda k: best[k][0]) if best else None
-    out = []
-    while i is not None and (out or best[i][0] > 0):
-        out.append(cs[i])
-        i = best[i][1]
-    return out[::-1]
 
 
 _all = None
@@ -414,20 +376,16 @@ def detect(name, option, src="files", models=None):
         least = 0.0
     elif option[:1] == "@":
         k = "ball" if option.startswith("@ball") else "delivery"
-        opts = ("follow",) if option == "@ball-follow" else opts
         sig = evaluate(name, src, models, opts)
         cands = S.fused(name, sig, {"fused": models["fused:" + key(opts)]}, lambda n, t: ok(t), (k,))
         least = 0.0
     else:
         cands = together(name, evaluate(name, src, models, opts), models, ok, opts)
     cands = [c for c in cands if c["t"] >= 0]
-    if "rhythm" in opts:
-        kept = sequence([c for c in cands if c["score"] > least - 2], models["gaps"], least)
-    else:
-        kept = []
-        for c in sorted((c for c in cands if c["score"] > least), key=lambda c: -c["score"]):
-            if all(abs(c["t"] - k["t"]) >= pitches.SCORED_GAP for k in kept):
-                kept.append(c)
+    kept = []
+    for c in sorted((c for c in cands if c["score"] > least), key=lambda c: -c["score"]):
+        if all(abs(c["t"] - k["t"]) >= pitches.SCORED_GAP for k in kept):
+            kept.append(c)
     out = []
     for c in sorted(kept, key=lambda c: c["t"]):
         d = {"t": round(c["t"], 2), "score": round(S.sigmoid(c["score"]), 2),
@@ -440,8 +398,7 @@ def detect(name, option, src="files", models=None):
 
 # ---------------------------------------------------------------- training
 
-FUSED_KEYS = ("base", "follow", "fine", "ball2", "plate", "follow+plate", "follow+ball2", "follow+ball2+plate",
-              "ball2+plate", "fine+plate", "fine+ball2", "fine+ball2+plate")
+FUSED_KEYS = ("base", "fine", "ball2", "plate", "fine+ball2", "fine+ball2+plate")
 
 
 def basic(job):
@@ -449,7 +406,7 @@ def basic(job):
     import pitches
     truths = dict((n, truths[n]) for n in names)
     m = {}
-    for kind in ("scan", "follow", "fine"):
+    for kind in ("scan", "fine"):
         kinds = kind if all(S.scan_path(n, kind) for n in names) else "scan"
         if kinds != kind:
             m["delivery:" + kind], m["windup:" + kind] = m["delivery:scan"], m["windup:scan"]
@@ -466,10 +423,6 @@ def basic(job):
         m["ball:" + kind] = S.train_ball(truths, seen, kind) if all(S.scan_path(n, kind) for n in names) else m["ball:scan"]
     m["pop"] = S.train_pop(truths, dict((n, S.heard(n, "files")) for n in names), seen)
     m["plate"] = train_plate(truths, seen)
-    m["gaps"] = []
-    for n in names:
-        ts = sorted(p["t"] for p in truths[n]["pitches"])
-        m["gaps"] += [round(b - a, 2) for a, b in zip(ts, ts[1:]) if b - a > 3]
     return names, m
 
 
@@ -483,11 +436,13 @@ def level2(job):
     for k in FUSED_KEYS:
         opts = tuple(k.split("+"))
         d, b = track_kind(opts), ball_kinds(opts)
-        if d not in dels:
-            dels[d] = S.deliveries(n, {"delivery": m["delivery:" + d], "windup": m["windup:" + d]}, ok, have(n, d))
+        by = d, "plate" in opts
+        if by not in dels:
+            dels[by] = S.deliveries(n, {"delivery": m["delivery:" + d], "windup": m["windup:" + d]}, ok, have(n, d),
+                                    plate and by[1] and (lambda t: plate_at(plate, t)))
         if b not in ball:
             ball[b] = balls(n, dict(m, ball=m["ball:" + b[0]]), b if S.scan_path(n, "wide") else ("scan",))
-        out[k] = finish({"delivery": dels[d], "ball": ball[b], "pop": pop})
+        out[k] = finish({"delivery": dels[by], "ball": ball[b], "pop": pop}, n)
         if "plate" in opts:
             out[k]["plate"] = plate
     return out
@@ -513,7 +468,7 @@ def tuning_truths():
 
 
 def warm(n):
-    for kind in ("scan", "follow", "fine"):
+    for kind in ("scan", "fine"):
         if S.scan_path(n, kind):
             S.normal(n, kind)
     for kind in ("scan", "wide", "quiet"):
@@ -580,9 +535,7 @@ def tune(options):
         print("%-24s %s | %s" % (o, "  ".join("±%g %d/%d +%d" % ((m,) + tuple(a)) for m, a in sorted(tot.items())), " ".join(cells)))
 
 
-EVERY = ("fused",) + ALONE + OPTIONS + ("ball2+learn", "ball2+plate", "fine+ball2", "fine+ball2+learn", "fine+ball2+plate",
-                                        "fine+ball2+plate+learn", "fine+ball2+plate+live",
-                                        "fine+ball2+plate+learn+rhythm")
+EVERY = ("fused",) + ALONE + OPTIONS + ("fine+ball2", "fine+ball2+plate", "fine+ball2+plate+live")
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["train"]:

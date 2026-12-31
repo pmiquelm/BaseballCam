@@ -5,6 +5,7 @@
 #     Tools/Bench/rescore.sh --trial "just checking"       the same into a throwaway history; held-out scores aren't shown
 #
 # 1. Scans labelled clips that don't have the pitch scan or the wide scan yet (~3 min a clip, several at once).
+#    Finds the pitcher on each (mound.py), and scans again where that isn't the person the analysis took.
 # 2. Learns the models again, from the tuning clips' marks only (split.tsv): signals.py, then ideas.py.
 # 3. Scores each labelled clip by each signal, the detector before them, and each option alone and added to fused, within
 #    0.25, 0.5 and 2 s. A clip may have only some exact marks: the narrow windows then count just those.
@@ -28,6 +29,10 @@ for f in "${TRUTH_DIR:-Tools/Bench/truth}"/*.json; do
 done
 if [ ${#need[@]} -gt 0 ]; then echo "Pitch scan: ${need[*]}"; Tools/Bench/scan.sh "${need[@]}"; fi
 if [ ${#wide[@]} -gt 0 ]; then echo "Wide scan: ${wide[*]}"; SCAN_WIDE=1 Tools/Bench/scan.sh "${wide[@]}"; fi
+
+labelled=() ; for f in "${TRUTH_DIR:-Tools/Bench/truth}"/*.json; do
+  c=$(basename "$f" .json); grep -q '"t":' "$f" && grep -q "^$c	" Tools/Bench/clips.tsv && labelled+=("$c"); done
+python3 Tools/Bench/mound.py find "${labelled[@]}"   # where the pitcher stands; clips already looked at are skipped
 
 if [ -n "$trial" ]; then
   # Trial models and results go to a folder of their own; the ones in the repository stay as they are.
