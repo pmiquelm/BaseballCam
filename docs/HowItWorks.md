@@ -1550,21 +1550,21 @@ Each tool, from files or a stream:
 | `fetch.sh` | saves a clip exactly at `clip0`, for when working offline or at 3× speed in the labeller is worth the disk space |
 
 **Finding pitches** (`pitches.py`, a prototype on the Mac, not in the app yet). It looks for the moment the ball
-reaches the plate, from up to three signals:
+reaches the plate, with signals learned from the marked clips:
 
-- **Sound**: a sharp onset in the 1–6 kHz band (the mitt pop or the bat).
-- **Set-up**: the batter and catcher break their set-up stance, from `analysis.jsonl`.
-- **Mound**: the area around the pitcher goes still and then moves sharply. The motion peaks within about 0.1 s of
-  the ball reaching the plate.
+- **Delivery**: the pitcher's body over the 2.4 s before that moment, 30 times a second. It adapts to each clip's pitcher from
+  the clip's own clearest deliveries. Which person is the pitcher is worked out from the whole clip (`mound.py`).
+- **Ball**: small moving dots that link into one smooth path from the pitcher's hand to the plate.
+- **Pop**: whether a sharp sound is like a mitt or a bat.
+- **Plate**: what the batter, the catcher and the umpire do around that moment.
 
-By default it scores every sound: how sharp it is, less how loud it was just before, plus how much the mound moved. The
-best one in each 8 s, if it scores enough, is a pitch.
+A delivery is the base; the others add to it as far as the clip shows they can be trusted. The best moment in each 8 s, if it
+scores enough, is a pitch. A clip without the scans these need falls back to an older detector that uses fewer of them. How it was
+learned, and its scores: [Tools/Bench/README.md](../Tools/Bench/README.md).
 
-**Plausibility** comes first: a pitch is only possible while the umpire is there, the pitcher is on the mound, and the
-batter or the catcher is in place (judged over 2 s, from `analysis.jsonl`). Sounds and deliveries outside those stretches
-are dropped. It doesn't ask for batter *and* catcher, since one is often missed or hidden: that held only 36% of the marked pitches,
-against 93%. In a clip where the analysis can't find the umpire or the pitcher, nothing is dropped. On the held-out clips
-this took the detector from 27 of 65 pitches with 19 extras to 32 with 12 (within 2 s).
+**Plausibility** comes first: a pitch is only possible while two of umpire, batter and catcher are in place (judged over
+2 s, from `analysis.jsonl`). The rest is dropped. That keeps 124 of the 126 pitches marked on the tuning clips. In a clip where the
+analysis can't find those people, nothing is dropped.
 
 It's scored like the labeller (paired within 0.5 s unless `--match` says otherwise; late and early counted separately,
 since early is worse). `--record` keeps each run's results and detections. The labeller's *Compare* shows them on the

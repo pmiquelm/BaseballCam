@@ -4,7 +4,7 @@
     python3 Tools/Bench/pitches.py                  every clip in clips.tsv
     python3 Tools/Bench/pitches.py SDBM tgW7        named clips
     python3 Tools/Bench/pitches.py --signal ball    one signal alone: delivery | ball | pop, the older audio | setup |
-                                                    mound | both | scored, or all together: fused (default)
+                                                    mound | both | scored, or together: fused, or best (default)
     python3 Tools/Bench/pitches.py --without ball   fused with one signal left out, to see what it adds
     python3 Tools/Bench/pitches.py --match 2        a wider scoring window (default 0.5 s, the labeller's)
     python3 Tools/Bench/pitches.py --record "what changed"
@@ -31,7 +31,9 @@ Signals (see docs/briefs/pitch-detector.md):
 - radar: the radar's pitch readings ($BENCH_DIR/radar/<clip>.jsonl, a recording's radar.jsonl with t in clip
   time), each RADAR_LEAD s later: the radar reads the ball in flight, before it reaches the plate.
 - delivery, ball, pop: learned from the marks, see signals.py. delivery and ball need the clip's pitch scan (scan.sh).
-- fused (the default): those three together. A delivery is the base; ball and sound add to it as far as the clip shows
+- best (the default since Dec 31, 2026): fused with 30 poses a second, a second ball finder and what happens at the plate,
+  `fine+ball2+plate` in ideas.py. Needs the clip's wide scan (SCAN_WIDE=1 scan.sh); a clip without it gets fused.
+- fused: those three together. A delivery is the base; ball and sound add to it as far as the clip shows
   they can be trusted, and a clear ball reaching the plate as a pop is heard is a pitch by itself. Timed by the ball,
   else the pop (less the clip's sound delay), else the delivery. One pitch per SCORED_GAP s, the best scoring at least
   FUSED_MIN. A clip without a pitch scan, or with radar readings, gets `scored` instead.
@@ -111,6 +113,7 @@ CRITERIA = ("delivery", "ball", "pop", "sound", "vision", "radar", "combined")
 WINDOWS = (0.25, 0.5, 2.0)  # s: --record scores within each
 FUSED_MIN = 0.5      # fused: lowest score kept (0 = as likely as not on the tuning clips' own candidates)
 SOLO_MIN = {"delivery": 0.0, "ball": 0.0, "pop": 0.0}
+BEST = "fine+ball2+plate"      # the options of ideas.py that `best` is
 _signals = {}        # clip -> its learned signals
 HISTORY = os.environ.get("PITCH_HISTORY") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "pitch_results.jsonl")
 
@@ -490,6 +493,13 @@ LEARNED = ("delivery", "ball", "pop")
 
 
 def detect(name, signal, src, without=()):
+    if signal == "best":
+        import signals
+        if not without and signals.scan_path(name, "wide") and not radar_pitches(name):
+            import ideas
+            env = envelope(name, src)
+            return ideas.detect(name, BEST, src) or [], bool(env) and max(env) >= 1.0, True
+        signal = "fused"
     if signal in LEARNED + ("fused",):
         use = LEARNED if signal == "fused" else (signal,)
         import signals
@@ -622,9 +632,9 @@ def fmt_err(errs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clips", nargs="*")
-    ap.add_argument("--signal", default="fused",
-                    choices=LEARNED + ("fused", "audio", "setup", "mound", "both", "scored", "radar"))
-    ap.add_argument("--without", nargs="*", default=[], choices=LEARNED, help="signals to leave out of fused")
+    ap.add_argument("--signal", default="best",
+                    choices=LEARNED + ("best", "fused", "audio", "setup", "mound", "both", "scored", "radar"))
+    ap.add_argument("--without", nargs="*", default=[], choices=LEARNED, help="signals to leave out; what is left is fused, without the options")
     ap.add_argument("--holdout", nargs="*", default=None,
                     help="clips reported apart as held out (default: the test clips in split.tsv)")
     ap.add_argument("--misses", action="store_true", help="list each missed and extra pitch")
@@ -783,7 +793,7 @@ def record(a):
     try:
         import ideas
         if a.options and os.path.exists(ideas.MODELS):
-            options += ["before"] + [o for o in ideas.EVERY if o != "fused"]
+            options += ["before"] + [o for o in ideas.EVERY if o != (BEST if a.signal == "best" else a.signal)]
     except ImportError:
         pass
     pool = multiprocessing.Pool(max(1, min(6, (os.cpu_count() or 2) - 1)))

@@ -13,7 +13,7 @@
 - live     looking only back: everything learned from the clip comes from before the minute being judged. Its delivery model
            is also taught by the pitches found on the clips without marks: a clip that has just begun has little to teach
 
-A name is options joined by +: "ball2+plate" is fused with both; the best mix is "fine+ball2+plate". "@plate", "@ball2" and
+A name is options joined by +: "ball2+plate" is fused with both; "fine+ball2+plate" is what pitches.py uses (its `best`). "@plate", "@ball2" and
 "@fine" (the delivery) are that signal alone. Clips without a wide scan (SCAN_WIDE=1 Tools/Bench/scan.sh) use the first scan
 for fine and ball2. Ideas that didn't earn a place, and their numbers: docs/PitchDetectorLog.md.
 Standard library only, Python 3.8.
