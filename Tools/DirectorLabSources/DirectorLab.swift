@@ -672,18 +672,12 @@ func run() async throws {
                 switch r.split(separator: "=")[0] {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
-                case "trust": PitcherSearch.trust = v
+                case "certain": PitcherSearch.certain = v
                 case "people": PeopleSight.on = v > 0
                 case "videoonly": PitchDetector.videoOnly = true
-                case "ahead": PitchNet.ahead = Int(v)
                 case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
-                case "least": PitcherSearch.least = v
-                case "margin": PitcherSearch.margin = v
-                case "again": PitchDetector.rule.again = true
-                case "old": PitchDetector.rule.old = true
-                case "settle": PitcherSearch.settle = Int(v)
-                default: throw LabError("--rule: wait=<s>, drop, again, old, settle=<times>")
+                default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }
             if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }

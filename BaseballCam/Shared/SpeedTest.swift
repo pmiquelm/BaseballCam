@@ -12,7 +12,7 @@ import Vision
 
 /// One kind of work.
 enum SpeedStage: String, Codable, CaseIterable {
-    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, search, choosing, people, director
+    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, search, choosing, people, videoCrops, video, director
 
     var label: String {
         switch self {
@@ -28,7 +28,9 @@ enum SpeedStage: String, Codable, CaseIterable {
         case .learning: return "Learning from the game"
         case .search: return "Reading a place while looking for the pitcher"
         case .choosing: return "Choosing the pitcher's place"
-        case .people: return "People search"
+        case .people: return "Looking for everybody in the picture"
+        case .videoCrops: return "Video model: cutting out its pictures"
+        case .video: return "Video model"
         case .sound: return "Sound (per second)"
         case .director: return "Auto director (already in the app)"
         }
@@ -190,6 +192,8 @@ struct SpeedResult: Codable {
     /// The detector's steps: wall-clock seconds, and per step.
     var seconds = 0.0
     var mix: [Step] = []
+    /// The same for the first 3 minutes, when the pitcher is still being looked for.
+    var opening: [Step]?
     var work: [Work] = []
     /// Milliseconds from a frame reaching the detector to the body readings on it.
     var delayMedian: Double?
@@ -918,7 +922,7 @@ final class ClipSpeedTest {
                 // The step's frame is the first one near its time, as in training.
                 for sight in game.sights(at: t) where t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps {
                     let v = try numbers("watch-\(sight.region.name)-\(String(format: "%.2f", sight.from))", t) {
-                        PitchReadings.packed(try clock.time(.search) { sight.watch.read(try frame.image(), shift: shift) })
+                        PitchReadings.packed(try clock.time(.videoCrops) { sight.watch.read(try frame.image(), shift: shift) })
                     }
                     let p = PitchReadings.unpacked(v)
                     while t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps { sight.watched += 1; game.add(pictures: p, at: t, from: sight) }
@@ -950,6 +954,7 @@ final class ClipSpeedTest {
                 heard = s.t + Double(s.mono.count) / s.rate
             }
             if t - decidedAt >= 0.095 { decidedAt = t; calls += game.advance(t) }
+            if t >= 180, result.opening == nil { result.opening = clock.steps() }
             let now = SpeedMachine.now
             if now - lastSample >= 5 {
                 var s = sampler.sample(decorate)

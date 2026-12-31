@@ -74,10 +74,6 @@ final class PitchDetector {
         var wait = 10.0
         /// It begins with what was read there before it was chosen.
         var history = true
-        /// It also learns 20, 40 and 60 s after a place was first seen.
-        var again = false
-        /// The last place goes on until the new one is ready.
-        var old = false
     }
     static var rule = Rule()
     /// The video model calls by itself.
@@ -147,8 +143,7 @@ final class PitchDetector {
         marks.append((t, v))
         // A place chosen late in the game is learned for 10 minutes too.
         let late = stride(from: 660.0, through: v.zero + 600, by: 60), ready = v.zero + Self.rule.wait
-        let more = Self.rule.again ? [20.0, 40, 60].map { v.zero + $0 } : []
-        marks += Set(Self.learn + late + [ready] + more).filter { $0 > t }.sorted().map { ($0, v) }
+        marks += Set(Self.learn + late + [ready]).filter { $0 > t }.sorted().map { ($0, v) }
     }
 
     func add(samples: [Int16], loudness: [Float]) {
@@ -168,9 +163,7 @@ final class PitchDetector {
             marks.removeFirst()
             let began = ProcessInfo.processInfo.systemUptime
             let l = Lesson(self, m.view, at: m.t, now: now)
-            if l != nil || !Self.rule.old {
-                for i in lessons.indices where lessons[i].end == .infinity { lessons[i].end = m.t - lessons[i].zero }
-            }
+            for i in lessons.indices where lessons[i].end == .infinity { lessons[i].end = m.t - lessons[i].zero }
             if let l { lessons.append(l) }
             lessonTimes.append((m.t, ProcessInfo.processInfo.systemUptime - began))
         }

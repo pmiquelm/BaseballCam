@@ -7,7 +7,7 @@ import Foundation
 final class PitchNet {
     static let rate = 15.0, steps = 48
     /// Steps it sees after the one it judges.
-    static var ahead = 28
+    static let ahead = 24
 
     struct Stream { var w: Int, h: Int }
     let streams: [Stream]

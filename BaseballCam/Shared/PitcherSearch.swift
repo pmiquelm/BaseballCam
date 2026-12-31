@@ -28,10 +28,9 @@ struct PitcherSearch {
     static let history = 10.0            // s: a place says nothing until it has been followed this long
     static let stay = 0.5                // how much better another place must look
     static let most = 6                  // places followed from one look
-    /// So many times in a row the same place must win before the others are left alone.
-    static var settle = 1
-    /// ... not before this second, and only when it looks so much better than any other.
-    static var least = 0.0, margin = 0.0
+    /// From this second on, a place this clearly a mound ends the search.
+    static let least = 60.0
+    static var certain = 5.0
     /// By now it has seen enough: a game goes on for hours, and all of it would have to be remembered.
     static let longest = 660.0
 
@@ -50,14 +49,12 @@ struct PitcherSearch {
     private let delivery: PitchModel, aspect: Double
     private var own: [Seen] = [], analysed: [Seen] = [], analysedAt = -9.0
     private var boxes: [Character: [CGRect]] = [:], lines = 0
-    private var sounds: [Double] = [], seen: [Double] = []
-    /// How much it counts that a place's deliveries come when the video model sees pitches, which it mostly does by the plate.
-    static var trust = 0.0
+    private var sounds: [Double] = []
     /// For the lab: the regions another search chose and when, to be used instead of its own.
     static var given: [(t: Double, region: PitchRegion)]?
     /// For the lab: every place judged, at each look.
     private(set) var judged: [String] = []
-    private var now: PitchPlace?, wins = 0
+    private var now: PitchPlace?
 
     /// delivery: the general model for 10 poses a second.
     init(delivery: PitchModel, aspect: Double) { self.delivery = delivery; self.aspect = aspect }
@@ -93,15 +90,12 @@ struct PitcherSearch {
     /// When a sound was heard that could be a ball in a mitt.
     mutating func add(sound t: Double) { if !settled { sounds.append(t) } }
 
-    /// When the video model saw a pitch.
-    mutating func add(seen t: Double) { if !settled { seen.append(t) } }
-
     private static func place(_ b: CGRect) -> PitchPlace { PitchPlace(x: Double(b.midX), feet: Double(b.maxY), height: Double(b.height)) }
 
     /// Once it has made up its mind, only what was read at the places is of use, and only for so long.
     mutating func forget(before t: Double) {
         guard settled else { return }
-        own = []; analysed = []; sounds = []; seen = []
+        own = []; analysed = []; sounds = []
         for (r, b) in boxes where b.count > 6000 { boxes[r] = Array(b.suffix(4000)) }      // who usually stands where still moves the plate's box
         for i in following.indices {
             following[i].track = PitcherTrack(smooth: false)
@@ -118,19 +112,19 @@ struct PitcherSearch {
         let usual = roles(), old = usual["P"].map { Self.place($0) }
         var home: PitchPlace?, likely: [(place: PitchPlace, share: Double)] = []
         if !settled { (likely, home) = follow(at: t) }
-        var chosen: PitchPlace?, lead = 0.0
+        var chosen: PitchPlace?, good = -Double.infinity
         if early { chosen = old } else if settled { chosen = now } else {
-            var best: (grade: Double, place: PitchPlace)?, rest = -Double.infinity
+            var best: (grade: Double, place: PitchPlace)?
             for (p, share) in likely {
                 guard let f = following.first(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
-                var g: Double = e.clear * e.here + 4 * e.sound + 2 * share + Self.trust * e.together
-                judged.append(String(format: "%.0f s: %.2f %.2f %.3f clear %.2f here %.2f sound %.2f share %.2f together %.2f", t, p.x, p.feet, p.height, e.clear, e.here, e.sound, share, e.together))
+                var g: Double = e.clear * e.here + 4 * e.sound + 2 * share
+                judged.append(String(format: "%.0f s: %.2f %.2f %.3f clear %.2f here %.2f sound %.2f share %.2f", t, p.x, p.feet, p.height, e.clear, e.here, e.sound, share))
                 if let old, p.near(old, 0.6, 0.5, 1.4) { g += 1 }
                 if let now, p.alike(now) { g += Self.stay }
-                if best == nil || g > best!.grade { rest = best?.grade ?? rest; best = (g, p) } else { rest = max(rest, g) }
+                if best == nil || g > best!.grade { best = (g, p) }
             }
-            lead = (best?.grade ?? 0) - rest
             chosen = best?.place ?? now ?? old
+            good = best?.grade ?? good
         }
         if let given = Self.given {
             settled = false
@@ -138,10 +132,7 @@ struct PitcherSearch {
             return region
         }
         guard let p = chosen else { return region }
-        if !early, !settled {
-            wins = now.map { p.alike($0) } ?? false ? wins + 1 : 0
-            settled = (wins >= Self.settle && t >= Self.least && lead >= Self.margin) || t >= Self.longest
-        }
+        if !early, !settled { settled = (t >= Self.least && good >= Self.certain) || t >= Self.longest }
         var plates = ["C", "B", "U"].compactMap { usual[Character($0)] }
         if plates.isEmpty {
             // Nobody known at the plate: where the umpire or catcher often stands, else below the pitcher.
@@ -217,7 +208,7 @@ struct PitcherSearch {
 
     /// How much a place looks like a mound after `past` seconds of following it. clear: how much its clearest moments look like deliveries; sound:
     /// how much more often than by chance a sharp sound follows them at one delay; here: the share of the time a body was read.
-    private func evidence(_ f: Followed, _ past: Double) -> (clear: Double, sound: Double, here: Double, together: Double)? {
+    private func evidence(_ f: Followed, _ past: Double) -> (clear: Double, sound: Double, here: Double)? {
         let s = f.track.scale(until: past), tr = f.track.channels(s, from: 0), here = f.track.share(s, until: past)
         guard here > 0, tr.end > 0 else { return nil }
         let c = delivery.curve(tr.cut(Int(past * 20))), part = min(1, past / 600), end = Double(c.count) / 20
@@ -233,15 +224,7 @@ struct PitcherSearch {
             let chance = Double((0..<Int(end * 2)).filter { hit(Double($0) * 0.5) }.count) / (end * 2)
             sound = (-2..<13).map { d in Double(top.filter { hit($0.t + Double(d) / 20) }.count) / Double(top.count) }.max()! - chance
         }
-        // How much more the place looks like a mound around the moments the video model picked than at any other.
-        func around(_ t: Double) -> Double { let i = Int(t * 20); return c[max(0, min(c.count - 1, i - 6))...max(0, min(c.count - 1, i + 6))].max()! }
-        let when = seen.filter { $0 >= f.since + 2 && $0 <= f.since + past - 1 }.suffix(20).map { around($0 - f.since) }
-        var together = 0.0
-        if !when.isEmpty {
-            let usual = stride(from: 2.0, to: end, by: 1).map(around)
-            together = (when.reduce(0, +) / Double(when.count) - usual.reduce(0, +) / Double(max(1, usual.count))) * min(1, Double(when.count) / 4)
-        }
-        return (PitchMath.round(clear, 2), PitchMath.round(sound, 2), PitchMath.round(here, 2), PitchMath.round(together, 2))
+        return (PitchMath.round(clear, 2), PitchMath.round(sound, 2), PitchMath.round(here, 2))
     }
 }
 

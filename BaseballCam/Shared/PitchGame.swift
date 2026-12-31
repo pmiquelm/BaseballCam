@@ -285,7 +285,7 @@ final class PitchGame {
     var curves: [(from: Double, to: Double, v: [Float])] {
         used.indices.map { (used[$0].sight.from, $0 + 1 < used.count ? used[$0 + 1].sight.from : .infinity, used[$0].watch?.curve ?? []) }
     }
-    private var used: [Used] = [], learned = 0, heardUntil = -1.0, lastSeen = -9.0, hears = false
+    private var used: [Used] = [], learned = 0, heardUntil = -1.0, hears = false
     private(set) var regions: [(t: Double, region: PitchRegion)] = []
 
     /// A place that was read, and what was read there.
@@ -412,23 +412,19 @@ final class PitchGame {
         l.sort { $0.f.t < $1.f.t }
         for x in f { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(x.f); used[i].frames.append(x.f) } }
         for x in b { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(bodies: x.f); used[i].bodies.append(x.f) } }
+        var video = 0.0
         if net != nil {
             let p = locked { () -> [(sight: Int, t: Double, p: [[UInt8]])] in
                 defer { pictures.removeAll { $0.t <= now } }
                 return pictures.filter { $0.t <= now }
             }
-            for x in p { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].watch?.add(x.p) } }
+            for x in p { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { let from = SpeedMachine.now; used[i].watch?.add(x.p); video += SpeedMachine.now - from; clock.add(.video, SpeedMachine.now - from) } }
             for i in used.indices {                              // a place speaks for the time it was the chosen one
                 guard let v = used[i].watch?.curve else { continue }
                 let until = i + 1 < used.count ? used[i + 1].sight.from : .infinity
                 while used[i].told < v.count {
                     let t = used[i].sight.from + Double(used[i].told) / PitchNet.rate
-                    if t < until {
-                        let k = used[i].told
-                        detector.add(watched: t, Double(v[k]))
-                        // A step ago was the top of a clear peak.
-                        if k > 6, v[k - 3] > -1.5, v[k - 3] == v[k - 6...k].max(), t - lastSeen > 4 { lastSeen = t; search.add(seen: t - 3 / PitchNet.rate) }
-                    }
+                    if t < until { detector.add(watched: t, Double(v[used[i].told])) }
                     used[i].told += 1
                 }
             }
@@ -438,7 +434,7 @@ final class PitchGame {
         for x in l { search.add(x.f, place: x.place) }
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
         let calls = detector.step(now, last: last)
-        var spent = 0.0
+        var spent = video
         for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.001 { clock.add(.learning, l.took); spent += l.took }
         learned = detector.lessonTimes.count
         if now >= search.next, !last {
@@ -474,7 +470,7 @@ final class PitchGame {
     private func begin(_ r: PitchRegion, _ now: Double) {
         lock.lock()
         let s = PitchSight(id: (current?.id ?? 0) + 1, from: max(now, newest), region: r, size: size, version: version, fps: fps)
-        if let c = current { leaving = (c, s.from + Self.after + (PitchDetector.rule.old ? PitchDetector.rule.wait : 0)) }
+        if let c = current { leaving = (c, s.from + Self.after) }
         current = s
         lock.unlock()
         let keep = PitchDetector.rule.history

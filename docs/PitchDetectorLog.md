@@ -92,3 +92,25 @@ The sound reached the Swift detector 0.1 s late in every score above, where it s
 | V4 Lite + video model, the candidate for V5 | 180+15, 88%, 76% | **174+15, 85%, 56%** |
 
 Every difference is within chance: on SDBM, which has no sound, the candidate went from 11 to 7 of 17 only because the weights changed. The candidate is frozen again with the sound on time.
+
+**The new pitcher search** (Dec 31). It also looks for everybody in the whole picture, 5 s before each choice, and stops once the place chosen is clearly a mound. Found + false, average and worst camera, with the sound on time:
+
+| | Search from the app's analysis alone | With the look for everybody |
+|---|---|---|
+| V4 Full | 176+55, 79%, 55% | 182+50, 82%, 50% |
+| V4 Lite | 165+63, 74%, 47% | 176+48, 80%, 54% |
+| Video model alone | 146+32, 70%, 14% | 145+38, 69%, 20% |
+| V4 Full + video model | 174+12, 86%, 67% | 187+15, 89%, 62% |
+| **V4 Lite + video model**, the candidate for V5 | 174+15, 85%, 56% | **189+12, 90%, 67%** |
+
+Tried on the way:
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Look for everybody every 6, 12 or 30 s | V4 Full on keR0, QmSA, zRQc (62): 53+17, 54+15; every 30 s as good as every 12 on two of them | Every 30 s |
+| Stop searching at a grade of 5 from 60 s on, or never | V4 Full + video model, old weights: 183+12 against 184+11. Nine clips stop after 1 to 3 minutes, SDBM never | Stop |
+| Only the video model calls until the place has a grade of 2, or of 3 | 178+10, 176+9 against 184+11 | No |
+| The video model's pitches count toward the place's grade (with the rule above) | 181+10 against 178+10 | No |
+| After a change of place wait 20 s, or learn sooner too | V4 Lite + video model: 186+12, 189+12 against 189+12 | No |
+
+The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
