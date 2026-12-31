@@ -155,8 +155,10 @@ to the next one not done, `Space` plays slowly, `Z` undoes, `F` closes. The exac
 https://pmiquelm.github.io/BaseballCam/label/ is this same page, published (`build_site.py`): there is one `label.html`, and a
 phone gets another layout of the same controls. Differences, because no Mac is behind it:
 
-- **Video** always comes from YouTube. Its player stops on the exact frame asked for (checked in a computer browser, on a
-  60 fps clip), so fine-tuning works on it directly. Two clips, edR and xXKA, can't: their owners don't allow playing them
+- **Video** comes from YouTube, except on a computer that has the clips saved: *Use saved videos* there and picking
+  `DirectorLab/videos/clips` plays those files (they are read in the browser, nothing is uploaded), and clips that aren't
+  there still play from YouTube. Chrome remembers the folder; Safari asks again at every visit. YouTube's player stops on the exact frame asked for (checked in a computer browser, on a
+  60 fps clip), so fine-tuning works on it directly. Two clips, edR and xXKA, only play from saved files: their owners don't allow playing them
   outside YouTube.
 - **Saving**: marks are kept on the device at once and committed to `main` half a minute after the last change, when changing
   clip and when leaving the page. That needs a GitHub key made once per device (tap the status line at the top): a
