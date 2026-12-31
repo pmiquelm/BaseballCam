@@ -149,7 +149,13 @@ The ten clips stay as they were: 190+12 against 190+13. Kept.
 | The weighing learned again on both readings, for one model, the other, both | 192+11, 189+10, 190+15 | 185+9, 189+9, 187+9 | 188.5+10, 189+9.5, 188.5+12 | No: chance |
 | **The video model's pictures cut straight from the frame** (Lanczos on its grey plane), not by Core Image | 192+12 | 188+10 | **190+11** | Yes: 0.3 ms instead of 1.7 a place |
 
-Clean timing of the last row, 10 minutes of video on the M4 iMac, everything but the app's own analysis: Tke 67 s, zRQc 84 s, elON 118 s (phone build: Tke 73 s, elON 112 s).
+| **A call 7.5 s after the last at the soonest, was 8; from 2.5 s on if it scores 0.5 more** | 194+13 | 191+11 | **192.5+12** | Yes: elON has two pitches 7.9 s apart, and a false call no longer hides the pitch after it. The same with 7, or with 0.3 or 1 |
+| The video model can't pull a moment down as far (floor -5, -3 instead of -8) | 192+13, 193+20 | 188+10, 189+18 | 190+11.5, 191+19 | No: for 4uVR's clear pitches it says no to, but the false calls come back |
+| It calls alone at the likely places before there is a pitcher | | | | No, by its readings: 4 of the 5 pitches come before a place is watched; 1 or 2 won, 1 to 3 false |
+| Batter seen at the plate, to tell warm-ups from pitches | | | | No, by its readings: at half the pitches of EHYt and elON none is seen either |
+| **The search reads only the places that are among the likeliest 6 at its last look** | 193+13 | 191+10 | **192+11.5** | Yes: elON 118 to 84 s, its busiest minute 36 to 19 s. It read up to 18 |
+
+Clean timing of the version before the last five rows, 10 minutes of video on the M4 iMac, everything but the app's own analysis: Tke 67 s, zRQc 84 s, elON 118 s (phone build: Tke 73 s, elON 112 s).
 Once the search has stopped it's 5 s a minute. elON's busiest minute, in the middle of its search, is 36 s.
 
 What's still lost on either reading: 5 pitches in the first 25 s, before there's a place; 7 or 8 in SDBM, silent, at night and zooming; the rest one or two a clip.
