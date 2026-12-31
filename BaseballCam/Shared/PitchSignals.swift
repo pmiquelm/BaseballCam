@@ -7,12 +7,15 @@ import Foundation
 enum PitchVersion: String, Codable, CaseIterable, Identifiable {
     case lite = "V4 Lite"
     case full = "V4 Full"
+    /// V4 Lite, and PitchNet watching the mound and the plate.
+    case video = "V4 Lite + video"
 
     var id: String { rawValue }
     /// The pitcher's body, times a second.
     var poseRate: Double { self == .full ? 30 : 10 }
     /// The second ball finder, against each pixel's own noise.
     var quietBall: Bool { self == .full }
+    var watches: Bool { self == .video }
     /// Its options in Tools/Bench/ideas.py.
     var key: String { self == .full ? "fine+ball2+plate" : "plate" }
     fileprivate var tracks: String { self == .full ? "fine" : "scan" }

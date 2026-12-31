@@ -51,7 +51,7 @@ struct PitchRegion {
 /// Reads one place where the pitcher may be standing, for PitcherSearch: the motion in every frame, the body now and then.
 final class PlaceSight {
     let index: Int, place: PitchPlace, from: Double
-    private let size: CGSize, home: CGRect, grey: Gray, request = VNDetectHumanBodyPoseRequest()
+    private let size: CGSize, home: CGRect, grey: Gray, request = PitchPose.request()
     private let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var turned = (x: 0.0, y: 0.0)
 
@@ -82,7 +82,12 @@ final class PeopleSight {
     static var on = true
     /// It takes a second or more, so it's done 5 s before the search looks again and nothing has to wait for it.
     static func after(_ t: Double) -> Double { t < 5 ? 5 : t < 15 ? 15 : ((t + 5) / 30).rounded(.down) * 30 + 25 }
-    private let request: VNDetectHumanRectanglesRequest = { let r = VNDetectHumanRectanglesRequest(); r.upperBodyOnly = false; return r }()
+    private let request: VNDetectHumanRectanglesRequest = {
+        let r = VNDetectHumanRectanglesRequest()
+        r.upperBodyOnly = false
+        SpeedEngine.tie(r, to: "neural engine")     // left to itself, it ran up to 6 times slower on another part in 5 of 8 starts
+        return r
+    }()
     private static let tiles: [CGRect] = {
         var out: [CGRect] = []
         for w in [0.5, 0.25, 0.16] {
@@ -156,7 +161,7 @@ final class PitchSight {
     private let mound: Gray, plate: Gray, corridor: Gray
     private let ballMin: Int, ballMax: Int
     private var turned = (x: 0.0, y: 0.0)
-    private let request = VNDetectHumanBodyPoseRequest()
+    private let request = PitchPose.request()
     private(set) lazy var watch = WatchSight(region: region, size: size)
     /// Pictures given to PitchNet so far. Of whoever reads them.
     var watched = 0
@@ -276,6 +281,11 @@ final class PitchGame {
     private let detector: PitchDetector, told: PitchRegion?
     /// The video model, if it's to watch too. Set before the first frame.
     var net: PitchNet?
+    /// The frames PitchNet gets: for each step the first one near its time, as when it was trained. A step whose frame was missed gets the next.
+    func watches(_ s: PitchSight, at t: Double) -> Bool { net != nil && t - s.from >= Double(s.watched) / PitchNet.rate - 0.5 / s.fps }
+    func add(watched p: [[UInt8]], at t: Double, from s: PitchSight) {
+        while watches(s, at: t) { s.watched += 1; add(pictures: p, at: t, from: s) }
+    }
     var mix: PitchDetector.Mix { get { detector.mix } set { detector.mix = newValue; detector.keepsAll = true } }
     var judged: [[Double]] { detector.judged }
     /// Every sharp sound so far, timed by the game's clock.

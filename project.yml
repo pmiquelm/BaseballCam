@@ -28,6 +28,9 @@ targets:
       - path: Tools/Bench/truth
         type: folder
         buildPhase: resources
+      - path: Tools/Bench/video_model
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: HaishinKit
         product: HaishinKit

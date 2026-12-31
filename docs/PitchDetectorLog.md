@@ -108,7 +108,7 @@ Tried on the way:
 | Idea | Result | Kept? |
 |---|---|---|
 | Look for everybody every 6, 12 or 30 s | V4 Full on keR0, QmSA, zRQc (62): 53+17, 54+15; every 30 s as good as every 12 on two of them | Every 30 s |
-| Stop searching at a grade of 5 from 60 s on, or never | V4 Full + video model, old weights: 183+12 against 184+11. Nine clips stop after 1 to 3 minutes, SDBM never | Stop |
+| Stop searching at a grade of 5 from 60 s on, or never | V4 Full + video model, old weights: 183+12 against 184+11. All ten clips stop after 1 to 2.5 minutes | Stop |
 | Only the video model calls until the place has a grade of 2, or of 3 | 178+10, 176+9 against 184+11 | No |
 | The video model's pitches count toward the place's grade (with the rule above) | 181+10 against 178+10 | No |
 | After a change of place wait 20 s, or learn sooner too | V4 Lite + video model: 186+12, 189+12 against 189+12 | No |

@@ -16,7 +16,8 @@ def key(s):
 def per_ten(r):
     """{stage: seconds of work per 10 minutes of video} in the whole detector, without reading the file."""
     length = (r.get("video") or {}).get("seconds")
-    return {s["stage"]: s["mean"] * s["count"] / 1000 / length * 600
+    # The sound's times are for a whole second of it.
+    return {s["stage"]: s["mean"] * (length if s["stage"] == "sound" else s["count"]) / 1000 / length * 600
             for s in r["mix"] if s["stage"] != "decode"} if length and r["kind"] == "clip" else {}
 
 
@@ -49,6 +50,8 @@ def main():
             if d:
                 d["all but the director"] = sum(v for k, v in d.items() if k != "director")
         table("The detector, work per 10 minutes of video", a, b, "s")
+        a, b = ({"minute %d" % (i + 1): m["work"] for i, m in enumerate(r.get("minutes") or []) if m["seconds"] >= 20} for r in (first, second))
+        table("The detector, work in each minute", a, b, "s")
 
 
 if __name__ == "__main__":

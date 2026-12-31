@@ -115,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--readings", "--rule", "--net", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -690,6 +690,7 @@ func run() async throws {
                     return (t, PitchRegion(x: p[0], feet: p[1], height: p[2], mound: box("mound"), plate: box("plate"), corridor: box("corridor")))
                 }
             }
+            if let f = args.options["--analysis"] { test.savedAnalysis = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
@@ -748,7 +749,8 @@ private func pitchVersion(_ args: Arguments) throws -> PitchVersion {
     switch args.options["--detector"] ?? "full" {
     case "lite": return .lite
     case "full": return .full
-    default: throw LabError("--detector is lite or full")
+    case "video": return .video
+    default: throw LabError("--detector is lite, full or video")
     }
 }
 

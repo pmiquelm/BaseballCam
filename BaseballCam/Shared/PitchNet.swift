@@ -20,6 +20,21 @@ final class PitchNet {
     private let last: (Norm, Conv, Float)
     private let width: Int
 
+    /// halves: as kept for the app, in half precision.
+    convenience init?(halves data: Data) {
+        var v = [Float](repeating: 0, count: data.count / 2)
+        let done = data.withUnsafeBytes { from in
+            v.withUnsafeMutableBytes { to -> vImage_Error in
+                let n = vImagePixelCount(data.count / 2)
+                var a = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: from.baseAddress!), height: 1, width: n, rowBytes: data.count)
+                var b = vImage_Buffer(data: to.baseAddress!, height: 1, width: n, rowBytes: data.count * 2)
+                return vImageConvert_Planar16FtoPlanarF(&a, &b, 0)
+            }
+        }
+        guard done == kvImageNoError else { return nil }
+        self.init(v.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+
     /// The numbers in the order they were learned.
     init?(_ data: Data, streams: [Stream] = [Stream(w: 80, h: 64), Stream(w: 72, h: 72)], base: Int = 12, width: Int = 64, dilations: [Int] = [1, 2, 4, 4]) {
         let v = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }

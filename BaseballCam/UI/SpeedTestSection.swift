@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 struct SpeedTestSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var runner: SpeedTestRunner
-    @State private var clipDetector = PitchVersion.lite
-    @State private var liveDetector: PitchVersion? = .lite
+    @State private var clipDetector = PitchVersion.video
+    @State private var liveDetector: PitchVersion? = .video
     @State private var minutes = 10.0
     @State private var clipFilms = true
     @State private var photo: PhotosPickerItem?
@@ -74,7 +74,7 @@ struct SpeedTestSection: View {
             Text("1. On a saved clip")
         } footer: {
             Text(clipFilms
-                 ? "Records with the cameras as in a game, while the clip is played at normal speed and its pitches are detected live. The test starts, and stops, the recording. A labelled clip that keeps its name (Tke.mp4) also gets a score. This build doesn't search for the pitcher yet: it uses the place where the app sees him."
+                 ? "Records with the cameras as in a game, while the clip is played at normal speed and its pitches are detected live. The test starts, and stops, the recording. A labelled clip that keeps its name (Tke.mp4) also gets a score."
                  : "Detects the pitches of up to 10 minutes of the clip as fast as the phone can, missing nothing, and times each step. Use a clip that's also on the Mac.")
         }
     }

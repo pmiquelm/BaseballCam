@@ -28,6 +28,16 @@ enum PitchPose {
         return (out, CGRect(x: CGFloat(x) / CGFloat(W), y: CGFloat(y) / CGFloat(H), width: CGFloat(w) / CGFloat(W), height: CGFloat(h) / CGFloat(H)))
     }
 
+    /// Asks for the Neural Engine, in the app too: left to itself Vision may start on a slower part of the chip. Where there is none, Vision chooses.
+    static func request() -> VNDetectHumanBodyPoseRequest {
+        let r = VNDetectHumanBodyPoseRequest()
+        SpeedEngine.tie(r, to: "neural engine")
+        return r
+    }
+
+    /// A frame of one's own: the camera has few, and stops when they aren't given back at once.
+    static func copy(_ b: CVPixelBuffer) -> CVPixelBuffer { cut(b, CGRect(x: 0, y: 0, width: 1, height: 1))?.0 ?? b }
+
     /// What Vision needs to look at a region, and the region it really gets.
     static func handler(_ image: CIImage, _ region: CGRect, _ frame: CGSize, copy: Bool = true) -> (VNImageRequestHandler, CGRect)? {
         if copy, let b = image.pixelBuffer, let (part, r) = cut(b, region) { return (VNImageRequestHandler(cvPixelBuffer: part, orientation: .up, options: [:]), r) }

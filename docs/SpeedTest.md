@@ -20,6 +20,9 @@ where somebody keeps making deliveries is the mound. It still picks the wrong pe
 Every 5 seconds the tests that film note how much was done in time, the heat, the frames the cameras lost, the battery and what the app lowered
 because of the heat.
 
+Every result also has the detector's work minute by minute, with the heaviest minute and, while filming, the one where the least was done in time.
+The average says little about the first minutes, when it also looks for the pitcher.
+
 The detector needs about 10 seconds to see where the pitcher stands and 20 more to learn what is ordinary for him; it calls nothing before that,
 and learns again every minute for 10 minutes. A call comes about 2.3 seconds after the ball.
 
