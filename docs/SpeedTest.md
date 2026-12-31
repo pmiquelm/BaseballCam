@@ -3,9 +3,9 @@
 **Settings › Speed test** in the app runs the real live pitch detector, V4 Lite or V4 Full, on top of everything the app does in a game.
 One run gives both answers: which pitches it calls, and if the phone keeps up. The calls are only listed there; the stream doesn't show them.
 
-**Not there yet: the search for the pitcher.** The lab's V4 looks through the whole picture for him, which takes most of its time. This build
-uses the place where the app's own analysis sees him, so results say "without the pitcher search": don't set its speed or its calls
-beside V4's scores on the results page. Where the analysis takes somebody else for the pitcher, it finds nothing useful.
+It looks for the pitcher too (`PitcherSearch.swift`): people stand in a few places, the likeliest are watched at 5 looks a second, and the one
+where somebody keeps making deliveries is the mound. It still picks the wrong person on some cameras for the first minutes; the scores are in
+[PitchDetectorLog.md](PitchDetectorLog.md#live).
 
 ## On the phone
 
@@ -39,7 +39,10 @@ It is the same code. `--live` plays the clip at normal speed into the code used 
 
 | File in `BaseballCam/Shared` | What | In the lab |
 |---|---|---|
-| `PitchGame.swift` | reads the pictures and sound, says where the pitcher is (`PitcherFinder`: time in, region out) | `PitchScan.swift`, `mound.py` |
+| `PitchGame.swift` | reads the pictures and sound, says where the pitcher is | `PitchScan.swift` |
+| `PitcherSearch.swift` | finds the pitcher | `mound.py` |
+| `PitchNet.swift` | the video model (lab only so far) | – |
+| `PitchReadings.swift` | saved readings, so that a clip needn't be read twice (lab only) | – |
 | `PitchVision.swift` | crops, ball candidates, bodies, camera movement | shared with `PitchScan.swift` |
 | `PitchMicrophone.swift` | sound to 16 kHz and its loudness | ffmpeg, `pitches.py` |
 | `PitchSignals.swift` | the pitcher's track, the plate, ball paths, sharp sounds | `signals.py`, `ideas.py` |
@@ -48,6 +51,7 @@ It is the same code. `--live` plays the clip at normal speed into the code used 
 
 `directorlab calls` runs the last four on readings that `live.py` saved: they make the same calls as the Python. Known differences:
 
-- The lab reads a new place back from the start of the recording; here it is read from the moment it is chosen, and what was learned starts again.
+- `live.py` reads a new place back from the start of the recording; here a place knows only what was read there since it was first followed, says
+  nothing until that is 10 s, and learns from it at once.
 - The lab reads bodies 30 times a second for V4 Lite and uses every third; the app reads 10.
 - After 10 minutes it stops learning, as the lab does; the clips are that long.
