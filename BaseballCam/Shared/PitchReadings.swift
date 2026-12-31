@@ -124,6 +124,7 @@ struct PitchSeen {
     var people: [(box: CGRect, role: Character?)] = []
     var umpire = false, batter = false, catcher = false
 
+    init() {}
     init(_ f: FrameFeatures) {
         people = (f.personBoxes ?? []).map { (CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h), $0.role?.first) }
         umpire = f.scene?.umpire ?? false; batter = f.scene?.batterAtPlate ?? false; catcher = f.scene?.catcher ?? false

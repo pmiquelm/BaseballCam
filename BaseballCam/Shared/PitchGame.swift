@@ -286,10 +286,14 @@ final class PitchGame {
 
     /// A place that was read, and what was read there.
     private struct Used {
-        let sight: PitchSight, view: PitchView
+        let sight: PitchSight
+        var view: PitchView?             // while it's still read
         var frames: [PitchFrame] = [], bodies: [PitchFrame] = [], watch: PitchWatch?, told = 0
     }
     static let after = 3.0               // s: how long the last place is still read after a change
+    /// s: what was read longer ago is forgotten. A place is learned for 10 minutes, so more is never used there.
+    static let memory = 660.0
+    private var forgotten = 0.0
 
     init(version: PitchVersion, models: PitchModels, size: CGSize, clock: SpeedClock, told: PitchRegion? = nil) {
         self.version = version; self.models = models; self.size = size; self.clock = clock; self.told = told
@@ -394,8 +398,8 @@ final class PitchGame {
         f.sort { $0.f.t < $1.f.t }
         b.sort { $0.f.t < $1.f.t }
         l.sort { $0.f.t < $1.f.t }
-        for x in f { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view.add(x.f); used[i].frames.append(x.f) } }
-        for x in b { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view.add(bodies: x.f); used[i].bodies.append(x.f) } }
+        for x in f { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(x.f); used[i].frames.append(x.f) } }
+        for x in b { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(bodies: x.f); used[i].bodies.append(x.f) } }
         if net != nil {
             let p = locked { () -> [(sight: Int, t: Double, p: [[UInt8]])] in
                 defer { pictures.removeAll { $0.t <= now } }
@@ -438,8 +442,19 @@ final class PitchGame {
             locked { searched = new }
             if let r = told ?? r, regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
         }
+        if now >= forgotten + 30 { forgotten = now; forget(before: now - Self.memory, now) }
         clock.add(.deciding, SpeedMachine.now - from - spent)
         return calls
+    }
+
+    private func forget(before old: Double, _ now: Double) {
+        for i in used.indices {
+            used[i].frames.removeFirst(PitchMath.place(old, in: used[i].frames) { $0.t })
+            used[i].bodies.removeFirst(PitchMath.place(old, in: used[i].bodies) { $0.t })
+            // The lessons still in use hold on to theirs.
+            if i + 1 < used.count, now > used[i + 1].sight.from + Self.after + PitchDetector.rule.wait + 5 { used[i].view = nil }
+        }
+        search.forget(before: old)
     }
 
     /// Starts reading another part of the picture. Of the time before, the detector gets what was read at the same place, or
@@ -451,8 +466,9 @@ final class PitchGame {
         current = s
         lock.unlock()
         let keep = PitchDetector.rule.history
-        let same = keep ? used.filter { $0.sight.region.place.alike(r.place) } : [], before = keep ? search.history(of: r.place) : nil
-        let zero = min(s.from, same.map(\.sight.from).min() ?? s.from, before?.since ?? s.from)
+        let same = keep ? used.filter { $0.sight.region.place.alike(r.place) && !($0.frames.isEmpty && $0.bodies.isEmpty) } : []
+        let before = keep ? search.history(of: r.place) : nil
+        let zero = max(now - Self.memory, min(s.from, same.map(\.sight.from).min() ?? s.from, before?.since ?? s.from))
         let v = PitchView(version: version, mound: r.mound, height: r.height, size: size, fps: s.fps, zero: zero)
         // In order of time: a place's own readings go before what following it gave, elsewhere only the plate counts.
         var rows: [(t: Double, body: Bool, followed: Bool, f: PitchFrame)] = []
@@ -460,7 +476,7 @@ final class PitchGame {
         for f in before?.frames ?? [] {
             var f = f
             f.t += before!.since
-            if !own.contains(where: { $0.0 <= f.t && f.t <= $0.1 }) { rows.append((f.t, true, true, f)) }
+            if f.t >= zero, !own.contains(where: { $0.0 <= f.t && f.t <= $0.1 }) { rows.append((f.t, true, true, f)) }
         }
         for u in used {
             let mine = u.sight.region.place.alike(r.place)

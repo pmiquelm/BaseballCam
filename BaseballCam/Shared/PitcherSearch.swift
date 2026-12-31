@@ -32,6 +32,8 @@ struct PitcherSearch {
     static var settle = 1
     /// ... not before this second, and only when it looks so much better than any other.
     static var least = 0.0, margin = 0.0
+    /// By now it has seen enough: a game goes on for hours, and all of it would have to be remembered.
+    static let longest = 660.0
 
     /// A place being followed, and what was read there. Readings are timed from `since`.
     struct Followed {
@@ -65,7 +67,7 @@ struct PitcherSearch {
     /// Everybody the app's own analysis saw at t, with the role it gives them ("P", "C", "B", "U" or other).
     mutating func add(analysis people: [(box: CGRect, role: Character?)], at t: Double, shift: (x: Double, y: Double)) {
         let all = people.map { ($0.box.offsetBy(dx: -shift.x, dy: -shift.y), $0.role) }
-        if t - analysedAt >= 3 {
+        if !settled, t - analysedAt >= 3 {
             analysedAt = t
             analysed += all.map { Seen(t: t, place: Self.place($0.0), role: $0.1) }
         }
@@ -75,6 +77,7 @@ struct PitcherSearch {
 
     /// Everybody found in a look at the whole picture, every 3 s. Not needed, but it sees people the analysis leaves out.
     mutating func add(people: [CGRect], at t: Double, shift: (x: Double, y: Double)) {
+        guard !settled else { return }
         own += people.map { Seen(t: t, place: Self.place($0.offsetBy(dx: -shift.x, dy: -shift.y)), role: nil) }
     }
 
@@ -88,12 +91,23 @@ struct PitcherSearch {
     }
 
     /// When a sound was heard that could be a ball in a mitt.
-    mutating func add(sound t: Double) { sounds.append(t) }
+    mutating func add(sound t: Double) { if !settled { sounds.append(t) } }
 
     /// When the video model saw a pitch.
-    mutating func add(seen t: Double) { seen.append(t) }
+    mutating func add(seen t: Double) { if !settled { seen.append(t) } }
 
     private static func place(_ b: CGRect) -> PitchPlace { PitchPlace(x: Double(b.midX), feet: Double(b.maxY), height: Double(b.height)) }
+
+    /// Once it has made up its mind, only what was read at the places is of use, and only for so long.
+    mutating func forget(before t: Double) {
+        guard settled else { return }
+        own = []; analysed = []; sounds = []; seen = []
+        for (r, b) in boxes where b.count > 6000 { boxes[r] = Array(b.suffix(4000)) }      // who usually stands where still moves the plate's box
+        for i in following.indices {
+            following[i].track = PitcherTrack(smooth: false)
+            following[i].frames.removeFirst(PitchMath.place(t - following[i].since, in: following[i].frames) { $0.t })
+        }
+    }
 
     // MARK: looking
 
@@ -126,7 +140,7 @@ struct PitcherSearch {
         guard let p = chosen else { return region }
         if !early, !settled {
             wins = now.map { p.alike($0) } ?? false ? wins + 1 : 0
-            settled = wins >= Self.settle && t >= Self.least && lead >= Self.margin
+            settled = (wins >= Self.settle && t >= Self.least && lead >= Self.margin) || t >= Self.longest
         }
         var plates = ["C", "B", "U"].compactMap { usual[Character($0)] }
         if plates.isEmpty {

@@ -580,6 +580,50 @@ func run() async throws {
         try await TestVideo.write(to: url)
         print("Wrote \(url.path)")
 
+    case "memory-selftest":
+        // An invented game of two and a half hours, with the pitcher's place changing now and then.
+        let models = try PitchFiles.models(.full, clip: nil), size = CGSize(width: 1920, height: 1080)
+        let game = PitchGame(version: .full, models: models, size: size, clock: SpeedClock())
+        var seed: UInt64 = 7, half = 0.0, end = 0.0
+        func any() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(UInt64(1) << 31) }
+        let hours = 2.5, homes = [(0.5, 0.4), (0.3, 0.45)]
+        for i in 1...Int(hours * 36000) {
+            let t = Double(i) / 10, home = homes[Int(t / 1500) % 2]
+            autoreleasepool {
+                func body(_ x: Double, _ y: Double) -> [Double] { 
+                    var out: [Double] = []
+                    for k in 0..<15 {
+                        let down: Double = y - 0.1 + 0.007 * Double(k)
+                        out += [x + 0.01 * any(), down + 0.002 * any(), 0.8]
+                    }
+                    return out
+                }
+                func box(_ x: Double, _ y: Double, _ h: Double) -> CGRect { CGRect(x: x - 0.2 * h + 0.002 * any(), y: y - h, width: 0.4 * h, height: h) }
+                game.arrived(t, fps: 30)
+                for s in game.sights(at: t) {
+                    for k in 0..<3 {
+                        var f = PitchFrame()
+                        f.t = t - 0.066 + 0.033 * Double(k)
+                        f.mound = (any(), any(), any()); f.plate = (any(), any(), any())
+                        f.balls = (0..<6).map { _ in [any(), any(), 0.5, 40, 1, 0.5] }; f.quietBalls = f.balls
+                        if k == 2 { f.pitcher = body(home.0, home.1); f.bodies = [body(0.5, 0.8), body(0.45, 0.8)] }
+                        game.add(frame: f, from: s)
+                    }
+                }
+                if i % 2 == 0 { for p in game.places { var f = PitchFrame(); f.t = t; f.mound = (any(), any(), any()); f.pitcher = body(home.0, home.1); game.add(place: f, from: p) } }
+                var who = PitchSeen()
+                who.people = [(box(home.0, home.1, 0.12), "P"), (box(0.5, 0.8, 0.2), "C"), (box(0.45, 0.8, 0.22), "B"), (box(0.5, 0.85, 0.25), "U")]
+                who.umpire = true; who.batter = true; who.catcher = true
+                game.add(analysis: who, at: t)
+                game.add(sound: (0..<1600).map { _ in Float(any() - 0.5) * 0.02 }, rate: 16000, at: t - 0.1)
+                _ = game.advance(t)
+            }
+            if i % 9000 == 0 { print(String(format: "%3.0f minutes: %.0f MB, %d places read", t / 60, SpeedMachine.memoryMB, game.regions.count)) }
+            if t == 3600 { half = SpeedMachine.memoryMB }
+            end = SpeedMachine.memoryMB
+        }
+        if end > half + 20 { throw LabError(String(format: "it still grows: %.0f MB more after the first hour", end - half)) }
+        print("It stops growing.")
     case "sound-selftest":
         // Clicks at known times must reach the detector at those times, whenever the sound starts.
         var wrong = 0
