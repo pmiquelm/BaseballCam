@@ -184,7 +184,8 @@ def choose(name):
     os.makedirs(os.path.join(DIR, "found"), exist_ok=True)
     with open(os.path.join(DIR, "found", name + ".json"), "w") as f:
         json.dump(out, f, indent=1)
-    print("%-5s %s grade %5.2f, next %s, %s" % (name, best["place"], out["grade"], out["second"], ("as the analysis" if same else "NEW") + ("" if sure else ", UNSURE"))
+    print("%-5s %s grade %5.2f, next %s, %s%s" % (name, best["place"], out["grade"], out["second"],
+                                                  "as the analysis" if same else "NEW", "" if sure else ", UNSURE"))
     for e in every:
         print("      ", e)
 
