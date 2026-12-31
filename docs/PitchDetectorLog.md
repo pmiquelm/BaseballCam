@@ -47,4 +47,4 @@ Design fixed in 5b2a38e, then the held-out clips scored, once. Found + false wit
   pitcher delivering.
 - On the held-out clips the best mix is no better than `fused`, or `plate` alone added to it (80+7): differences of that size are chance.
   Its case rests on the tuning clips and the unmarked cameras.
-- Proposed default: `fine+ball2+plate`. Not switched: that's the owner's call.
+- `fine+ball2+plate` is the default since c945b2a (the owner's decision).
