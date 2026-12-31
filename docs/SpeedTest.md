@@ -1,6 +1,6 @@
 # Speed test: can the phone detect pitches live?
 
-**Settings › Speed test** in the app runs the real live pitch detector, V4 Lite or V4 Full, on top of everything the app does in a game.
+**Settings › Speed test** in the app runs the real live pitch detector, V4 Lite, V4 Full or V4 Lite + video, on top of everything the app does in a game.
 One run gives both answers: which pitches it calls, and if the phone keeps up. The calls are only listed there; the stream doesn't show them.
 
 It looks for the pitcher too (`PitcherSearch.swift`): people stand in a few places, the likeliest are watched at 5 looks a second, and the one
@@ -61,3 +61,11 @@ It is the same code. `--live` plays the clip at normal speed into the code used 
   nothing until that is 10 s, and learns from it at once.
 - The lab reads bodies 30 times a second for V4 Lite and uses every third; the app reads 10.
 - After 10 minutes it stops learning, as the lab does; the clips are that long.
+
+## The video model
+
+*V4 Lite + video* also cuts two small grey pictures (80×64 of the mound, 72×72 of the plate) 15 times a second and gives them to a small network that runs on the processor (`PitchNet.swift`). `Tools/Bench/video_model` holds its weights in half precision, 0.6 MB a set, 7 MB in all: `all.f16` learned from all ten marked clips, and one set for each marked clip learned without it. A marked clip that keeps its name gets its own set, so its score is fair; any other video gets `all.f16`. `mix.json` says how each set is weighed with the other signals.
+
+## In the lab
+
+`directorlab speedtest clip.mp4 --detector video --analysis <folder>` takes the app's own analysis from saved readings, which leaves the detector's work alone to be timed. The detector's people and body requests ask for the Neural Engine, in the app too; without that, the look for everybody ran up to 6 times slower in 5 of 8 starts. The auto director's requests do so only in the lab.
