@@ -22,6 +22,7 @@ enum PitchVersion: String, Codable, CaseIterable, Identifiable {
 /// One set of learned models (Tools/Bench/idea_models.json).
 struct PitchModels {
     var delivery: [PitchModel]          // one per order it was learned in
+    var mound: PitchModel               // a delivery as seen a few times a second, for PitcherSearch
     var windup: PitchModel
     var ball: PitchModel
     var flight: [Double]
@@ -44,6 +45,7 @@ struct PitchModels {
               let f = (set["ball:" + version.ball] as? [String: Any])?["flight"] as? [Double],
               let fused = set["fused:" + version.key] as? [String: [String: Any]] else { throw Bad() }
         delivery = try each.map(model)
+        mound = try model(set["delivery:scan"])
         windup = try model(set["windup:" + version.tracks])
         ball = try model(set["ball:" + version.ball])
         flight = f
@@ -240,6 +242,19 @@ struct PitcherTrack {
             }
         }
         return Channels(first: first, v: out)
+    }
+
+    /// The share of the time until some second that a body could be read.
+    func share(_ s: Scale, until: Double) -> Double {
+        let pts = points(s, from: -1)[4], n = min(Int(until * grid), Int(end * grid) + 1)
+        guard n > 0 else { return 0 }
+        var k = 0, there = 0
+        for i in 0..<n {
+            let t = Double(i) / grid
+            while k < pts.count && pts[k].t < t { k += 1 }
+            if k > 0, k < pts.count, pts[k].t - pts[k - 1].t <= 0.6 { there += 1 }
+        }
+        return Double(there) / Double(n)
     }
 
     // MARK: where he stands

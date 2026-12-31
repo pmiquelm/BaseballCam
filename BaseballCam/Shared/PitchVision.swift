@@ -29,6 +29,16 @@ enum PitchPose {
         }
         return results.map(joints)
     }
+
+    /// The body nearest the region's middle, as in PitchScan.
+    static func nearest(_ image: CIImage, region r: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [Double]? {
+        func far(_ j: [Double]) -> Double {
+            var x = 0.0, y = 0.0, n = 0.0
+            for i in 0..<15 where j[3 * i] >= 0 { x += j[3 * i]; y += j[3 * i + 1]; n += 1 }
+            return n == 0 ? 9 : hypot(x / n - Double(r.midX), y / n - Double(r.midY))
+        }
+        return bodies(image, region: r, frame: frame, request: request).min { far($0) < far($1) }
+    }
 }
 
 /// A region of the frame read as 8-bit grey, with the last three frames kept for differencing.
@@ -60,7 +70,42 @@ final class Gray {
         frames = []; still = []; noise = []
     }
 
+    /// Core Image waits for the graphics chip; off only to compare.
+    static var direct = true
+    private var xs: [Int32] = [], xw: [Int32] = []
+    /// The same picture taken straight from the frame's grey plane: each pixel the mix of the four around its middle.
+    private func readPlain(_ b: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let p = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        let W = CVPixelBufferGetWidthOfPlane(b, 0), H = CVPixelBufferGetHeightOfPlane(b, 0)
+        let x0 = Int(ciRect.minX), y0 = H - Int(ciRect.maxY), s = Double(scale)
+        var out = frames.count >= 3 ? frames.removeFirst() : [UInt8](repeating: 0, count: width * height)
+        if scale >= 1 {
+            out.withUnsafeMutableBufferPointer { o in for y in 0..<height { memcpy(o.baseAddress! + y * width, p + min(H - 1, y0 + y) * row + x0, min(width, W - x0)) } }
+        } else {
+            if xs.count != width {
+                xs = []; xw = []
+                for x in 0..<width { let u = max(0, (Double(x) + 0.5) / s - 0.5), i = Int(u); xs.append(Int32(i)); xw.append(Int32((u - Double(i)) * 128)) }
+            }
+            let last = min(Int(ciRect.width), W - x0) - 1
+            out.withUnsafeMutableBufferPointer { o in xs.withUnsafeBufferPointer { xs in xw.withUnsafeBufferPointer { xw in
+                // counted from the bottom, as the picture's own scaling was
+                for y in 0..<height {
+                    let v = min(max(0, Double(ciRect.height) - (Double(height - y) - 0.5) / s - 0.5), Double(ciRect.height) - 1), j = Int(v), wy = Int32((v - Double(j)) * 128)
+                    let a = p + min(H - 1, y0 + j) * row + x0, c = p + min(H - 1, y0 + min(j + 1, Int(ciRect.height) - 1)) * row + x0, q = o.baseAddress! + y * width
+                    for x in 0..<width {
+                        let i = min(Int(xs[x]), last), k = min(i + 1, last), w = xw[x]
+                        let t = Int32(a[i]) * (128 - w) + Int32(a[k]) * w, d = Int32(c[i]) * (128 - w) + Int32(c[k]) * w
+                        q[x] = UInt8(truncatingIfNeeded: (t * (128 - wy) + d * wy + 8192) >> 14)
+                    }
+                }
+            } } }
+        }
+        frames.append(out)
+    }
+
     func read(_ image: CIImage, _ ctx: CIContext) {
+        if Self.direct, let b = image.pixelBuffer, CVPixelBufferIsPlanar(b) { readPlain(b); return }
         var img = image.cropped(to: ciRect).transformed(by: CGAffineTransform(translationX: -ciRect.minX, y: -ciRect.minY))
         if scale < 1 { img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
         // render(toBitmap:) writes the top row first, so row 0 is already the top of the region.

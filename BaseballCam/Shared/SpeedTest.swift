@@ -12,7 +12,7 @@ import Vision
 
 /// One kind of work.
 enum SpeedStage: String, Codable, CaseIterable {
-    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, people, director
+    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, search, choosing, people, director
 
     var label: String {
         switch self {
@@ -26,6 +26,8 @@ enum SpeedStage: String, Codable, CaseIterable {
         case .camera: return "Has the camera moved"
         case .deciding: return "Deciding"
         case .learning: return "Learning from the game"
+        case .search: return "Reading a place while looking for the pitcher"
+        case .choosing: return "Choosing the pitcher's place"
         case .people: return "People search"
         case .sound: return "Sound (per second)"
         case .director: return "Auto director (already in the app)"
@@ -41,12 +43,13 @@ extension PitchVersion {
         case .pitcher: return poseRate
         case .plate: return 10
         case .camera: return 0.5
+        case .search: return PitcherSearch.looks
         default: return 0
         }
     }
 
     /// The results page's name, and what this build doesn't do yet.
-    var fullName: String { "\(rawValue), live, \(PitcherFinder.name)" }
+    var fullName: String { "\(rawValue), live, \(PitcherSearch.name)" }
 }
 
 /// The learned models and the marks of the labelled clips: in the app's bundle, or in the repo for the lab.
@@ -362,9 +365,9 @@ final class SpeedClock {
     }
 
     @discardableResult
-    func time<T>(_ stage: SpeedStage, engine: String? = nil, crop: String? = nil, _ body: () -> T) -> T {
+    func time<T>(_ stage: SpeedStage, engine: String? = nil, crop: String? = nil, _ body: () throws -> T) rethrows -> T {
         let from = SpeedMachine.now
-        let out = body()
+        let out = try body()
         add(stage, engine: engine, crop: crop, SpeedMachine.now - from)
         return out
     }
@@ -483,6 +486,7 @@ final class LivePitches {
     private let marks: PitchMarks?
     private let ballQueue = DispatchQueue(label: "baseballcam.pitches.ball", qos: .userInitiated)
     private let bodyQueue = DispatchQueue(label: "baseballcam.pitches.bodies", qos: .userInitiated)
+    private let placeQueue = DispatchQueue(label: "baseballcam.pitches.places", qos: .userInitiated)
     private let analysisQueue = DispatchQueue(label: "baseballcam.pitches.analysis", qos: .userInitiated)
     private let cameraQueue = DispatchQueue(label: "baseballcam.pitches.camera", qos: .utility)
     private let soundQueue = DispatchQueue(label: "baseballcam.pitches.sound", qos: .utility)
@@ -490,7 +494,7 @@ final class LivePitches {
 
     private let lock = NSLock()
     // Under the lock. The second of the frame each queue is busy with.
-    private var ballAt: Double?, bodyAt: Double?, analysisAt: Double?
+    private var ballAt: Double?, bodyAt: Double?, placeAt: Double?, analysisAt: Double?
     private var watching = false, deciding = false, stopped = false
     private var newest = 0.0, soundUntil = 0.0, start: Double?
     private var paces: [SpeedStage: SpeedPace] = [:]
@@ -531,7 +535,7 @@ final class LivePitches {
     }
 
     private func settle() {
-        for q in [ballQueue, bodyQueue, analysisQueue, cameraQueue, soundQueue, decideQueue] { q.sync {} }
+        for q in [ballQueue, bodyQueue, placeQueue, analysisQueue, cameraQueue, soundQueue, decideQueue] { q.sync {} }
         guard let game else { return }
         lock.lock(); let t = newest; lock.unlock()
         decideQueue.sync { self.take(game.advance(t, last: true), game) }
@@ -566,36 +570,44 @@ final class LivePitches {
         if game?.size != size { game = PitchGame(version: detector, models: models, size: size, clock: clock, told: told) } // the first frame, or the heat lowered the resolution
         guard let game else { return }
         game.arrived(t, fps: fps)
-        let see = game.sight, clock = self.clock
+        let see = game.sights(at: t), places = game.places, shift = game.shift, clock = self.clock
 
         lock.lock()
         newest = t
         func take(_ stage: SpeedStage, free: Bool) -> Bool {
             paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: free)
         }
-        let ball = see != nil && take(.crops, free: ballAt == nil)
-        let pitcher = see != nil && take(.pitcher, free: bodyAt == nil), plate = see != nil && take(.plate, free: bodyAt == nil)
+        let ball = !see.isEmpty && take(.crops, free: ballAt == nil), search = !places.isEmpty && take(.search, free: placeAt == nil)
+        let pitcher = !see.isEmpty && take(.pitcher, free: bodyAt == nil), plate = !see.isEmpty && take(.plate, free: bodyAt == nil)
         let look = take(.camera, free: !watching)
         if ball { ballAt = t }
         if pitcher || plate { bodyAt = t }
         if look { watching = true }
+        let follow = !places.isEmpty && placeAt == nil
+        if follow { placeAt = t }
         let analyse = analyses && analysisAt == nil && (analysedAt < 0 || t - analysedAt >= 0.095)       // 10 a second, like the app
         if analyse { analysisAt = t; analysedAt = t }
         lock.unlock()
 
-        if let (sight, shift) = see {
+        if follow {
+            placeQueue.async {
+                autoreleasepool { for p in places { game.add(place: p.read(LivePitches.image(buffer, orientation), t, body: search, shift: shift, clock), from: p) } }
+                self.lock.lock(); self.placeAt = nil; self.lock.unlock()
+            }
+        }
+        if !see.isEmpty {
             if ball {
                 ballQueue.async {
-                    autoreleasepool { game.add(frame: sight.crops(LivePitches.image(buffer, orientation), t, shift: shift, clock), from: sight) }
+                    autoreleasepool { for sight in see { game.add(frame: sight.crops(LivePitches.image(buffer, orientation), t, shift: shift, clock), from: sight) } }
                     self.lock.lock(); self.ballAt = nil; self.lock.unlock()
                 }
             } else {
-                game.missed(t, from: sight)
+                for sight in see { game.missed(t, from: sight) }
             }
             if pitcher || plate {
                 bodyQueue.async {
                     autoreleasepool {
-                        game.add(bodies: sight.bodies(LivePitches.image(buffer, orientation), t, pitcher: pitcher, plate: plate, shift: shift, clock), from: sight)
+                        for sight in see { game.add(bodies: sight.bodies(LivePitches.image(buffer, orientation), t, pitcher: pitcher, plate: plate, shift: shift, clock), from: sight) }
                     }
                     self.lock.lock()
                     self.bodyAt = nil
@@ -634,7 +646,7 @@ final class LivePitches {
             // What every queue is done with. Sound that stops coming isn't waited for.
             self.lock.lock()
             var t = self.newest
-            for busy in [self.ballAt, self.bodyAt, self.analysisAt] { if let busy { t = min(t, busy - 0.001) } }
+            for busy in [self.ballAt, self.bodyAt, self.placeAt, self.analysisAt] { if let busy { t = min(t, busy - 0.001) } }
             if self.soundUntil > 0 { t = min(t, max(self.soundUntil, self.newest - 1)) }
             self.lock.unlock()
             self.take(game.advance(t), game)
@@ -785,6 +797,11 @@ final class ClipSpeedTest {
     var decorate: ((inout SpeedResult.Sample) -> Void)?
     /// Where the pitcher is, for tests of the lab tool.
     var told: PitchRegion?
+    /// The lab keeps what was read and tries other rules on it.
+    var readings: PitchReadings?
+    /// The video model, and what it said.
+    var net: PitchNet?
+    private(set) var curves: [(from: Double, to: Double, v: [Float])] = []
 
     init(url: URL, detector: PitchVersion, seconds: Double = 600) {
         self.url = url
@@ -809,18 +826,29 @@ final class ClipSpeedTest {
         var sampler = Sampler(began: began)
         result.samples.append(sampler.sample(decorate))
 
-        progress(0, "Timing the chip")
+        if readings == nil { progress(0, "Timing the chip") }
         let some = try Reader(asset, track, transform, start: seconds > 40 ? seconds / 4 : 0, length: min(10, seconds))
         result.video = SpeedResult.Video(name: url.lastPathComponent, width: Int(some.size.width), height: Int(some.size.height), fps: fps, seconds: seconds)
-        result.steps = try chip(some, fps: fps) { progress(0.1 * $0, "Timing the chip") }
+        if readings == nil { result.steps = try chip(some, fps: fps) { progress(0.1 * $0, "Timing the chip") } }
         result.samples.append(sampler.sample(decorate))
 
         let what = "Running \(detector.rawValue)"
         progress(0.1, what)
         let marks = PitchFiles.marks(for: url.lastPathComponent)
         let models = try PitchFiles.models(detector, clip: marks?.clip)
-        let whole = try Reader(asset, track, transform, start: 0, length: seconds), sound = audio.flatMap { ClipSound(asset, $0) }
-        try detect(whole, sound, models, fps: fps, seconds: seconds, result: &result, sampler: &sampler) { progress(0.1 + 0.9 * $0, what) }
+        var times = readings?.times(), short: String?
+        while true {
+            let whole = try Reader(asset, track, transform, start: 0, length: seconds), sound = audio.flatMap { ClipSound(asset, $0) }
+            if let times { whole.only(times.filter { $0 < seconds }) }
+            readings?.blind = times != nil
+            readings?.rewind(dropping: short)
+            do {
+                try detect(whole, sound, models, fps: fps, seconds: seconds, result: &result, sampler: &sampler) { progress(0.1 + 0.9 * $0, what) }
+                try readings?.save()
+                if times == nil { try readings?.save(times: whole.given) }
+                break
+            } catch let e as PitchReadings.Missing { times = nil; short = e.key }       // once more, from the video
+        }
         result.score = marks?.score(result.calls, until: result.video?.seconds ?? 0)
         result.samples.append(sampler.sample(decorate))
         result.finished = true
@@ -837,7 +865,7 @@ final class ClipSpeedTest {
             guard let frame = frames.next() else { return false }
             n += 1
             guard n % every == 0 else { return true }
-            for p in probes where p.engine != "cpu" || n % (every * 5) == 0 { p.run(frame.image, clock) }
+            for p in probes where p.engine != "cpu" || n % (every * 5) == 0 { p.run(try frame.image(), clock) }
             progress(min(1, Double(n) / Double(total)))
             return true
         }) {}
@@ -849,26 +877,53 @@ final class ClipSpeedTest {
                         sampler: inout Sampler, progress: (Double) -> Void) throws {
         let clock = SpeedClock(), detector = self.detector, analyzer = LivePitches.newAnalyzer(), turnCtx = CIContext(options: [.cacheIntermediates: false])
         let game = PitchGame(version: detector, models: models, size: frames.size, clock: clock, told: told)
+        game.net = net
         var paces: [SpeedStage: SpeedPace] = [:], calls: [PitchCall] = []
         var analysedAt = -1.0, decidedAt = -1.0, lastSample = SpeedMachine.now, sampledAt = 0.0, t = 0.0, heard = 0.0
         let from = SpeedMachine.now
+        func numbers(_ key: String, _ t: Double, _ make: () throws -> [Double]) throws -> [Double] { try readings?.numbers(key, t, make) ?? make() }
+        func kept(_ kind: String, _ place: String, _ from: Double, _ t: Double, _ make: () throws -> PitchFrame) throws -> PitchFrame {
+            try readings?.frame(kind, place, from, t, make) ?? make()
+        }
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
             t = frame.t
             game.arrived(t, fps: fps)
             func due(_ stage: SpeedStage) -> Bool { paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: true) }
-            if let (sight, shift) = game.sight {
-                if due(.crops) { game.add(frame: sight.crops(frame.image, t, shift: shift, clock), from: sight) }
-                let pitcher = due(.pitcher), plate = due(.plate)
-                if pitcher || plate { game.add(bodies: sight.bodies(frame.image, t, pitcher: pitcher, plate: plate, shift: shift, clock), from: sight) }
+            let shift = game.shift, ball = due(.crops), pitcher = due(.pitcher), plate = due(.plate), body = due(.search)
+            for sight in game.sights(at: t) {
+                if ball { game.add(frame: try kept(readings != nil ? "sight2" : "sight", sight.region.name, sight.from, t) { sight.crops(try frame.image(), t, shift: shift, clock) }, from: sight) }
+                if pitcher || plate {
+                    game.add(bodies: try kept("bodies\(Int(detector.poseRate))", sight.region.name, sight.from, t) {
+                        sight.bodies(try frame.image(), t, pitcher: pitcher, plate: plate, shift: shift, clock)
+                    }, from: sight)
+                }
             }
-            if due(.camera) { game.look(frame.image) }
+            if net != nil {
+                // The step's frame is the first one near its time, as in training.
+                for sight in game.sights(at: t) where t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps {
+                    let v = try numbers("watch-\(sight.region.name)-\(String(format: "%.2f", sight.from))", t) {
+                        PitchReadings.packed(try clock.time(.search) { sight.watch.read(try frame.image(), shift: shift) })
+                    }
+                    let p = PitchReadings.unpacked(v)
+                    while t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps { sight.watched += 1; game.add(pictures: p, at: t, from: sight) }
+                }
+            }
+            for p in game.places {
+                game.add(place: try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: body, shift: shift, clock) }, from: p)
+            }
+            if due(.camera) {
+                let s = try numbers("camera", t) { game.look(try frame.image()); return [game.shift.x, game.shift.y] }
+                game.move((s[0], s[1]))
+            }
             if t - analysedAt >= 0.095 { // 10 a second, like the app
                 analysedAt = t
-                if let upright = LivePitches.upright(frame.buffer, frames.orientation, turnCtx) {
-                    game.add(analysis: clock.time(.director) { analyzer.analyzeWideFrame(upright, time: t) }, at: t)
+                let seen = try numbers("analysis", t) {
+                    guard let upright = LivePitches.upright(try frame.buffer(), frames.orientation, turnCtx) else { return [0, 0, 0] }
+                    return PitchSeen(clock.time(.director) { analyzer.analyzeWideFrame(upright, time: t) }).numbers
                 }
+                game.add(analysis: PitchSeen(numbers: seen), at: t)
             }
             while heard <= t, let s = sound?.next() {
                 game.add(sound: s.mono, rate: s.rate, at: s.t)
@@ -891,6 +946,7 @@ final class ClipSpeedTest {
         result.video?.seconds = min(seconds, max(t, 0.001))
         result.mix = clock.steps()
         result.calls = calls.map { SpeedResult.Call(t: $0.t, late: $0.said - $0.t, score: $0.score, why: $0.why) }
+        curves = game.curves
         result.pitcher = game.regions.map { [$0.t, $0.region.x, $0.region.feet, $0.region.height] }
     }
 
@@ -938,10 +994,25 @@ final class ClipSpeedTest {
             size = orientation == .left || orientation == .right ? CGSize(width: natural.height, height: natural.width) : natural
         }
 
-        func next() -> (t: Double, buffer: CVPixelBuffer, image: CIImage)? {
+        /// Frames without pictures, for a run on saved readings.
+        private var times: ArraySlice<Double>?
+        private(set) var given: [Double] = []
+        func only(_ t: [Double]) { times = t[...] }
+
+        struct Frame {
+            let t: Double, orientation: CGImagePropertyOrientation
+            fileprivate let picture: CVPixelBuffer?
+            func buffer() throws -> CVPixelBuffer { if let picture { return picture }; throw PitchReadings.Missing(key: nil) }
+            func image() throws -> CIImage { LivePitches.image(try buffer(), orientation) }
+        }
+
+        func next() -> Frame? {
+            if let t = times?.popFirst() { return Frame(t: t, orientation: orientation, picture: nil) }
+            if times != nil { return nil }
             while let sample = output.copyNextSampleBuffer() {
                 guard let buffer = sample.imageBuffer else { continue }
-                return (sample.presentationTimeStamp.seconds, buffer, LivePitches.image(buffer, orientation))
+                given.append(sample.presentationTimeStamp.seconds)
+                return Frame(t: given.last!, orientation: orientation, picture: buffer)
             }
             return nil
         }
@@ -1019,7 +1090,7 @@ final class ClipPlayer {
                 if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
                 if wait < -0.5 { began -= wait } // too slow to play it: go on from here instead of racing to catch up
                 advance(to: t, late: wait < -0.5 ? -wait : 0)
-                autoreleasepool { pitches.submit(frame.buffer, time: frame.t, orientation: reader.orientation, fromCamera: false) }
+                autoreleasepool { if let b = try? frame.buffer() { pitches.submit(b, time: frame.t, orientation: reader.orientation, fromCamera: false) } }
                 while heard <= frame.t, let s = sound?.next() {
                     pitches.submit(sound: s.mono, rate: s.rate, at: s.t)
                     heard = s.t + Double(s.mono.count) / s.rate

@@ -45,6 +45,8 @@ USAGE
       V4 Lite or V4 Full, and times it. On a labelled clip it also gives the score. Run it from the repo.
       --live plays the video at normal speed and counts what's done in time, like the test while filming.
       --pitcher x,feet,height  says where the pitcher is instead of asking the analysis (fractions of the frame)
+      --readings <folder>  keeps what was read from the picture there and uses it the next time, to try other rules in
+          seconds: the calls are the same, the times mean nothing
       See docs/SpeedTest.md.
 
   directorlab calls <folder> [--detector lite|full] [--clip <name>]
@@ -113,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--rule", "--net", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -595,14 +597,42 @@ func run() async throws {
             let bar = progressBar("Speed test")
             let test = ClipSpeedTest(url: url, detector: detector, seconds: seconds)
             test.told = told
+            for r in (args.options["--rule"] ?? "").split(separator: ",") {
+                let v = Double(r.split(separator: "=").last ?? "") ?? 0
+                switch r.split(separator: "=")[0] {
+                case "wait": PitchDetector.rule.wait = v
+                case "drop": PitchDetector.rule.history = false
+                case "slowgrey": Gray.direct = false
+                case "again": PitchDetector.rule.again = true
+                case "old": PitchDetector.rule.old = true
+                case "settle": PitcherSearch.settle = Int(v)
+                default: throw LabError("--rule: wait=<s>, drop, again, old, settle=<times>")
+                }
+            }
+            if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
+            if args.options["--net"] != nil, let out = args.options["--out"] {
+                let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
+                try JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: out + ".net"))
+            }
         }
         print(result.summary)
         if let out = args.options["--out"] {
             try result.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
             print("Wrote \(out)")
         }
+
+    case "netcheck":      // netcheck <folder with mound.raw, plate.raw> --models <weights> --out <curve.f32>
+        guard let input = args.input, let w = args.options["--models"], let out = args.options["--out"],
+              let net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: w))) else { throw LabError("netcheck <crops> --models <weights> --out <file>") }
+        let raw = try ["mound", "plate"].map { [UInt8](try Data(contentsOf: URL(fileURLWithPath: input).appendingPathComponent($0 + ".raw"))) }
+        let sizes = net.streams.map { $0.w * $0.h }, watch = PitchWatch(net), from = SpeedMachine.now
+        let n = zip(raw, sizes).map { $0.count / $1 }.min()!
+        for k in 0..<n { watch.add(zip(raw, sizes).map { Array($0[k * $1..<(k + 1) * $1]) }) }
+        print("\(n) steps, \((SpeedMachine.now - from) / Double(n) * 1000) ms each")
+        try watch.curve.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: URL(fileURLWithPath: out))
 
     case "calls":
         guard let input = args.input else { throw LabError("calls needs a clip's folder") }

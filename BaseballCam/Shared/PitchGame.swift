@@ -21,10 +21,19 @@ struct PitchRegion {
         let u = plates.dropFirst().reduce(plates[0]) { $0.union($1) }
         let left = Double(u.minX), top = Double(u.minY), right = Double(u.maxX), bottom = Double(u.maxY)
         let w = right - left, tall = bottom - top, head = feet - h
-        mound = inside(x - 0.9 * h, head - 0.35 * h, x + 0.9 * h, head + 1.25 * h)
+        mound = Self.mound(x: x, feet: feet, height: h)
         plate = inside(left - 0.2 * w, top - 0.15 * tall, right + 0.2 * w, bottom + 0.15 * tall)
         corridor = inside(min(x - 0.22 * h, left) - 0.5 * h, head - 0.3 * h, max(x + 0.22 * h, right) + 0.5 * h, top + 0.75 * tall)
     }
+
+    static func mound(x: Double, feet: Double, height h: Double) -> CGRect {
+        let l = max(0, x - 0.9 * h), t = max(0, feet - 1.35 * h), r = min(1, x + 0.9 * h), u = min(1, feet + 0.25 * h)
+        return CGRect(x: PitchMath.round(l, 4), y: PitchMath.round(t, 4), width: PitchMath.round(r - l, 4), height: PitchMath.round(u - t, 4))
+    }
+
+    /// Names it in saved readings.
+    var name: String { [mound, plate, corridor].flatMap { [$0.minX, $0.minY, $0.width, $0.height] }.map { String(Int(($0 * 10000).rounded())) }.joined(separator: "_") }
+    var place: PitchPlace { PitchPlace(x: x, feet: feet, height: height) }
 
     /// Near enough that starting again isn't worth it.
     func isLike(_ o: PitchRegion) -> Bool {
@@ -35,38 +44,63 @@ struct PitchRegion {
     }
 }
 
-/// Says where the pitcher stands: time in, region out. This one asks the app's own analysis, as the lab does in a clip's first
-/// 20 seconds. The lab then searches the picture for him, which this doesn't do yet.
-struct PitcherFinder {
-    static let name = "without the pitcher search"
-    /// Told where he is instead of looking (for tests of the lab tool).
-    var told: PitchRegion?
-    private var boxes: [String: [CGRect]] = [:], seen = 0
+/// Reads one place where the pitcher may be standing, for PitcherSearch: the motion in every frame, the body now and then.
+final class PlaceSight {
+    let index: Int, place: PitchPlace, from: Double
+    private let size: CGSize, home: CGRect, grey: Gray, request = VNDetectHumanBodyPoseRequest()
+    private let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    private var turned = (x: 0.0, y: 0.0)
 
-    /// When to look again.
-    static func next(after t: Double) -> Double { t < 10 ? 10 : t < 20 ? 20 : (t / 30).rounded(.down) * 30 + 30 }
-
-    mutating func add(_ people: [PersonBox], shift: (x: Double, y: Double)) {
-        defer { seen += 1 }
-        guard seen % 3 == 0 else { return }
-        for p in people {
-            guard let r = p.role, "PCBU".contains(r) else { continue }
-            boxes[r, default: []].append(CGRect(x: p.x - shift.x, y: p.y - shift.y, width: p.w, height: p.h))
-        }
+    init(index: Int, place p: PitchPlace, from: Double, size: CGSize) {
+        self.index = index; self.from = from; place = p; self.size = size
+        home = PitchRegion.mound(x: p.x, feet: p.feet, height: p.height)
+        grey = Gray(region: home, frame: size, maxWidth: 96)
     }
 
-    func region() -> PitchRegion? {
-        if let told { return told }
-        func usual(_ r: String) -> CGRect? {
-            guard let b = boxes[r], b.count >= 10 else { return nil }
-            func m(_ k: (CGRect) -> CGFloat) -> Double { PitchMath.median(b.map { Double(k($0)) }) }
-            return CGRect(x: m { $0.origin.x }, y: m { $0.origin.y }, width: m { $0.size.width }, height: m { $0.size.height })
+    func read(_ image: CIImage, _ t: Double, body: Bool, shift: (x: Double, y: Double), _ clock: SpeedClock) -> PitchFrame {
+        var f = PitchFrame()
+        f.t = t
+        f.shift = (PitchSight.r3(shift.x), PitchSight.r3(shift.y))
+        if shift != turned { turned = shift; grey.shift(shift.x, shift.y, frame: size) }
+        clock.time(.search) {
+            grey.read(image, ctx)
+            if let m = grey.motion() { f.mound = (PitchSight.r3(m[0]), PitchSight.r3(m[3]), PitchSight.r3(m[4])) }
+            if body { f.pitcher = PitchPose.nearest(image, region: grey.region, frame: size, request: request).map { $0.map(PitchSight.r3) } }
         }
-        guard let p = usual("P") else { return nil }
-        let x = Double(p.midX), feet = Double(p.maxY), h = Double(p.height)
-        var plates = ["C", "B", "U"].compactMap(usual)
-        if plates.isEmpty { plates = [CGRect(x: x - 1.5 * h, y: feet - 0.2 * h, width: 3 * h, height: 2 * h)] }
-        return PitchRegion(x: x, feet: feet, height: h, plates: plates)
+        return f
+    }
+}
+
+/// The mound and the plate as the small grey pictures PitchNet learned from (the lab's Crops.swift).
+final class WatchSight {
+    private let boxes: [(box: CGRect, w: Int, h: Int)], size: CGSize
+    private let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
+    init(region r: PitchRegion, size: CGSize) {
+        self.size = size
+        let W = Double(size.width), H = Double(size.height), tall = r.height * H
+        let side = max(Double(r.plate.width) * W, Double(r.plate.height) * H)
+        boxes = [(CGRect(x: r.x * W - 1.1 * tall, y: r.feet * H - 1.45 * tall, width: 2.2 * tall, height: 1.76 * tall), 80, 64),
+                 (CGRect(x: Double(r.plate.midX) * W - side / 2, y: Double(r.plate.midY) * H - side / 2, width: side, height: side), 72, 72)]
+    }
+
+    func read(_ image: CIImage, shift: (x: Double, y: Double)) -> [[UInt8]] {
+        boxes.map { b, w, h in
+            let s = Double(w) / Double(b.width), W = Double(size.width), H = Double(size.height)
+            let x = Double(b.minX) + shift.x * W, y = H - (Double(b.minY) + shift.y * H) - Double(b.height)
+            let img = image.clampedToExtent()
+                .cropped(to: CGRect(x: x - 8 / s, y: y - 8 / s, width: Double(b.width) + 16 / s, height: Double(b.height) + 16 / s))
+                .applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": s, "inputAspectRatio": 1.0])
+                .transformed(by: CGAffineTransform(translationX: -x * s, y: -y * s))
+            let row = (w + 15) / 16 * 16
+            var buf = [UInt8](repeating: 0, count: row * h), out: [UInt8] = []
+            buf.withUnsafeMutableBytes {
+                ctx.render(img, toBitmap: $0.baseAddress!, rowBytes: row, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: nil)
+            }
+            out.reserveCapacity(w * h)
+            for q in 0..<h { out += buf[(q * row)..<(q * row + w)] }
+            return out
+        }
     }
 }
 
@@ -78,6 +112,9 @@ final class PitchSight {
     private let ballMin: Int, ballMax: Int
     private var turned = (x: 0.0, y: 0.0)
     private let request = VNDetectHumanBodyPoseRequest()
+    private(set) lazy var watch = WatchSight(region: region, size: size)
+    /// Pictures given to PitchNet so far. Of whoever reads them.
+    var watched = 0
 
     /// from: the game's second it is used from.
     init(id: Int, from: Double, region: PitchRegion, size: CGSize, version: PitchVersion, fps: Double) {
@@ -91,12 +128,15 @@ final class PitchSight {
         ballMin = max(2, Int(0.5 * .pi / 4 * pow(px / 25, 2)))
     }
 
-    private static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+    /// Also what this version doesn't use, for the lab to keep.
+    static var everything = false
+
+    static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
 
     /// Every frame: the motion and the ball candidates.
     func crops(_ image: CIImage, _ t: Double, shift: (x: Double, y: Double), _ clock: SpeedClock) -> PitchFrame {
         var f = PitchFrame()
-        f.t = t - from
+        f.t = t
         f.shift = (Self.r3(shift.x), Self.r3(shift.y))
         if shift != turned {
             turned = shift
@@ -112,7 +152,7 @@ final class PitchSight {
             f.balls = blobs.map { $0.map(Self.r3) }
             f.global = global
         }
-        if version.quietBall {
+        if version.quietBall || Self.everything {
             clock.time(.ballNoise) { f.quietBalls = corridor.quietBlobs(fps: fps, minArea: ballMin, maxArea: ballMax).map { $0.map(Self.r3) } }
         }
         return f
@@ -121,21 +161,14 @@ final class PitchSight {
     /// The bodies wanted in this frame.
     func bodies(_ image: CIImage, _ t: Double, pitcher: Bool, plate: Bool, shift: (x: Double, y: Double), _ clock: SpeedClock) -> PitchFrame {
         var f = PitchFrame()
-        f.t = t - from
+        f.t = t
         f.shift = (Self.r3(shift.x), Self.r3(shift.y))
         func moved(_ r: CGRect) -> CGRect {
             CGRect(x: min(max(0, r.minX + shift.x), 1 - r.width), y: min(max(0, r.minY + shift.y), 1 - r.height), width: r.width, height: r.height)
         }
         if pitcher {
             clock.time(.pitcher) {
-                let r = moved(region.mound), all = PitchPose.bodies(image, region: r, frame: size, request: request)
-                // The one nearest the middle, as in PitchScan.
-                func far(_ j: [Double]) -> Double {
-                    var x = 0.0, y = 0.0, n = 0.0
-                    for i in 0..<15 where j[3 * i] >= 0 { x += j[3 * i]; y += j[3 * i + 1]; n += 1 }
-                    return n == 0 ? 9 : hypot(x / n - Double(r.midX), y / n - Double(r.midY))
-                }
-                f.pitcher = all.min { far($0) < far($1) }.map { $0.map(Self.r3) }
+                f.pitcher = PitchPose.nearest(image, region: moved(region.mound), frame: size, request: request).map { $0.map(Self.r3) }
             }
         }
         if plate {
@@ -177,10 +210,14 @@ final class PitchGame {
 
     // Handed over and not used yet. Under the lock.
     private var current: PitchSight?
+    private var leaving: (sight: PitchSight, until: Double)?        // the last place, for the pitches before the change
+    private var searched: [PlaceSight] = []
+    private var looks: [(place: Int, f: PitchFrame)] = []
     private var turned = (x: 0.0, y: 0.0)
     private var newest = 0.0, fps = 30.0
     private var frames: [(sight: Int, f: PitchFrame)] = [], bodies: [(sight: Int, f: PitchFrame)] = []
-    private var analysed: [(f: FrameFeatures, t: Double, shift: (x: Double, y: Double))] = []
+    private var analysed: [(f: PitchSeen, t: Double, shift: (x: Double, y: Double))] = []
+    private var pictures: [(sight: Int, t: Double, p: [[UInt8]])] = []
     private var samples: [Int16] = [], loudness: [Float] = [], soundFrom = 0       // from this 10 ms on
 
     // Only touched by the sound's queue and by the camera watch's.
@@ -189,19 +226,43 @@ final class PitchGame {
     private let watchCtx = CIContext(options: [.cacheIntermediates: false])
 
     // Only touched by `advance`.
-    private var finder = PitcherFinder(), choice = 10.0
-    private var detector: PitchDetector?, view: PitchView?, learned = 0
+    private var search: PitcherSearch
+    private let detector: PitchDetector, told: PitchRegion?
+    /// The video model, if it's to watch too. Set before the first frame.
+    var net: PitchNet?
+    /// What it said: for each place, from which second on, 15 numbers a second.
+    var curves: [(from: Double, to: Double, v: [Float])] {
+        used.indices.map { (used[$0].sight.from, $0 + 1 < used.count ? used[$0 + 1].sight.from : .infinity, used[$0].watch?.curve ?? []) }
+    }
+    private var used: [Used] = [], learned = 0, heardUntil = -1.0, first: Double?
     private(set) var regions: [(t: Double, region: PitchRegion)] = []
 
+    /// A place that was read, and what was read there.
+    private struct Used {
+        let sight: PitchSight, view: PitchView
+        var frames: [PitchFrame] = [], bodies: [PitchFrame] = [], watch: PitchWatch?
+    }
+    static let after = 3.0               // s: how long the last place is still read after a change
+
     init(version: PitchVersion, models: PitchModels, size: CGSize, clock: SpeedClock, told: PitchRegion? = nil) {
-        self.version = version; self.models = models; self.size = size; self.clock = clock
-        finder.told = told
+        self.version = version; self.models = models; self.size = size; self.clock = clock; self.told = told
+        search = PitcherSearch(delivery: models.mound, aspect: Double(size.width / size.height))
+        detector = PitchDetector(version: version, models: models)
     }
 
     private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
 
-    /// What to read a frame with; nil until the pitcher has been found.
-    var sight: (sight: PitchSight, shift: (x: Double, y: Double))? { locked { current.map { ($0, turned) } } }
+    /// What to read the frame at t with: nothing until somebody could be the pitcher, two places just after a change.
+    func sights(at t: Double) -> [PitchSight] {
+        locked {
+            if let l = leaving, t >= l.until { leaving = nil }
+            return [leaving?.sight, current].compactMap { $0 }
+        }
+    }
+    /// The places where the pitcher may be standing, to read as well while the search goes on.
+    var places: [PlaceSight] { locked { searched } }
+    /// The camera's movement so far.
+    var shift: (x: Double, y: Double) { locked { turned } }
 
     /// A new frame has come, whatever will be read in it.
     func arrived(_ t: Double, fps f: Double) { locked { newest = max(newest, t); fps = f } }
@@ -209,21 +270,27 @@ final class PitchGame {
     func add(frame f: PitchFrame, from s: PitchSight) { locked { frames.append((s.id, f)) } }
     func add(bodies f: PitchFrame, from s: PitchSight) { locked { bodies.append((s.id, f)) } }
 
+    /// The small pictures at t, for PitchNet; asked for 15 times a second.
+    func add(pictures p: [[UInt8]], at t: Double, from s: PitchSight) { locked { pictures.append((s.id, t, p)) } }
+
+    func add(place f: PitchFrame, from s: PlaceSight) { locked { looks.append((s.index, f)) } }
+
     /// A frame nobody had time to look at: the ball's path has a hole there.
     func missed(_ t: Double, from s: PitchSight) {
         var f = PitchFrame()
-        f.t = t - s.from
+        f.t = t
         locked { frames.append((s.id, f)) }
     }
 
-    func add(analysis f: FrameFeatures, at t: Double) { locked { analysed.append((f, t, turned)) } }
+    func add(analysis f: FrameFeatures, at t: Double) { add(analysis: PitchSeen(f), at: t) }
+    func add(analysis f: PitchSeen, at t: Double) { locked { analysed.append((f, t, turned)) } }
 
     /// Every 2 s.
     func look(_ image: CIImage) {
         clock.time(.camera) { watch.look(image, watchCtx) }
-        let s = watch.shift
-        locked { turned = s }
+        move(watch.shift)
     }
+    func move(_ s: (x: Double, y: Double)) { locked { turned = s } }
 
     /// Mono sound that begins at second t.
     func add(sound: [Float], rate: Double, at t: Double) {
@@ -256,59 +323,93 @@ final class PitchGame {
         let who = analysed.prefix { $0.t <= now }
         analysed.removeFirst(who.count)
         lock.unlock()
-        for a in who { if let p = a.f.personBoxes { finder.add(p, shift: a.shift) } }
-        if now >= choice {
-            choice = PitcherFinder.next(after: now)
-            if let r = finder.region(), regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r) }
+        if first == nil {                                       // the sound may begin later than the picture
+            let gap = locked { soundFrom }
+            if gap > 0 { detector.add(samples: [Int16](repeating: 0, count: gap * 160), loudness: [Float](repeating: 0, count: gap)); first = now }
         }
-        guard let detector, let view, let sight = locked({ current }) else {
-            // Nothing will ask for this sound any more.
-            locked { let n = max(0, loudness.count - 200); loudness.removeFirst(n); samples.removeFirst(n * 160); soundFrom += n }
-            return []
+        for a in who {
+            search.add(analysis: a.f.people, at: a.t, shift: a.shift)
+            detector.add(a.t, umpire: a.f.umpire, batter: a.f.batter, catcher: a.f.catcher)
         }
-        let t = now - sight.from
         lock.lock()
-        var f = frames.filter { $0.sight == sight.id && $0.f.t <= t }.map(\.f), b = bodies.filter { $0.sight == sight.id && $0.f.t <= t }.map(\.f)
-        frames.removeAll { $0.sight != sight.id || $0.f.t <= t }
-        bodies.removeAll { $0.sight != sight.id || $0.f.t <= t }
+        var f = frames.filter { $0.f.t <= now }, b = bodies.filter { $0.f.t <= now }, l = looks.filter { $0.f.t <= now }
+        frames.removeAll { $0.f.t <= now }
+        bodies.removeAll { $0.f.t <= now }
+        looks.removeAll { $0.f.t <= now }
         let n = max(0, min(loudness.count, Int(now * 100) - soundFrom))
         let loud = Array(loudness.prefix(n)), pcm = Array(samples.prefix(n * 160))
         loudness.removeFirst(n); samples.removeFirst(n * 160); soundFrom += n
         lock.unlock()
-        f.sort { $0.t < $1.t }
-        b.sort { $0.t < $1.t }
-        for x in f { view.add(x) }
-        for x in b { view.add(bodies: x) }
-        for a in who where a.t >= sight.from {
-            detector.add(a.t - sight.from, umpire: a.f.scene?.umpire ?? false, batter: a.f.scene?.batterAtPlate ?? false, catcher: a.f.scene?.catcher ?? false)
+        f.sort { $0.f.t < $1.f.t }
+        b.sort { $0.f.t < $1.f.t }
+        l.sort { $0.f.t < $1.f.t }
+        for x in f { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view.add(x.f); used[i].frames.append(x.f) } }
+        for x in b { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view.add(bodies: x.f); used[i].bodies.append(x.f) } }
+        if net != nil {
+            let p = locked { () -> [(sight: Int, t: Double, p: [[UInt8]])] in
+                defer { pictures.removeAll { $0.t <= now } }
+                return pictures.filter { $0.t <= now }
+            }
+            for x in p { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].watch?.add(x.p) } }
         }
+        for x in l { search.add(x.f, place: x.place) }
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
-        let calls = detector.step(t, last: last)
-        var lessons = 0.0
-        for l in detector.lessonTimes.dropFirst(learned) where l.t > 0 { clock.add(.learning, l.took); lessons += l.took }
+        let calls = detector.step(now, last: last)
+        var spent = 0.0
+        for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.001 { clock.add(.learning, l.took); spent += l.took }
         learned = detector.lessonTimes.count
-        clock.add(.deciding, SpeedMachine.now - from - lessons)
-        return calls.map { c in
-            PitchCall(t: PitchMath.round(c.t + sight.from, 2), said: PitchMath.round(c.said + sight.from, 2), score: c.score, why: c.why)
+        if now >= search.next, !last {
+            for e in detector.sounds where e.t > heardUntil { heardUntil = e.t; if models.pop.score(e.x) >= -2 { search.add(sound: e.t) } }
+            let from = SpeedMachine.now
+            let r = search.look()
+            clock.add(.choosing, SpeedMachine.now - from)
+            spent += SpeedMachine.now - from
+            let all = search.settled ? [] : search.following.enumerated().map { ($0, $1.place) }
+            let old = locked { searched }
+            let new = all.map { i, p in i < old.count ? old[i] : PlaceSight(index: i, place: p, from: now, size: size) }
+            locked { searched = new }
+            if let r = told ?? r, regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
         }
+        clock.add(.deciding, SpeedMachine.now - from - spent)
+        return calls
     }
 
-    /// Starts reading another part of the picture. What was learned about the last one says nothing about it.
-    private func begin(_ r: PitchRegion) {
-        let d = PitchDetector(version: version, models: models)
+    /// Starts reading another part of the picture. Of the time before, the detector gets what was read at the same place, or
+    /// what following the place gave; the plate as it was read all along; and all the sound. Times go on.
+    private func begin(_ r: PitchRegion, _ now: Double) {
         lock.lock()
-        // Whole 10 ms, so that picture and sound have the same zero.
-        let from = (newest * 100).rounded(.up) / 100
-        let s = PitchSight(id: (current?.id ?? 0) + 1, from: from, region: r, size: size, version: version, fps: fps)
+        let s = PitchSight(id: (current?.id ?? 0) + 1, from: max(now, newest), region: r, size: size, version: version, fps: fps)
+        if let c = current { leaving = (c, s.from + Self.after + (PitchDetector.rule.old ? PitchDetector.rule.wait : 0)) }
         current = s
-        let gone = min(loudness.count, max(0, Int((from * 100).rounded()) - soundFrom))
-        loudness.removeFirst(gone); samples.removeFirst(gone * 160); soundFrom += gone
         lock.unlock()
-        let v = PitchView(version: version, mound: r.mound, height: r.height, size: size, fps: s.fps)
-        d.use(v, from: 0)
-        detector = d
-        view = v
-        learned = 0
-        regions.append((from, r))
+        let keep = PitchDetector.rule.history
+        let same = keep ? used.filter { $0.sight.region.place.alike(r.place) } : [], before = keep ? search.history(of: r.place) : nil
+        let zero = min(s.from, same.map(\.sight.from).min() ?? s.from, before?.since ?? s.from)
+        let v = PitchView(version: version, mound: r.mound, height: r.height, size: size, fps: s.fps, zero: zero)
+        // In order of time: a place's own readings go before what following it gave, elsewhere only the plate counts.
+        var rows: [(t: Double, body: Bool, followed: Bool, f: PitchFrame)] = []
+        let own = same.map { ($0.sight.from, $0.frames.last?.t ?? $0.sight.from) }
+        for f in before?.frames ?? [] {
+            var f = f
+            f.t += before!.since
+            if !own.contains(where: { $0.0 <= f.t && f.t <= $0.1 }) { rows.append((f.t, true, true, f)) }
+        }
+        for u in used {
+            let mine = u.sight.region.place.alike(r.place)
+            for (list, body) in [(u.frames, false), (u.bodies, true)] {
+                for f in list where f.t >= zero && f.t < s.from {
+                    if mine { rows.append((f.t, body, false, f)); continue }
+                    var g = PitchFrame()
+                    g.t = f.t; g.global = f.global; g.shift = f.shift; g.plate = f.plate; g.bodies = f.bodies
+                    if g.plate != nil || !g.bodies.isEmpty { rows.append((f.t, true, false, g)) }
+                }
+            }
+        }
+        for x in rows.enumerated().sorted(by: { ($0.element.t, $0.offset) < ($1.element.t, $1.offset) }).map(\.element) {
+            if x.body { v.add(bodies: x.f, followed: x.followed) } else { v.add(x.f) }
+        }
+        detector.use(v, from: s.from)
+        used.append(Used(sight: s, view: v, watch: net.map(PitchWatch.init)))
+        regions.append((s.from, r))
     }
 }

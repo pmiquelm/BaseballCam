@@ -13,9 +13,10 @@ struct PitchCall: Codable, Equatable {
     var why: String
 }
 
-/// A part of the picture being read for pitches, and all that was read there.
+/// A part of the picture being read for pitches, and all that was read there. Frames carry the game's time; inside, everything counts from
+/// `zero`, when the place was first looked at, so that what is ordinary there is measured over the time it was seen.
 final class PitchView {
-    let mound: CGRect, height: Double, aspect: Double, fps: Double
+    let mound: CGRect, height: Double, aspect: Double, fps: Double, zero: Double
     fileprivate var pitcher: PitcherTrack
     fileprivate var plate = PlateTrack()
     fileprivate var balls: BallPaths
@@ -24,7 +25,8 @@ final class PitchView {
     private var seen = 0
 
     /// thirdPoses: the poses come 30 times a second and only every third is followed (the lab's readings, for V4 Lite).
-    init(version: PitchVersion, mound: CGRect, height: Double, size: CGSize, fps: Double, thirdPoses: Bool = false) {
+    init(version: PitchVersion, mound: CGRect, height: Double, size: CGSize, fps: Double, thirdPoses: Bool = false, zero: Double = 0) {
+        self.zero = zero
         self.mound = mound; self.height = height; self.fps = fps; self.thirdPoses = thirdPoses
         aspect = Double(size.width / size.height)
         pitcher = PitcherTrack(smooth: version == .full)
@@ -35,12 +37,18 @@ final class PitchView {
     /// Frames must come in order.
     func add(_ f: PitchFrame) {
         add(bodies: f)
+        var f = f
+        f.t -= zero
         balls.add(f.t, f.balls, f.shift, global: f.global)
         quiet?.add(f.t, f.quietBalls, f.shift, global: f.global)
     }
 
     /// Only what isn't about the ball: bodies may be read later than the rest of their frame.
-    func add(bodies f: PitchFrame) {
+    /// followed: from the search, which looks a few times a second: every pose counts.
+    func add(bodies f: PitchFrame, followed: Bool = false) {
+        var f = f
+        f.t -= zero
+        if followed { pitcher.add(f, aspect: aspect, height: height); return }
         if f.pitcher != nil { seen += 1 }
         pitcher.add(f, aspect: aspect, height: height, asTrack: !thirdPoses || seen % 3 == 0)
         plate.add(f, aspect: aspect, height: height)
@@ -49,6 +57,7 @@ final class PitchView {
     func finish() { balls.finish(); quiet?.finish() }
 
     fileprivate func forget(before t: Double) {
+        let t = t - zero
         pitcher.forget(before: t); plate.forget(before: t); balls.forget(before: t); quiet?.forget(before: t)
     }
 }
@@ -59,6 +68,18 @@ final class PitchDetector {
     var least = 0.5
     /// When it learns again from everything before. After 10 minutes it knows the pitcher and the camera.
     static let learn: [Double] = [20, 40, 60, 90] + (2...10).map { Double($0) * 60 }
+    /// What happens when another place is chosen. The lab tries others.
+    struct Rule {
+        /// s: a view says nothing until it has been seen this long; what is ordinary there isn't known before.
+        var wait = 10.0
+        /// It begins with what was read there before it was chosen.
+        var history = true
+        /// It also learns 20, 40 and 60 s after a place was first seen.
+        var again = false
+        /// The last place goes on until the new one is ready.
+        var old = false
+    }
+    static var rule = Rule()
 
     let version: PitchVersion
     private let models: PitchModels
@@ -71,6 +92,9 @@ final class PitchDetector {
     /// Seconds each lesson took, for the speed test.
     private(set) var lessonTimes: [(t: Double, took: Double)] = []
 
+    /// Every sharp sound so far.
+    var sounds: [(t: Double, x: [Double])] { ears.sounds }
+
     init(version: PitchVersion, models: PitchModels) { self.version = version; self.models = models }
 
     /// From second t on, the pitcher and the plate are read here. Called with t not before the last step.
@@ -78,7 +102,10 @@ final class PitchDetector {
         view = v
         marks.removeAll { $0.t >= t }
         marks.append((t, v))
-        marks += Self.learn.filter { $0 > t }.map { ($0, v) }
+        // A place chosen late in the game is learned for 10 minutes too.
+        let late = stride(from: 660.0, through: v.zero + 600, by: 60), ready = v.zero + Self.rule.wait
+        let more = Self.rule.again ? [20.0, 40, 60].map { v.zero + $0 } : []
+        marks += Set(Self.learn + late + [ready] + more).filter { $0 > t }.sorted().map { ($0, v) }
     }
 
     func add(samples: [Int16], loudness: [Float]) {
@@ -97,8 +124,11 @@ final class PitchDetector {
         while let m = marks.first, m.t + Self.decide <= now {
             marks.removeFirst()
             let began = ProcessInfo.processInfo.systemUptime
-            for i in lessons.indices where lessons[i].end == .infinity { lessons[i].end = m.t }
-            if let l = Lesson(self, m.view, at: m.t, now: now) { lessons.append(l) }
+            let l = Lesson(self, m.view, at: m.t, now: now)
+            if l != nil || !Self.rule.old {
+                for i in lessons.indices where lessons[i].end == .infinity { lessons[i].end = m.t - lessons[i].zero }
+            }
+            if let l { lessons.append(l) }
             lessonTimes.append((m.t, ProcessInfo.processInfo.systemUptime - began))
         }
         // A call may be beaten by a better moment up to `look` later, which the next lesson judges.
@@ -117,7 +147,7 @@ final class PitchDetector {
             new.append(call)
         }
         decided = sure
-        lessons.removeAll { $0.end + 4 < decided }
+        lessons.removeAll { $0.end + $0.zero + 4 < decided }
         if marks.isEmpty, now > (Self.learn.last ?? 0) + 60, Int(now) % 30 == 0 {       // nothing more to learn from what's old
             view?.forget(before: now - 60)
             ears.forget(before: now - 60)
@@ -136,7 +166,7 @@ private let grid = 20.0
 
 /// The detector as it judges from one learning moment to the next.
 private struct Lesson {
-    let start: Double
+    let start: Double, zero: Double                  // times in here count from the view's zero
     var end = Double.infinity
     private let view: PitchView
     private var delivery: PitchModel, ball: PitchModel, pop: PitchModel
@@ -149,8 +179,10 @@ private struct Lesson {
     private struct Signals { var delivery: [PitchEvent], ball: [PitchEvent], pop: [PitchEvent] }
 
     /// now: when it is learned; what is judged later was seen by then too.
-    init?(_ d: PitchDetector, _ view: PitchView, at past: Double, now: Double) {
-        guard past >= 1 else { return nil }
+    init?(_ d: PitchDetector, _ view: PitchView, at second: Double, now: Double) {
+        zero = view.zero
+        let past = second - zero, now = now - zero, zero = zero
+        guard past >= PitchDetector.rule.wait else { return nil }
         let m = d.modelsForLesson
         start = past
         self.view = view
@@ -163,15 +195,15 @@ private struct Lesson {
         guard all.end > 0 else { return nil }
         let cut = all.cut(Int(past * grid))
         guard cut.end > 0 else { return nil }
-        let ok = { d.possible($0) }
+        let ok = { d.possible($0 + zero) }
         delivery = PitchModel.average((0..<PitchModel.orders).map { Lesson.adapted(m.delivery[$0], cut, ok, order: $0) })
         let curve = view.plate.curve(plate, plateModel, from: 0)
         observe(all, past, now, ok)
         var seen = signals(d, from: 0, to: past, upTo: now)
         settle(seen, past)
-        guard past >= 60 else { return }
+        guard second >= 60 else { return }
         // The clearest pitches so far teach every model.
-        let found = judge(seen, curve, slack: nil, use: use) { t, _ in d.possible(t) }
+        let found = judge(seen, curve, slack: nil, use: use) { t, _ in d.possible(t + zero) }
         var picks: [Double] = []
         for i in PitchMath.best(found.map(\.score)) where found[i].score > 0.5 && found[i].t < past && picks.allSatisfy({ abs(found[i].t - $0) >= 8 }) {
             picks.append(found[i].t)
@@ -237,7 +269,7 @@ private struct Lesson {
             return model.blended(with: PitchModel.fit(rows, l2: 1e-1, epochs: 15), over: items.map(\.x))
         }
         ball = lesson(view.balls.paths.map { ($0.arrival(flight), $0.features) }, ball)
-        pop = lesson(d.sounds.map { ($0.t - delay, $0.x) }, pop)
+        pop = lesson(d.sounds.map { ($0.t - zero - delay, $0.x) }, pop)
     }
 
     // MARK: the delivery's curve
@@ -304,7 +336,7 @@ private struct Lesson {
             let t = p.arrival(flight)
             if t >= a && t < b { s.ball.append(PitchEvent(t: t, score: ball.score(p.features), done: p.t1 + 0.2)) }
         }
-        if hears { for e in d.sounds where e.t >= a && e.t < b { s.pop.append(PitchEvent(t: e.t, score: pop.score(e.x), done: e.t + 1.5)) } }
+        if hears { for e in d.sounds where e.t - zero >= a && e.t - zero < b { s.pop.append(PitchEvent(t: e.t - zero, score: pop.score(e.x), done: e.t - zero + 1.5)) } }
         return s
     }
 
@@ -391,7 +423,7 @@ private struct Lesson {
             else if let p = near[2], p.e.score >= -2, trustPop >= 0.3 { time = p.t }
             else { time = near.compactMap { $0?.t }.first! }
             var why: [String] = []
-            for k in [1, 0, 2] { if let n = near[k] { why.append(["delivery", "ball", "pop"][k] + String(format: " %.1f at %.2f", n.e.score, n.t)) } }
+            for k in [1, 0, 2] { if let n = near[k] { why.append(["delivery", "ball", "pop"][k] + String(format: " %.1f at %.2f", n.e.score, n.t + zero)) } }
             out.append(Judged(t: time, score: total, why: why.joined(separator: ", ")))
         }
         return out
@@ -399,6 +431,7 @@ private struct Lesson {
 
     /// Everything worth weighing since some second.
     mutating func candidates(_ d: PitchDetector, now: Double, since: Double, last: Bool) -> [PitchDetector.Candidate] {
+        let now = now - zero, since = since - zero, zero = zero
         guard since < end + 1 else { return [] }
         let from = max(0, min(next, Int((since - 4) * grid)) - 10)
         let first = max(0, next - 10), tr = view.pitcher.channels(track, from: max(0, first - 60))
@@ -407,19 +440,18 @@ private struct Lesson {
         let curve = view.plate.curve(plate, plateModel, from: from)
         func judged(_ slack: Double) -> [Double: Judged] {
             var got: [Double: Judged] = [:]
-            for x in judge(s, curve, slack: slack, use: use, { d.possible($0, upTo: $1) }) where x.t >= start && x.t < end {
+            for x in judge(s, curve, slack: slack, use: use, { d.possible($0 + zero, upTo: $1.map { $0 + zero }) }) where x.t >= start && x.t < end {
                 let k = PitchMath.round(x.t, 3)
                 if got[k] == nil || x.score > got[k]!.score { got[k] = x }
             }
             return got
         }
         let full = judged(PitchDetector.decide), early = judged(PitchDetector.decide - PitchDetector.look)
-        return full.map { k, c in .init(t: c.t, score: c.score, early: early[k]?.score ?? -9, why: c.why) }
+        return full.map { k, c in .init(t: c.t + zero, score: c.score, early: early[k]?.score ?? -9, why: c.why) }
     }
 }
 
 private extension PitchDetector {
     var modelsForLesson: PitchModels { models }
     var hears: Bool { hasSound && ears.loudest >= 1 }
-    var sounds: [(t: Double, x: [Double])] { ears.sounds }
 }
