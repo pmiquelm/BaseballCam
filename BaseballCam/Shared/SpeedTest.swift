@@ -487,6 +487,8 @@ final class LivePitches {
     private let ballQueue = DispatchQueue(label: "baseballcam.pitches.ball", qos: .userInitiated)
     private let bodyQueue = DispatchQueue(label: "baseballcam.pitches.bodies", qos: .userInitiated)
     private let placeQueue = DispatchQueue(label: "baseballcam.pitches.places", qos: .userInitiated)
+    private let peopleQueue = DispatchQueue(label: "baseballcam.pitches.people", qos: .utility)
+    private let crowd = PeopleSight()
     private let analysisQueue = DispatchQueue(label: "baseballcam.pitches.analysis", qos: .userInitiated)
     private let cameraQueue = DispatchQueue(label: "baseballcam.pitches.camera", qos: .utility)
     private let soundQueue = DispatchQueue(label: "baseballcam.pitches.sound", qos: .utility)
@@ -495,7 +497,7 @@ final class LivePitches {
     private let lock = NSLock()
     // Under the lock. The second of the frame each queue is busy with.
     private var ballAt: Double?, bodyAt: Double?, placeAt: Double?, analysisAt: Double?
-    private var watching = false, deciding = false, stopped = false
+    private var watching = false, counting = false, deciding = false, stopped = false
     private var newest = 0.0, soundUntil = 0.0, start: Double?
     private var paces: [SpeedStage: SpeedPace] = [:]
     private var delays: [Float] = []
@@ -535,7 +537,7 @@ final class LivePitches {
     }
 
     private func settle() {
-        for q in [ballQueue, bodyQueue, placeQueue, analysisQueue, cameraQueue, soundQueue, decideQueue] { q.sync {} }
+        for q in [ballQueue, bodyQueue, placeQueue, peopleQueue, analysisQueue, cameraQueue, soundQueue, decideQueue] { q.sync {} }
         guard let game else { return }
         lock.lock(); let t = newest; lock.unlock()
         decideQueue.sync { self.take(game.advance(t, last: true), game) }
@@ -580,6 +582,8 @@ final class LivePitches {
         let ball = !see.isEmpty && take(.crops, free: ballAt == nil), search = !places.isEmpty && take(.search, free: placeAt == nil)
         let pitcher = !see.isEmpty && take(.pitcher, free: bodyAt == nil), plate = !see.isEmpty && take(.plate, free: bodyAt == nil)
         let look = take(.camera, free: !watching)
+        let everybody = !counting && game.wantsPeople(at: t)
+        if everybody { counting = true }
         if ball { ballAt = t }
         if pitcher || plate { bodyAt = t }
         if look { watching = true }
@@ -614,6 +618,12 @@ final class LivePitches {
                     self.delays.append(Float((SpeedMachine.now - arrived) * 1000))
                     self.lock.unlock()
                 }
+            }
+        }
+        if everybody {                                          // used at the next choice, seconds later: nothing waits for it
+            peopleQueue.async {
+                autoreleasepool { game.add(people: clock.time(.people) { self.crowd.read(LivePitches.image(buffer, orientation), frame: size) }, at: t, shift: shift) }
+                self.lock.lock(); self.counting = false; self.lock.unlock()
             }
         }
         if look {
@@ -882,7 +892,6 @@ final class ClipSpeedTest {
         game.net = net
         if net != nil { game.mix = mix }
         let crowd = PeopleSight()
-        var crowdAt = -99.0
         var paces: [SpeedStage: SpeedPace] = [:], calls: [PitchCall] = []
         var analysedAt = -1.0, decidedAt = -1.0, lastSample = SpeedMachine.now, sampledAt = 0.0, t = 0.0, heard = 0.0
         let from = SpeedMachine.now
@@ -915,12 +924,11 @@ final class ClipSpeedTest {
                     while t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps { sight.watched += 1; game.add(pictures: p, at: t, from: sight) }
                 }
             }
-            if PeopleSight.every > 0, game.searching, t - crowdAt >= PeopleSight.every {
-                crowdAt = t
+            if game.wantsPeople(at: t) {
                 let v = try numbers("people", t) {
                     try clock.time(.people) { crowd.read(try frame.image(), frame: frames.size) }.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
                 }
-                game.add(people: stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }, at: t)
+                game.add(people: stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }, at: t, shift: shift)
             }
             for p in game.places {
                 game.add(place: try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: body, shift: shift, clock) }, from: p)

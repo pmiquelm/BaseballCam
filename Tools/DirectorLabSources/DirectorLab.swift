@@ -673,7 +673,7 @@ func run() async throws {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "trust": PitcherSearch.trust = v
-                case "people": PeopleSight.every = v
+                case "people": PeopleSight.on = v > 0
                 case "videoonly": PitchDetector.videoOnly = true
                 case "ahead": PitchNet.ahead = Int(v)
                 case "copy": PitchPose.direct = true

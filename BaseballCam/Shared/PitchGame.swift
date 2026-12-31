@@ -78,14 +78,18 @@ final class PlaceSight {
 /// Everybody in the picture, looked for in enlarged overlapping tiles so that small players far away are seen too, as the app's own
 /// analysis often doesn't. Only while the pitcher's place isn't sure.
 final class PeopleSight {
-    static var every = 6.0                     // s
+    /// Off only to compare.
+    static var on = true
+    /// It takes a second or more, so it's done 5 s before the search looks again and nothing has to wait for it.
+    static func after(_ t: Double) -> Double { t < 5 ? 5 : t < 15 ? 15 : ((t + 5) / 30).rounded(.down) * 30 + 25 }
     private let request: VNDetectHumanRectanglesRequest = { let r = VNDetectHumanRectanglesRequest(); r.upperBodyOnly = false; return r }()
     private static let tiles: [CGRect] = {
         var out: [CGRect] = []
         for w in [0.5, 0.25, 0.16] {
             for x in stride(from: 0.0, through: 1 - w / 2, by: w / 2) {
                 for y in stride(from: w == 0.5 ? 0.25 : 0.2, through: 1 - w / 2, by: w / 2) {
-                    out.append(CGRect(x: min(x, 1 - w), y: min(y, 1 - w), width: w, height: w))
+                    let tile = CGRect(x: min(x, 1 - w), y: min(y, 1 - w), width: w, height: w)
+                    if !out.contains(where: { $0.width == tile.width && abs($0.minX - tile.minX) < 0.001 && abs($0.minY - tile.minY) < 0.001 }) { out.append(tile) }
                 }
             }
         }
@@ -258,7 +262,7 @@ final class PitchGame {
     private var newest = 0.0, fps = 30.0
     private var frames: [(sight: Int, f: PitchFrame)] = [], bodies: [(sight: Int, f: PitchFrame)] = []
     private var analysed: [(f: PitchSeen, t: Double, shift: (x: Double, y: Double))] = []
-    private var crowds: [(t: Double, p: [CGRect], shift: (x: Double, y: Double))] = [], looking = true
+    private var crowds: [(t: Double, p: [CGRect], shift: (x: Double, y: Double))] = [], looking = true, crowdDue = 5.0
     private var pictures: [(sight: Int, t: Double, p: [[UInt8]])] = []
     private var samples: [Int16] = [], loudness: [Float] = [], soundFrom = 0       // from this 10 ms on
 
@@ -325,7 +329,15 @@ final class PitchGame {
     func add(pictures p: [[UInt8]], at t: Double, from s: PitchSight) { locked { pictures.append((s.id, t, p)) } }
 
     /// Everybody seen in the whole picture at t.
-    func add(people p: [CGRect], at t: Double) { locked { crowds.append((t, p, turned)) } }
+    func add(people p: [CGRect], at t: Double, shift: (x: Double, y: Double)) { locked { crowds.append((t, p, shift)) } }
+    /// Whether everybody should be looked for in this frame. True once for every time it's due.
+    func wantsPeople(at t: Double) -> Bool {
+        locked {
+            guard PeopleSight.on, looking, t >= crowdDue else { return false }
+            crowdDue = PeopleSight.after(t)
+            return true
+        }
+    }
     private(set) var searching: Bool { get { locked { looking } } set { locked { looking = newValue } } }
 
     func add(place f: PitchFrame, from s: PlaceSight) { locked { looks.append((s.index, f)) } }
