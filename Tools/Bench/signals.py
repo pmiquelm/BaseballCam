@@ -155,6 +155,12 @@ def tracks(name, kind="scan"):
     cache = os.path.join(CACHE, "%s-tracks%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
+    out = read_tracks(path, kind)
+    save(out, cache)
+    return out
+
+
+def read_tracks(path, kind="scan"):
     poses, mt, mv, seen = [], [], [], 0
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
@@ -238,9 +244,7 @@ def tracks(name, kind="scan"):
                 kk += 1
             col.append(math.log((sum(s) / len(s) if s else med) / med + 0.3, 2))
         out[c] = col
-    out = {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
-    save(out, cache)
-    return out
+    return {c: [round(v, 3) for v in out[c]] for c in CHANNELS}
 
 
 # ---------------------------------------------------------------- delivery
@@ -256,13 +260,16 @@ def normal(name, kind="scan"):
     """tracks() with every channel in units of its own spread in the clip, so cameras compare. None without a scan."""
     if (name, kind) not in _tracks:
         tr = tracks(name, kind)
-        if tr:
-            for c in USED:
-                s = sorted(tr[c])
-                m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.02)
-                tr[c] = [max(-4.0, min(4.0, (v - m) / sp)) for v in tr[c]]
-        _tracks[name, kind] = tr
+        _tracks[name, kind] = tr and in_spreads(tr)
     return _tracks[name, kind]
+
+
+def in_spreads(tr):
+    for c in USED:
+        s = sorted(tr[c])
+        m, sp = s[len(s) // 2], max((s[int(0.9 * len(s))] - s[int(0.1 * len(s))]) / 2, 0.02)
+        tr[c] = [max(-4.0, min(4.0, (v - m) / sp)) for v in tr[c]]
+    return tr
 
 
 def moment(tr, t):

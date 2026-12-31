@@ -34,10 +34,22 @@ enum PitchScan {
         var length: Double?        // seconds to scan; nil = to the end
         var wide = false           // the second scan: follow the camera when it moves (o), bodies at the
                                    // plate (q), and ball candidates against each pixel's own noise (c)
+        var givenRegions = false   // the regions come from Tools/Bench/mound.py instead of an analysis
         var plateRate = 10.0       // wide: plate pose requests a second
     }
 
     // MARK: regions
+
+    /// {"mound", "plate", "corridor": [x, y, width, height], "pitcherHeight"}, normalised, top-left.
+    static func regions(fromFile url: URL) throws -> Regions {
+        guard let o = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any], let h = o["pitcherHeight"] as? Double
+        else { throw LabError("No regions in \(url.path)") }
+        func box(_ k: String) throws -> CGRect {
+            guard let v = o[k] as? [Double], v.count == 4 else { throw LabError("No \(k) in \(url.path)") }
+            return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+        }
+        return Regions(mound: try box("mound"), plate: try box("plate"), corridor: try box("corridor"), pitcherHeight: h)
+    }
 
     static func regions(fromAnalysis url: URL) throws -> Regions {
         var boxes: [String: [CGRect]] = ["P": [], "C": [], "B": [], "U": []]
@@ -68,9 +80,7 @@ enum PitchScan {
             let x = max(0, r.minX), y = max(0, r.minY)
             return CGRect(x: x, y: y, width: min(1, r.maxX) - x, height: min(1, r.maxY) - y)
         }
-        // Mound: the stride and the arm swing reach about a body height to either side.
-        let mound = clamp(CGRect(x: p.midX - p.height * 0.9, y: p.minY - p.height * 0.35,
-                                 width: p.height * 1.8, height: p.height * 1.6))
+        let mound = moundBox(x: p.midX, feet: p.maxY, height: p.height)
         let plate = clamp(plateUnion.insetBy(dx: -plateUnion.width * 0.2, dy: -plateUnion.height * 0.15))
         // Corridor: from above the pitcher's head to the catcher's knees, as wide as both groups plus a margin.
         let top = p.minY - p.height * 0.3
@@ -79,6 +89,11 @@ enum PitchScan {
         let right = max(p.maxX, plateUnion.maxX) + p.height * 0.5
         let corridor = clamp(CGRect(x: left, y: top, width: right - left, height: bottom - top))
         return Regions(mound: mound, plate: plate, corridor: corridor, pitcherHeight: Double(p.height))
+    }
+
+    /// Around a pitcher standing at x: the stride and the arm swing reach about a body height to either side.
+    static func moundBox(x: Double, feet: Double, height h: Double) -> CGRect {
+        CGRect(x: x - h * 0.9, y: feet - h * 1.35, width: h * 1.8, height: h * 1.6).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     /// How far the camera has moved over time, as a shift of the regions: [(from second, dx, dy)]. Measured from the picture
@@ -122,7 +137,7 @@ enum PitchScan {
     // MARK: scan
 
     static func run(video url: URL, analysis: URL, out: URL, options: Options, progress: (Double) -> Void) async throws {
-        let regions = try regions(fromAnalysis: analysis)
+        let regions = try options.givenRegions ? regions(fromFile: analysis) : regions(fromAnalysis: analysis)
         let source = try await FrameSource.open(url, start: options.start, length: options.length, maxWidth: 3840)
         let size = source.size
         let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
@@ -235,7 +250,7 @@ enum PitchScan {
 
     /// The pitcher's 15 joints in the frame (top-left, normalised) with confidence, from the body nearest the
     /// mound box's centre; nil if Vision sees nobody.
-    private static func pitcherPose(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [Double]? {
+    static func pitcherPose(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [Double]? {
         let cx = Double(region.midX), cy = Double(region.midY)
         return bodies(image, region: region, frame: frame, request: request).min { a, b in
             func d(_ j: [Double]) -> Double {
@@ -351,7 +366,7 @@ private struct Outline {
 }
 
 /// A region of the frame read as 8-bit grey, with the last three frames kept for differencing.
-private final class Gray {
+final class Gray {
     private(set) var region: CGRect       // top-left normalised
     private var ciRect: CGRect       // in the CIImage (bottom-left origin, pixels)
     let width: Int, height: Int
