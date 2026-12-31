@@ -33,6 +33,11 @@ enum SpeedStage: String, Codable, CaseIterable {
     }
 }
 
+extension SpeedStage {
+    /// Not what the app does anyway, nor reading a file, which a camera doesn't need.
+    var isDetector: Bool { self != .decode && self != .director }
+}
+
 extension PitchVersion {
     /// How often a step is due, a second. crops: every frame.
     func rate(_ stage: SpeedStage) -> Double {
@@ -153,6 +158,16 @@ struct SpeedResult: Codable {
         var savings: [String]?
     }
 
+    /// The detector's work in one minute of the video, or of the test. The first ones are the heaviest: it looks for the pitcher.
+    struct Minute: Codable {
+        /// Second it began at, and how long it was (the last one is shorter).
+        var from: Double, seconds: Double
+        /// Seconds of work, all steps together: more than `seconds` where steps ran side by side.
+        var work: Double
+        /// Filming: share of the work done in time.
+        var inTime: Double?
+    }
+
     /// A pitch the detector called.
     struct Call: Codable {
         /// Second of the clip or the test when the ball reached the plate.
@@ -194,12 +209,20 @@ struct SpeedResult: Codable {
     var framesSeen: Int?
     var framesLost: Int?
     var samples: [Sample] = []
+    /// nil in results of older builds.
+    var minutes: [Minute]?
 
     /// Clip: seconds of work for 10 minutes of video, without reading the file (a camera doesn't need it) and without the director.
     var detectorPer10Min: Double? {
         guard kind == "clip", let video, video.seconds > 0, !mix.isEmpty else { return nil }
-        return mix.filter { $0.stage != .decode && $0.stage != .director }.reduce(0) { $0 + $1.mean * Double($1.count) } / 1000 / video.seconds * 600
+        // The sound's times are for a whole second of it, however short the pieces it came in.
+        func work(_ x: Step) -> Double { x.stage == .sound ? x.mean * video.seconds : x.mean * Double(x.count) }
+        return mix.filter { $0.stage.isDetector }.reduce(0) { $0 + work($1) } / 1000 / video.seconds * 600
     }
+
+    /// The minute with the most work, and the one with the least of it done in time. Too short a rest doesn't count.
+    var heaviest: Minute? { minutes?.filter { $0.seconds >= 20 }.max { $0.work / $0.seconds < $1.work / $1.seconds } }
+    var slowest: Minute? { minutes?.filter { $0.seconds >= 20 && $0.inTime != nil }.min { $0.inTime! < $1.inTime! } }
 
     /// Share of all due work done in time.
     var inTime: Double? {
@@ -223,6 +246,7 @@ struct SpeedResult: Codable {
             s.append(String(format: "Detector: %.0f s of work per 10 minutes of video", d))
             if let v = video { s.append(String(format: "Everything, with the director and reading the file: %.1fx playback speed", v.seconds / max(seconds, 0.001))) }
         }
+        s += peakLines
         if detector != nil {
             if let p = pitcher.last {
                 s.append(String(format: "Pitcher found after %.0f s, at %.2f, %.2f", pitcher[0][0], p[1], p[2]) + (pitcher.count > 1 ? ", moved \(pitcher.count - 1) times" : ""))
@@ -239,7 +263,7 @@ struct SpeedResult: Codable {
         }
         if !steps.isEmpty {
             s.append("Vision on each part of the chip, ms (median / slow 5%):")
-            for x in steps where x.crop == "436x434" || x.crop == "480x270" { s.append("  " + SpeedResult.line(x)) }
+            for x in steps where x.crop == "436x434" || x.crop == "480x270" { s.append("  " + SpeedResult.line(x) + (guess(x).map { " (as fast as the \($0))" } ?? "")) }
         }
         if kind == "filming" {
             s.append(String(format: "Lasted %d min %d s", Int(seconds) / 60, Int(seconds) % 60))
@@ -259,6 +283,25 @@ struct SpeedResult: Codable {
         }
         s += heatLines
         return s.joined(separator: "\n")
+    }
+
+    private var peakLines: [String] {
+        guard let minutes, minutes.count > 1 else { return [] }
+        func clock(_ t: Double) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
+        var s: [String] = []
+        if let m = heaviest {
+            s.append("Heaviest minute: from \(clock(m.from)), " + String(format: "%.1f s of the detector's work", m.work / m.seconds * 60))
+        }
+        if let m = slowest { s.append("Slowest minute: from \(clock(m.from)), " + String(format: "%.1f%% of the work done in time", 100 * m.inTime!)) }
+        s.append("Work in each minute, s: " + minutes.prefix(15).map { String(format: "%.0f", $0.work) }.joined(separator: ", ") + (minutes.count > 15 ? "…" : ""))
+        return s
+    }
+
+    /// The system doesn't say which part of the chip it chose. The one that takes as long as its choice did, if only one does.
+    private func guess(_ x: Step) -> String? {
+        guard x.engine == "default" else { return nil }
+        let like = steps.filter { $0.stage == x.stage && $0.crop == x.crop && $0.engine != "default" && abs($0.median / max(x.median, 0.001) - 1) < 0.15 }
+        return like.count == 1 ? like[0].engine : nil
     }
 
     private static func line(_ x: Step) -> String {
@@ -356,9 +399,16 @@ final class SpeedClock {
     private struct Key: Hashable { var stage: SpeedStage; var engine: String?; var crop: String? }
     private let lock = NSLock()
     private var times: [Key: [Float]] = [:]
+    private var total = 0.0
+
+    /// Seconds of the detector's work so far. Without the sound, which takes about a thousandth of a processor.
+    var spent: Double { lock.lock(); defer { lock.unlock() }; return total }
 
     func add(_ stage: SpeedStage, engine: String? = nil, crop: String? = nil, _ seconds: Double) {
-        lock.lock(); times[Key(stage: stage, engine: engine, crop: crop), default: []].append(Float(seconds * 1000)); lock.unlock()
+        lock.lock()
+        times[Key(stage: stage, engine: engine, crop: crop), default: []].append(Float(seconds * 1000))
+        if engine == nil, stage.isDetector, stage != .sound { total += seconds }
+        lock.unlock()
     }
 
     @discardableResult
@@ -381,6 +431,22 @@ final class SpeedClock {
                                     mean: Double(used.reduce(0, +)) / Double(used.count),
                                     median: Double(s[s.count / 2]), p95: Double(s[min(s.count - 1, s.count * 95 / 100)]))
         }.sorted { (order.firstIndex(of: $0.stage)!, $0.crop ?? "", $0.engine ?? "") < (order.firstIndex(of: $1.stage)!, $1.crop ?? "", $1.engine ?? "") }
+    }
+}
+
+/// Splits a test into minutes.
+struct SpeedMinutes {
+    private(set) var all: [SpeedResult.Minute] = []
+    private var from = 0.0, spent = 0.0, due = 0, done = 0
+
+    /// True when a minute is over at second t.
+    func isOver(at t: Double) -> Bool { t >= from + 60 }
+
+    /// Closes the minute at second t. Everything counts from the start of the test.
+    mutating func close(at t: Double, spent s: Double, due d: Int = 0, done n: Int = 0) {
+        guard t > from else { return }
+        all.append(.init(from: from, seconds: t - from, work: s - spent, inTime: d > due ? Double(n - done) / Double(d - due) : nil))
+        from = t; spent = s; due = d; done = n
     }
 }
 
@@ -498,6 +564,7 @@ final class LivePitches {
     private var frames = 0
     private var calls: [SpeedResult.Call] = [], pitcher: [[Double]] = []
     private var pass = 0, passLength = 0.0
+    private var minutes = SpeedMinutes()                 // the first time through a clip
 
     // Only touched from the queue that calls `submit`.
     private var last = 0.0, fps = 30.0, decidedAt = -1.0, analysedAt = -1.0
@@ -537,11 +604,16 @@ final class LivePitches {
         decideQueue.sync { self.take(game.advance(t, last: true), game) }
     }
 
+    /// Under the lock.
+    private func closeMinute(_ m: inout SpeedMinutes, at t: Double) {
+        m.close(at: t, spent: clock.spent, due: paces.values.reduce(0) { $0 + $1.due }, done: paces.values.reduce(0) { $0 + $1.done })
+    }
+
     /// The clip begins again: so does the detector. Call from the queue that calls `submit`.
     func again() {
         settle()
         lock.lock()
-        if pass == 0 { passLength = newest }
+        if pass == 0 { passLength = newest; closeMinute(&minutes, at: newest) }
         pass += 1
         lockedGame = nil; start = nil; newest = 0; soundUntil = 0
         lock.unlock()
@@ -570,6 +642,7 @@ final class LivePitches {
 
         lock.lock()
         newest = t
+        if pass == 0, minutes.isOver(at: t) { closeMinute(&minutes, at: t) }
         func take(_ stage: SpeedStage, free: Bool) -> Bool {
             paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: free)
         }
@@ -749,6 +822,9 @@ final class LivePitches {
         let p = paces, d = delays.sorted(), n = frames, until = pass == 0 ? newest : passLength
         result.calls = calls
         result.pitcher = pitcher
+        var m = minutes
+        if pass == 0 { closeMinute(&m, at: newest) }
+        result.minutes = detector == nil ? nil : m.all
         lock.unlock()
         result.work = SpeedStage.allCases.compactMap { s in
             p[s].flatMap { $0.due > 0 ? SpeedResult.Work(stage: s, due: $0.due, done: $0.done) : nil }
@@ -852,10 +928,12 @@ final class ClipSpeedTest {
         var paces: [SpeedStage: SpeedPace] = [:], calls: [PitchCall] = []
         var analysedAt = -1.0, decidedAt = -1.0, lastSample = SpeedMachine.now, sampledAt = 0.0, t = 0.0, heard = 0.0
         let from = SpeedMachine.now
+        var minutes = SpeedMinutes()
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
             t = frame.t
+            if minutes.isOver(at: t) { minutes.close(at: t, spent: clock.spent) }
             game.arrived(t, fps: fps)
             func due(_ stage: SpeedStage) -> Bool { paces[stage, default: SpeedPace()].take(at: t, rate: detector.rate(stage), free: true) }
             if let (sight, shift) = game.sight {
@@ -887,6 +965,8 @@ final class ClipSpeedTest {
             return true
         }) {}
         calls += game.advance(t, last: true)
+        minutes.close(at: t, spent: clock.spent)
+        result.minutes = minutes.all
         result.seconds = SpeedMachine.now - from
         result.video?.seconds = min(seconds, max(t, 0.001))
         result.mix = clock.steps()
