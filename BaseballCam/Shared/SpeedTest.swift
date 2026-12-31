@@ -801,6 +801,8 @@ final class ClipSpeedTest {
     var readings: PitchReadings?
     /// The video model, and what it said.
     var net: PitchNet?
+    var mix = PitchDetector.Mix()
+    private(set) var judged: [[Double]] = [], searchJudged: [String] = []
     private(set) var curves: [(from: Double, to: Double, v: [Float])] = []
 
     init(url: URL, detector: PitchVersion, seconds: Double = 600) {
@@ -878,6 +880,9 @@ final class ClipSpeedTest {
         let clock = SpeedClock(), detector = self.detector, analyzer = LivePitches.newAnalyzer(), turnCtx = CIContext(options: [.cacheIntermediates: false])
         let game = PitchGame(version: detector, models: models, size: frames.size, clock: clock, told: told)
         game.net = net
+        if net != nil { game.mix = mix }
+        let crowd = PeopleSight()
+        var crowdAt = -99.0
         var paces: [SpeedStage: SpeedPace] = [:], calls: [PitchCall] = []
         var analysedAt = -1.0, decidedAt = -1.0, lastSample = SpeedMachine.now, sampledAt = 0.0, t = 0.0, heard = 0.0
         let from = SpeedMachine.now
@@ -909,6 +914,13 @@ final class ClipSpeedTest {
                     let p = PitchReadings.unpacked(v)
                     while t - sight.from >= Double(sight.watched) / PitchNet.rate - 0.5 / fps { sight.watched += 1; game.add(pictures: p, at: t, from: sight) }
                 }
+            }
+            if PeopleSight.every > 0, game.searching, t - crowdAt >= PeopleSight.every {
+                crowdAt = t
+                let v = try numbers("people", t) {
+                    try clock.time(.people) { crowd.read(try frame.image(), frame: frames.size) }.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
+                }
+                game.add(people: stride(from: 0, to: v.count, by: 4).map { CGRect(x: v[$0], y: v[$0 + 1], width: v[$0 + 2], height: v[$0 + 3]) }, at: t)
             }
             for p in game.places {
                 game.add(place: try kept("place", p.place.name, p.from, t) { p.read(try frame.image(), t, body: body, shift: shift, clock) }, from: p)
@@ -947,6 +959,8 @@ final class ClipSpeedTest {
         result.mix = clock.steps()
         result.calls = calls.map { SpeedResult.Call(t: $0.t, late: $0.said - $0.t, score: $0.score, why: $0.why) }
         curves = game.curves
+        judged = game.judged
+        searchJudged = game.searchJudged
         result.pitcher = game.regions.map { [$0.t, $0.region.x, $0.region.feet, $0.region.height] }
     }
 

@@ -115,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--readings", "--rule", "--net", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--rule", "--net", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -602,7 +602,14 @@ func run() async throws {
                 switch r.split(separator: "=")[0] {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
+                case "trust": PitcherSearch.trust = v
+                case "people": PeopleSight.every = v
+                case "videoonly": PitchDetector.videoOnly = true
+                case "ahead": PitchNet.ahead = Int(v)
+                case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
+                case "least": PitcherSearch.least = v
+                case "margin": PitcherSearch.margin = v
                 case "again": PitchDetector.rule.again = true
                 case "old": PitchDetector.rule.old = true
                 case "settle": PitcherSearch.settle = Int(v)
@@ -610,12 +617,21 @@ func run() async throws {
                 }
             }
             if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--mix"] { test.mix = try JSONDecoder().decode(PitchDetector.Mix.self, from: Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--given"] {
+                let all = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: f))) as? [[Any]] ?? []
+                PitcherSearch.given = all.compactMap { a in
+                    guard let t = a[0] as? Double, let r = a[2] as? [String: Any], let p = r["place"] as? [Double] else { return nil }
+                    func box(_ k: String) -> CGRect { let b = r[k] as? [Double] ?? [0, 0, 0, 0]; return CGRect(x: b[0], y: b[1], width: b[2], height: b[3]) }
+                    return (t, PitchRegion(x: p[0], feet: p[1], height: p[2], mound: box("mound"), plate: box("plate"), corridor: box("corridor")))
+                }
+            }
             if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
             if args.options["--net"] != nil, let out = args.options["--out"] {
                 let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
-                try JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: out + ".net"))
+                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
             }
         }
         print(result.summary)

@@ -5,12 +5,42 @@ import Vision
 /// The pitch detector's building blocks that read pictures. Shared, so the lab's scan (PitchScan) and the app's speed
 /// test (SpeedTest) run exactly the same code.
 enum PitchPose {
-    /// Every body Vision sees in a region: 15 joints in the frame (top-left, normalised) with confidence.
-    static func bodies(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [[Double]] {
+    /// The region copied out of the frame, rather than drawn by the graphics chip. Off only to compare.
+    static var direct = false
+
+    private static func cut(_ b: CVPixelBuffer, _ r: CGRect) -> (CVPixelBuffer, CGRect)? {
+        guard CVPixelBufferGetPlaneCount(b) == 2 else { return nil }
+        let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b)
+        let x = max(0, Int(r.minX * CGFloat(W))) & ~1, y = max(0, Int(r.minY * CGFloat(H))) & ~1       // colour is stored for 2 x 2 pixels
+        let w = (min(W, Int((r.maxX * CGFloat(W)).rounded(.up))) - x) & ~1, h = (min(H, Int((r.maxY * CGFloat(H)).rounded(.up))) - y) & ~1
+        guard w >= 16, h >= 16 else { return nil }
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, CVPixelBufferGetPixelFormatType(b), [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        guard let out = made else { return nil }
+        CVPixelBufferLockBaseAddress(b, .readOnly); CVPixelBufferLockBaseAddress(out, [])
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly); CVPixelBufferUnlockBaseAddress(out, []) }
+        for k in 0..<2 {
+            guard let from = CVPixelBufferGetBaseAddressOfPlane(b, k), let to = CVPixelBufferGetBaseAddressOfPlane(out, k) else { return nil }
+            let a = CVPixelBufferGetBytesPerRowOfPlane(b, k), c = CVPixelBufferGetBytesPerRowOfPlane(out, k)
+            for i in 0..<(k == 0 ? h : h / 2) { memcpy(to + i * c, from + ((k == 0 ? y : y / 2) + i) * a + x, w) }
+        }
+        CVBufferPropagateAttachments(b, out)
+        return (out, CGRect(x: CGFloat(x) / CGFloat(W), y: CGFloat(y) / CGFloat(H), width: CGFloat(w) / CGFloat(W), height: CGFloat(h) / CGFloat(H)))
+    }
+
+    /// What Vision needs to look at a region, and the region it really gets.
+    static func handler(_ image: CIImage, _ region: CGRect, _ frame: CGSize, copy: Bool = true) -> (VNImageRequestHandler, CGRect)? {
+        if copy, let b = image.pixelBuffer, let (part, r) = cut(b, region) { return (VNImageRequestHandler(cvPixelBuffer: part, orientation: .up, options: [:]), r) }
         let ci = CGRect(x: region.minX * frame.width, y: (1 - region.maxY) * frame.height,
                         width: region.width * frame.width, height: region.height * frame.height).integral
+        guard ci.width > 0, ci.height > 0 else { return nil }
         let crop = image.cropped(to: ci).transformed(by: CGAffineTransform(translationX: -ci.minX, y: -ci.minY))
-        let handler = VNImageRequestHandler(ciImage: crop, orientation: .up, options: [:])
+        return (VNImageRequestHandler(ciImage: crop, orientation: .up, options: [:]), region)
+    }
+
+    /// Every body Vision sees in a region: 15 joints in the frame (top-left, normalised) with confidence.
+    static func bodies(_ image: CIImage, region: CGRect, frame: CGSize, request: VNDetectHumanBodyPoseRequest) -> [[Double]] {
+        guard let (handler, region) = handler(image, region, frame, copy: direct) else { return [] }
         guard (try? handler.perform([request])) != nil, let results = request.results else { return [] }
         let names: [VNHumanBodyPoseObservation.JointName] = [.nose, .neck, .rightShoulder, .rightElbow, .rightWrist,
             .leftShoulder, .leftElbow, .leftWrist, .root, .rightHip, .rightKnee, .rightAnkle, .leftHip, .leftKnee, .leftAnkle]

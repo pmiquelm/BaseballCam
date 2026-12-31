@@ -26,6 +26,10 @@ struct PitchRegion {
         corridor = inside(min(x - 0.22 * h, left) - 0.5 * h, head - 0.3 * h, max(x + 0.22 * h, right) + 0.5 * h, top + 0.75 * tall)
     }
 
+    init(x: Double, feet: Double, height: Double, mound: CGRect, plate: CGRect, corridor: CGRect) {
+        self.x = x; self.feet = feet; self.height = height; self.mound = mound; self.plate = plate; self.corridor = corridor
+    }
+
     static func mound(x: Double, feet: Double, height h: Double) -> CGRect {
         let l = max(0, x - 0.9 * h), t = max(0, feet - 1.35 * h), r = min(1, x + 0.9 * h), u = min(1, feet + 0.25 * h)
         return CGRect(x: PitchMath.round(l, 4), y: PitchMath.round(t, 4), width: PitchMath.round(r - l, 4), height: PitchMath.round(u - t, 4))
@@ -68,6 +72,43 @@ final class PlaceSight {
             if body { f.pitcher = PitchPose.nearest(image, region: grey.region, frame: size, request: request).map { $0.map(PitchSight.r3) } }
         }
         return f
+    }
+}
+
+/// Everybody in the picture, looked for in enlarged overlapping tiles so that small players far away are seen too, as the app's own
+/// analysis often doesn't. Only while the pitcher's place isn't sure.
+final class PeopleSight {
+    static var every = 6.0                     // s
+    private let request: VNDetectHumanRectanglesRequest = { let r = VNDetectHumanRectanglesRequest(); r.upperBodyOnly = false; return r }()
+    private static let tiles: [CGRect] = {
+        var out: [CGRect] = []
+        for w in [0.5, 0.25, 0.16] {
+            for x in stride(from: 0.0, through: 1 - w / 2, by: w / 2) {
+                for y in stride(from: w == 0.5 ? 0.25 : 0.2, through: 1 - w / 2, by: w / 2) {
+                    out.append(CGRect(x: min(x, 1 - w), y: min(y, 1 - w), width: w, height: w))
+                }
+            }
+        }
+        return out
+    }()
+
+    func read(_ image: CIImage, frame: CGSize) -> [CGRect] {
+        var found: [(CGRect, Float)] = []
+        for tile in Self.tiles {
+            guard let (handler, r) = PitchPose.handler(image, tile, frame), (try? handler.perform([request])) != nil else { continue }
+            for o in request.results ?? [] where o.confidence >= 0.3 {
+                let b = o.boundingBox
+                // Somebody cut by the tile's edge is whole in the next one.
+                if (b.minX < 0.01 && r.minX > 0) || (b.maxX > 0.99 && r.maxX < 0.999) || (b.minY < 0.01 && r.maxY < 0.999) || (b.maxY > 0.99 && r.minY > 0) { continue }
+                found.append((CGRect(x: r.minX + b.minX * r.width, y: r.minY + (1 - b.maxY) * r.height, width: b.width * r.width, height: b.height * r.height), o.confidence))
+            }
+        }
+        var kept: [CGRect] = []
+        for f in found.sorted(by: { $0.1 > $1.1 }) where !kept.contains(where: { k in
+            let i = k.intersection(f.0)
+            return !i.isNull && i.width * i.height > 0.45 * min(k.width * k.height, f.0.width * f.0.height)
+        }) { kept.append(f.0) }
+        return kept
     }
 }
 
@@ -217,6 +258,7 @@ final class PitchGame {
     private var newest = 0.0, fps = 30.0
     private var frames: [(sight: Int, f: PitchFrame)] = [], bodies: [(sight: Int, f: PitchFrame)] = []
     private var analysed: [(f: PitchSeen, t: Double, shift: (x: Double, y: Double))] = []
+    private var crowds: [(t: Double, p: [CGRect], shift: (x: Double, y: Double))] = [], looking = true
     private var pictures: [(sight: Int, t: Double, p: [[UInt8]])] = []
     private var samples: [Int16] = [], loudness: [Float] = [], soundFrom = 0       // from this 10 ms on
 
@@ -230,17 +272,20 @@ final class PitchGame {
     private let detector: PitchDetector, told: PitchRegion?
     /// The video model, if it's to watch too. Set before the first frame.
     var net: PitchNet?
+    var mix: PitchDetector.Mix { get { detector.mix } set { detector.mix = newValue; detector.keepsAll = true } }
+    var judged: [[Double]] { detector.judged }
+    var searchJudged: [String] { search.judged }
     /// What it said: for each place, from which second on, 15 numbers a second.
     var curves: [(from: Double, to: Double, v: [Float])] {
         used.indices.map { (used[$0].sight.from, $0 + 1 < used.count ? used[$0 + 1].sight.from : .infinity, used[$0].watch?.curve ?? []) }
     }
-    private var used: [Used] = [], learned = 0, heardUntil = -1.0, first: Double?
+    private var used: [Used] = [], learned = 0, heardUntil = -1.0, lastSeen = -9.0, first: Double?
     private(set) var regions: [(t: Double, region: PitchRegion)] = []
 
     /// A place that was read, and what was read there.
     private struct Used {
         let sight: PitchSight, view: PitchView
-        var frames: [PitchFrame] = [], bodies: [PitchFrame] = [], watch: PitchWatch?
+        var frames: [PitchFrame] = [], bodies: [PitchFrame] = [], watch: PitchWatch?, told = 0
     }
     static let after = 3.0               // s: how long the last place is still read after a change
 
@@ -272,6 +317,10 @@ final class PitchGame {
 
     /// The small pictures at t, for PitchNet; asked for 15 times a second.
     func add(pictures p: [[UInt8]], at t: Double, from s: PitchSight) { locked { pictures.append((s.id, t, p)) } }
+
+    /// Everybody seen in the whole picture at t.
+    func add(people p: [CGRect], at t: Double) { locked { crowds.append((t, p, turned)) } }
+    private(set) var searching: Bool { get { locked { looking } } set { locked { looking = newValue } } }
 
     func add(place f: PitchFrame, from s: PlaceSight) { locked { looks.append((s.index, f)) } }
 
@@ -351,7 +400,23 @@ final class PitchGame {
                 return pictures.filter { $0.t <= now }
             }
             for x in p { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].watch?.add(x.p) } }
+            for i in used.indices {                              // a place speaks for the time it was the chosen one
+                guard let v = used[i].watch?.curve else { continue }
+                let until = i + 1 < used.count ? used[i + 1].sight.from : .infinity
+                while used[i].told < v.count {
+                    let t = used[i].sight.from + Double(used[i].told) / PitchNet.rate
+                    if t < until {
+                        let k = used[i].told
+                        detector.add(watched: t, Double(v[k]))
+                        // A step ago was the top of a clear peak.
+                        if k > 6, v[k - 3] > -1.5, v[k - 3] == v[k - 6...k].max(), t - lastSeen > 4 { lastSeen = t; search.add(seen: t - 3 / PitchNet.rate) }
+                    }
+                    used[i].told += 1
+                }
+            }
         }
+        let c = locked { () -> [(t: Double, p: [CGRect], shift: (x: Double, y: Double))] in defer { crowds.removeAll { $0.t <= now } }; return crowds.filter { $0.t <= now } }
+        for x in c { search.add(people: x.p, at: x.t, shift: x.shift) }
         for x in l { search.add(x.f, place: x.place) }
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
         let calls = detector.step(now, last: last)
@@ -364,6 +429,7 @@ final class PitchGame {
             let r = search.look()
             clock.add(.choosing, SpeedMachine.now - from)
             spent += SpeedMachine.now - from
+            searching = !search.settled
             let all = search.settled ? [] : search.following.enumerated().map { ($0, $1.place) }
             let old = locked { searched }
             let new = all.map { i, p in i < old.count ? old[i] : PlaceSight(index: i, place: p, from: now, size: size) }

@@ -80,6 +80,8 @@ final class PitchDetector {
         var old = false
     }
     static var rule = Rule()
+    /// The video model calls by itself.
+    static var videoOnly = false
 
     let version: PitchVersion
     private let models: PitchModels
@@ -96,6 +98,47 @@ final class PitchDetector {
     var sounds: [(t: Double, x: [Double])] { ears.sounds }
 
     init(version: PitchVersion, models: PitchModels) { self.version = version; self.models = models }
+
+    // MARK: the video model
+
+    /// How PitchNet's word and the other signals' are weighed, learned on clips neither of them knew.
+    struct Mix: Codable {
+        var both = [0.0, 1.0, 0.0]       // 1, the other signals' score, the network's
+        var alone = [-99.0, 0.0]         // 1, the network's, where nothing else speaks
+        var only: [Double]?              // 1, the network's, when it calls by itself
+    }
+    var mix = Mix()
+    private var watches = false, curve: [(t: Double, v: Double)] = []
+    /// For the lab: every moment considered, [second, the signals' score, the network's].
+    var keepsAll = false
+    private(set) var judged: [[Double]] = []
+
+    /// What the network says about second t. In order of time.
+    func add(watched t: Double, _ v: Double) {
+        watches = true
+        curve.append((t, v))
+        if curve.count > 1200 { curve.removeFirst(600) }
+    }
+
+    private func mixed(_ all: [Candidate], from: Double, to: Double) -> [Candidate] {
+        var out: [Candidate] = []
+        func said(_ t: Double) -> Double? { curve.lazy.filter { abs($0.t - t) <= 0.34 }.map(\.v).max() }
+        func weigh(_ s: Double, _ n: Double?) -> Double {
+            guard let n else { return s }
+            return mix.both[0] + mix.both[1] * max(-6, min(6, s)) + mix.both[2] * max(-8, min(4, n))
+        }
+        for c in all {
+            let n = said(c.t)
+            out.append(Candidate(t: c.t, score: weigh(c.score, n), early: c.early == -9 ? -9 : weigh(c.early, n), why: c.why, fused: c.score, net: n))
+        }
+        for i in curve.indices where curve[i].t > from && i > 0 && i + 1 < curve.count {
+            let c = curve[i]
+            guard c.v > curve[i - 1].v, c.v >= curve[i + 1].v, said(c.t) == c.v, !all.contains(where: { abs($0.t - c.t) < 0.5 }) else { continue }
+            let k = Self.videoOnly ? mix.only ?? mix.alone : mix.alone, s = k[0] + k[1] * c.v
+            out.append(Candidate(t: c.t, score: s, early: s, why: String(format: "video %.1f", c.v), fused: -99, net: c.v))
+        }
+        return out
+    }
 
     /// From second t on, the pitcher and the plate are read here. Called with t not before the last step.
     func use(_ v: PitchView, from t: Double) {
@@ -136,7 +179,9 @@ final class PitchDetector {
         guard sure > decided else { return [] }
         var all: [Candidate] = []
         for i in lessons.indices { all += lessons[i].candidates(self, now: now, since: max(0, decided - 1), last: last) }
+        if watches { all = mixed(Self.videoOnly ? [] : all, from: decided - 1, to: now) }
         all.sort { $0.t < $1.t }
+        if keepsAll { for c in all where c.t > decided && c.t <= sure { judged.append([c.t, c.fused, c.net ?? -99]) } }
         var new: [PitchCall] = []
         for (i, c) in all.enumerated() where c.t > decided && c.t <= sure {
             if c.score <= least || (calls.last.map { c.t - $0.t < Self.gap } ?? false) { continue }
@@ -155,7 +200,7 @@ final class PitchDetector {
         return new
     }
 
-    fileprivate struct Candidate { var t: Double, score: Double, early: Double, why: String }
+    fileprivate struct Candidate { var t: Double, score: Double, early: Double, why: String, fused = 0.0, net: Double? = nil }
 
     fileprivate func possible(_ t: Double, upTo: Double? = nil) -> Bool { crowd.possible(t, upTo: upTo ?? t + Self.decide) }
 }
