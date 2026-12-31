@@ -44,8 +44,8 @@ Signals (see docs/briefs/pitch-detector.md):
   best sound in the RADAR_SNAP s after it (else RADAR_LEAD after it), and sounds far from any reading are kept
   as pitches the radar missed.
 
-Every signal but the radar drops what falls outside the plausible stretches (umpire there, pitcher on the mound, batter
-or catcher in place: plausible_sections), unless the analysis can't see those people in the clip. --no-plausible
+Every signal but the radar drops what falls outside the plausible stretches (two of umpire, batter and
+catcher in place: plausible_sections), unless the analysis can't see those people in the clip. --no-plausible
 turns that off.
 
 Standard library only (the Mac's Python 3.8) plus ffmpeg. The audio envelope is cached, so reruns take seconds.
@@ -97,8 +97,8 @@ MOTION_WEIGHT = 2.0  # scored: points per doubling of mound motion before the so
 SCORED_MIN = 20.0    # scored: lowest score kept (22 before plausibility took the between-innings sounds out)
 SCORED_GAP = 8.0     # scored: s, one pitch per this much
 READY_WINDOW = 2.0   # s: the roles flicker from frame to frame, so "there" is judged over this long
-READY_SHARE = 0.4    # of those frames
-READY_SEEN = 0.05    # umpire or pitcher found in fewer frames than this: the analysis can't judge the clip ("unseen")
+READY_SHARE = 0.2    # of those frames
+READY_SEEN = 0.05    # fewer than two of them found in this share of frames: the analysis can't judge the clip ("unseen")
 READY_GAP = 2.0      # s: shorter breaks between plausible stretches are closed
 _plausible = {}      # analysis path -> (mtime, sections); reading an analysis takes about a second
 READY_SLACK = 1.0    # s around a plausible stretch that still counts, as marks and roles are that exact
@@ -334,10 +334,11 @@ def deliveries(mot):
 # ---------------------------------------------------------------- combine
 
 def plausible_sections(name):
-    """When a pitch is plausible: the umpire, the pitcher on the mound, and the batter at the plate or the catcher, from
-    the newest bench run's analysis. [[start, end], ...], None without an analysis, or "unseen". Batter or catcher, not both: from
-    behind the plate one often hides the other. Asking for umpire, catcher and batter together held only 36% of the
-    marked pitches (keR0, Tke, QmSA, h3fV, zRQc); this holds 93% and rules out 35% of the time (Dec 2026)."""
+    """When a pitch is plausible: two of the umpire, the batter at the plate and the catcher, from the newest bench run's
+    analysis. [[start, end], ...], None without an analysis, or "unseen". Two, not all: from behind the plate one often hides
+    the other. The pitcher isn't asked for: the analysis loses him, or takes somebody else for him, on whole cameras (elON kept
+    7 of its 20 pitches when he was). On the six tuning clips this holds 124 of 126 pitches and rules out a quarter of the time;
+    with the pitcher on the mound it held 105 and ruled out 41% (Dec 2026)."""
     path = analysis_path(name)
     if not path:
         return None
@@ -345,25 +346,24 @@ def plausible_sections(name):
     if path in _plausible and _plausible[path][0] == stamp:
         return _plausible[path][1]
     rows, out, lo = [], [], 0
-    sums = [0, 0, 0, 0]  # umpire, pitcher on the mound, batter at the plate, catcher
+    sums = [0, 0, 0]  # umpire, batter at the plate, catcher
     for line in open(path, encoding="utf-8"):
         d = json.loads(line)
         s = d.get("features", {}).get("scene", {})
-        rows.append((d["t"], [bool(s.get(k)) for k in ("umpire", "pitcherOnMound", "batterAtPlate", "catcher")]))
+        rows.append((d["t"], [bool(s.get(k)) for k in ("umpire", "batterAtPlate", "catcher")]))
         t, seen = rows[-1]
         sums = [a + b for a, b in zip(sums, seen)]
         while rows[lo][0] < t - READY_WINDOW:
             sums = [a - b for a, b in zip(sums, rows[lo][1])]
             lo += 1
-        u, p, b, c = (x / float(len(rows) - lo) >= READY_SHARE for x in sums)
-        if u and p and (b or c):
+        if sum(x / float(len(rows) - lo) >= READY_SHARE for x in sums) >= 2:
             start = max(0.0, t - READY_WINDOW / 2)
             if out and start - out[-1][1] <= READY_GAP:
                 out[-1][1] = t
             else:
                 out.append([start, t])
     out = [[round(a, 1), round(b, 1)] for a, b in out if b - a >= 1.0]
-    if min(sum(r[1][k] for r in rows) for k in (0, 1)) < READY_SEEN * len(rows):
+    if sorted(sum(r[1][k] for r in rows) for k in (0, 1, 2))[1] < READY_SEEN * len(rows):
         out = "unseen"
     _plausible[path] = (stamp, out)
     return out

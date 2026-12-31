@@ -130,6 +130,63 @@ def evidence(name, i, sounds):
     return {"clear": round(sum(v for v, _ in ps[:10]) / 10, 2), "sound": round(best, 2), "here": round(here, 2)}
 
 
+def grade(e):
+    return e["clear"] + 4 * e["sound"]
+
+
+def box_of(rs):
+    return [median([r[i] for r in rs]) for i in range(4)]
+
+
+def analysis_boxes(name):
+    """{role: its median box} from the analysis, where the role was seen at all often."""
+    import pitches
+    got, path = {}, pitches.analysis_path(name)
+    for k, line in enumerate(open(path, encoding="utf-8") if path else []):
+        if k % 3 == 0:
+            for p in json.loads(line)["features"].get("personBoxes", []):
+                if p["role"] in "PCBU":
+                    got.setdefault(p["role"], []).append((p["x"], p["y"], p["w"], p["h"]))
+    return dict((k, box_of(v)) for k, v in got.items() if len(v) >= 20)
+
+
+def regions(x, feet, h, plates):
+    """The parts of the picture a pitch scan reads, as PitchScan.swift works them out, for a pitcher standing at x."""
+    p = (x - 0.22 * h, feet - h, 0.44 * h, h)
+    u = (min(b[0] for b in plates), min(b[1] for b in plates), max(b[0] + b[2] for b in plates), max(b[1] + b[3] for b in plates))
+    w, t = u[2] - u[0], u[3] - u[1]
+
+    def inside(a, b, c, d):
+        a, b, c, d = max(0.0, a), max(0.0, b), min(1.0, c), min(1.0, d)
+        return [round(v, 4) for v in (a, b, c - a, d - b)]
+    return {"mound": inside(x - 0.9 * h, p[1] - 0.35 * h, x + 0.9 * h, p[1] + 1.25 * h),
+            "plate": inside(u[0] - 0.2 * w, u[1] - 0.15 * t, u[2] + 0.2 * w, u[3] + 0.15 * t),
+            "corridor": inside(min(p[0], u[0]) - 0.5 * h, p[1] - 0.3 * h, max(p[0] + p[2], u[2]) + 0.5 * h, u[1] + 0.75 * t),
+            "pitcherHeight": round(h, 4)}
+
+
+def choose(name):
+    """Scores the places tried and writes the best with its regions. Also says whether the analysis had the same place."""
+    j = json.load(open(os.path.join(DIR, "places", name, "tried.json")))
+    snd, roles = heard(name), analysis_boxes(name)
+    every = [dict(evidence(name, i, snd), place=p[:3], share=p[3]) for i, p in enumerate(j["places"])]
+    every.sort(key=lambda e: -grade(e))
+    best = every[0]
+    x, feet, h = best["place"]
+    old, plates = roles.pop("P", None), list(roles.values())
+    same = bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
+    out = {"place": best["place"], "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
+           "same": same, "tried": every}
+    if plates:
+        out.update(regions(x, feet, h, plates))
+    os.makedirs(os.path.join(DIR, "found"), exist_ok=True)
+    with open(os.path.join(DIR, "found", name + ".json"), "w") as f:
+        json.dump(out, f, indent=1)
+    print("%-5s %s grade %5.2f, next %s, %s" % (name, best["place"], out["grade"], out["second"], "as the analysis" if same else "NEW"))
+    for e in every:
+        print("      ", e)
+
+
 def main():
     what, names = sys.argv[1], sys.argv[2:] or [r.split("\t")[0] for r in open(os.path.join(bench.BENCH, "clips.tsv")) if r[:1] not in "#\n"]
     lab = os.environ.get("LAB") or os.path.join(bench.BENCH_DIR, "..", "bin", "directorlab")
@@ -141,11 +198,7 @@ def main():
         elif what == "places":
             read_places(n, lab)
         elif what == "choose":
-            j = json.load(open(os.path.join(DIR, "places", n, "tried.json")))
-            snd = heard(n)
-            print(n, j["home"])
-            for i, p in enumerate(j["places"]):
-                print("   ", i, p, evidence(n, i, snd))
+            choose(n)
 
 
 if __name__ == "__main__":

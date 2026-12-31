@@ -73,7 +73,7 @@ def plate_tracks(name):
     if not path:
         return None
     os.makedirs(S.CACHE, exist_ok=True)
-    cache = os.path.join(S.CACHE, "%s-plate%d-%s.json" % (name, S.VERSION, kind))
+    cache = S.cached(name, "plate%d" % S.VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         _plate[name] = json.load(open(cache))
         return _plate[name]

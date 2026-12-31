@@ -107,8 +107,22 @@ def logit(model, x):
 
 # ---------------------------------------------------------------- the scan
 
+def found_scan(name):
+    p = os.path.join(bench.BENCH_DIR, "pitcher", "scan", name, "pitchscan.jsonl")
+    return p if os.environ.get("PITCHER") != "analysis" and os.path.exists(p) else None
+
+
+def cached(name, what, kind):
+    """The cache file of something read from a clip's scan; the scans of places mound.py found have their own."""
+    return os.path.join(CACHE, "%s%s-%s%s.json" % (name, "@found" if found_scan(name) else "", what, "" if kind == "scan" else "-" + kind))
+
+
 def scan_path(name, kind="scan"):
-    """The newest directorlab pitchscan of a clip, or None. Any other kind reads the wide scan (SCAN_WIDE=1 scan.sh)."""
+    """The newest directorlab pitchscan of a clip, or None. Any other kind reads the wide scan (SCAN_WIDE=1 scan.sh).
+    Where mound.py found the pitcher somewhere else than the analysis, one wide scan of the right place serves for all."""
+    p = found_scan(name)
+    if p:
+        return p
     if kind != "scan":
         p = os.path.join(bench.BENCH_DIR, "scan2", name, "pitchscan.jsonl")
         return p if os.path.exists(p) else None
@@ -152,7 +166,7 @@ def tracks(name, kind="scan"):
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-tracks%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
+    cache = cached(name, "tracks%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
     out = read_tracks(path, kind)
@@ -173,7 +187,7 @@ def read_tracks(path, kind="scan"):
             if d.get("j"):
                 j, (ox, oy) = d["j"], d.get("o", (0, 0))
                 seen += 1
-                if kind != "follow" or seen % 3 == 0:
+                if kind == "fine" or (kind == "scan" and head["pitchscan"] == 1) or seen % 3 == 0:
                     poses.append((d["t"], [((j[3 * i] - ox) * asp, j[3 * i + 1] - oy, j[3 * i + 2]) for i in range(15)]))
     if kind == "fine":
         poses = steadier(poses)
@@ -447,7 +461,7 @@ def ball_paths(name, kind="scan"):
     if not path:
         return None
     os.makedirs(CACHE, exist_ok=True)
-    cache = os.path.join(CACHE, "%s-ball%d%s.json" % (name, VERSION, "" if kind == "scan" else "-" + kind))
+    cache = cached(name, "ball%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
     fr = []
