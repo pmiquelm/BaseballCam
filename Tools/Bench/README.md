@@ -20,6 +20,7 @@ code.
 | `history.py` | Scores every recorded run again on the current marks; `rescore.sh` runs it |
 | `mound.py` | Finds the pitcher from the whole clip, for the pitch scans |
 | `live.py` | Reads and scores clips as a live game would, with nothing known from later: see *Judged live* |
+| `versions.json` | The versions' names and which code ids and recorded runs they are: see *Versions* |
 | `cost.py`, `costs.json` | What each version costs to run, and whether a phone could: see *What it costs to run* |
 | `rescore.sh` | One command: learns again and scores every option live, for the results page (`--whole`: with the whole clip known) |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
@@ -172,6 +173,23 @@ Every clip is scored by models learned without it, so its own marks never help i
 so the results page tags a clip without them *loose marks*. Every marked pitch has been exact since Dec 30. A warm-up mark that isn't exact covers
 2 s: a detection there isn't counted as false.
 
+### Versions
+
+`versions.json` maps these names to code ids and to the runs recorded under them; the results page reads it. A score always also says **live** or
+**whole clip**. A new approach that becomes a real version takes the next number; an experiment keeps a plain description.
+
+| Version | Code id | What it is | Live | Whole clip |
+|---|---|---|---|---|
+| V1 Rules | `scored` | Hand-set rules: a sharp sound after movement on the mound | 110, 123 | 129, 83 |
+| V2 Signals | `fused`, before `mound.py` | Learned signals: delivery, ball and pop | not scored | 165, 41 |
+| V3 Pitcher | `fused`, with `mound.py` | V2 that finds the pitcher itself | 181, 36 | 202, 22 |
+| V4 Lite | `plate` | V3 plus batter, catcher and umpire | 186, 26 | 204, 12 |
+| **V4 Full** (the default) | `fine+ball2+plate` | V4 Lite, the pitcher's body 30 times a second, a second ball finder | **187, 24** | 202, 13 |
+
+Found and false of 212 within 0.5 s. The whole-clip scores of V1 to V3 and V4 Lite are from the runs of Dec 31, 00:46 and 05:20, with the models of those runs, V4 Full's with today's models.
+
+V4 Lite and V4 Full are frozen, random draws included: a Swift port is checked against them number by number. New ideas become separate options.
+
 ### Options, and rescoring them all
 
 `ideas.py` holds options that can be switched on on top of `fused`; its first lines say what each one is. `fine+ball2+plate`
@@ -217,29 +235,29 @@ python3 Tools/Bench/live.py score plate      # any option, from those notes: min
 python3 Tools/Bench/live.py check Tke plate  # the proof: cut the clip short, and every call up to there must stay the same
 ```
 
-`check` cuts at 47, 152 and 333 s. The default, `plate` and `fused` pass on SDBM, Tke, zRQc, keR0 and elON (SDBM: the default and two others).
+`check` cuts at 47, 152 and 333 s. V4 Full, V4 Lite and V3 Pitcher pass on Tke, zRQc, keR0 and elON, and V4 Full on SDBM.
 
 All ten marked clips are used for development now, always scored by models that never saw the clip. **The clips kept aside are 7pFP, S3Cg, eG63,
 gWPd, n-yl and xgf2**: nobody looks at detections on them or chooses anything by them, so marks there make the next fair test.
 
-**The run of Dec 31, 12:35**, 212 pitches in 10 clips, within 0.5 s. Average and worst camera are F1: 100% is every pitch found and nothing false.
+**Live, the run of Dec 31, 12:35**, 212 pitches in 10 clips, within 0.5 s. Average and worst camera are F1: 100% is every pitch found and nothing false.
 Compute is minutes of an M4 iMac to read 10 minutes of video.
 
 | | Found | False | Average camera | Worst camera | Without the first minute (194) | Compute |
 |---|---|---|---|---|---|---|
-| **`fine+ball2+plate`** (`best`, the default) | **187** | **24** | 87% | 48% SDBM | 178, 20 | 9.6 |
-| `plate` | 186 | 26 | 87% | 50% SDBM | 178, 18 | 8.6 |
-| `ball2` | 184 | 34 | 84% | 46% SDBM | 177, 25 | 8.3 |
-| `fused` | 181 | 36 | 83% | 46% SDBM | 174, 26 | 8.1 |
-| `fine+ball2` | 179 | 44 | 81% | 46% SDBM | 172, 36 | 9.1 |
-| `fine` | 176 | 43 | 81% | 46% SDBM | 169, 35 | 8.9 |
+| **V4 Full** (`fine+ball2+plate`, the default) | **187** | **24** | 87% | 48% SDBM | 178, 20 | 9.6 |
+| **V4 Lite** (`plate`) | 186 | 26 | 87% | 50% SDBM | 178, 18 | 8.6 |
+| V3 + second ball finder (`ball2`) | 184 | 34 | 84% | 46% SDBM | 177, 25 | 8.3 |
+| **V3 Pitcher** (`fused`) | 181 | 36 | 83% | 46% SDBM | 174, 26 | 8.1 |
+| V3 + 30 bodies a second, second ball finder (`fine+ball2`) | 179 | 44 | 81% | 46% SDBM | 172, 36 | 9.1 |
+| V3 + 30 bodies a second (`fine`) | 176 | 43 | 81% | 46% SDBM | 169, 35 | 8.9 |
 | `delivery` alone | 171 | 35 | 81% | 48% SDBM | 162, 30 | 8.1 |
 | `pop` alone | 115 | 128 | 51% | 0% SDBM | 106, 124 | under 0.1 |
-| before the learned signals (`scored`) | 110 | 123 | 50% | 0% SDBM | 99, 115 | 7.6 |
+| **V1 Rules** (`scored`) | 110 | 123 | 50% | 0% SDBM | 99, 115 | 7.6 |
 | `ball` alone | 91 | 109 | 41% | 0% edR | 84, 101 | 7.6 |
 | `@plate`: the plate alone | 69 | 155 | 31% | 11% zRQc | 64, 146 | 8.6 |
 
-| Clip | Default, live | Default, whole clip |
+| Clip | V4 Full, live | V4 Full, whole clip |
 |---|---|---|
 | keR0 (18) | 18, 1 | 18, 1 |
 | Tke (19) | 18, 0 | 19, 0 |
@@ -276,7 +294,7 @@ minutes of video, 1 to be comfortable**: up to 1 "fits", up to 2 "tight", more "
 | Sound | under 0.1 | under 0.1 |
 | First analysis: the app does it anyway, so not counted | 1.9 | 2.0 |
 
-Two thirds of the default's cost is finding out who the pitcher is.
+Two thirds of V4 Full's cost is finding out who the pitcher is.
 
 ## Scoring (`directorlab score`)
 

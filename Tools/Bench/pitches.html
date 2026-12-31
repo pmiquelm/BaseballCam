@@ -142,21 +142,24 @@ const ALL = [
   { key: "sound",    name: "Any sharp sound", color: "var(--series-1)", what: "Every sharp noise in the field sound" },
   { key: "vision",   name: "Mound motion", color: "var(--series-2)", what: "Movement around the mound" },
   { key: "radar",    name: "Radar",    color: "var(--series-3)", what: "Pocket Radar pitch readings" },
-  { key: "combined", name: "Combined", color: "var(--series-4)", what: "What the detector proposes, all signals together" },
+  { key: "combined", name: "All signals", color: "var(--series-4)", what: "What the detector proposes, all signals together" },
 ];
 // The options of ideas.py, in one table of their own ("opt:" + name in the history); `needs` is what a live version would take.
 const OPTIONS = [
+  { group: "Versions", rows: [] },     // versions.json says which rows of a run they are
   { group: "One signal alone", rows: [
     ["delivery", "Delivery"], ["opt:@follow", "Delivery, following the camera"], ["opt:@fine", "Delivery, 30 poses a second"],
     ["ball", "Ball"], ["opt:@ball-follow", "Ball, following the camera"], ["opt:@ball2", "Ball, finder for grainy video"], ["pop", "Pop"], ["opt:@plate", "Plate: batter, catcher, umpire"]] },
-  { group: "All signals together", rows: [
-    ["opt:before", "Before the learned signals"], ["opt:fused", "Delivery, ball and pop (the default until Dec 31)"], ["combined", "Combined: the default"]] },
-  { group: "Delivery, ball and pop, plus one idea", rows: [
+  { group: "plus one idea", rows: [
     ["opt:follow", "+ following the camera"], ["opt:fine", "+ 30 poses a second"], ["opt:ball2", "+ ball finder for grainy video"],
     ["opt:plate", "+ plate"], ["opt:learn", "+ learning from the whole clip"], ["opt:live", "+ learning, looking only back"],
     ["opt:rhythm", "+ rhythm of the game"]] },
 ];
 let CRITERIA = ALL;   // the ones the chosen run has
+let versions = [];    // versions.json
+/** The version a criterion was in a run ({ name, what }), or undefined. */
+const versionOf = (run, key) => versions.find(v => v.rows.some(r => r.criterion === key && (!r.from || run >= r.from) && (!r.to || run <= r.to)));
+const mode = () => live() ? "live" : "whole clip";
 const GOAL = 0.95;
 // Set in the copy build_site.py publishes on GitHub Pages: the data is in the page, and there is no labeller.
 const PUBLISHED = window.PITCH_RESULTS || null;
@@ -230,20 +233,23 @@ const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" t
 function optionTable(run, set) {
   const have = new Set(results.filter(r => r.run === run).map(r => r.criterion));
   if (![...have].some(k => k.startsWith("opt:"))) return "";
-  const rows = runRows(run, set), known = new Set(OPTIONS.flatMap(g => g.rows.map(r => r[0])));
+  const named = [...have].filter(k => versionOf(run, k)).sort((a, b) => versions.indexOf(versionOf(run, a)) - versions.indexOf(versionOf(run, b)));
+  const rows = runRows(run, set), known = new Set([...named, ...OPTIONS.flatMap(g => g.rows.map(r => r[0]))]);
   const rest = [...have].filter(k => k.startsWith("opt:") && !known.has(k)).map(k => [k, "+ " + k.slice(4).split("+").map(o => ({
     follow: "following", fine: "30 poses", ball2: "ball finder", learn: "learning", live: "learning back" })[o] || o).join(", ")]);
-  const plain = have.has("opt:fused") ? "opt:fused" : "combined";   // until Dec 31, 2026 Combined was delivery, ball and pop
+  const plain = have.has("opt:fused") ? "opt:fused" : "combined";   // until Dec 31, 2026 the default was delivery, ball and pop
+  const plainName = (versionOf(run, plain) || { name: "Delivery, ball and pop" }).name;
   const base = sum(rows.filter(r => r.criterion === plain));
-  let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences are noise. The small numbers compare with delivery, ball and pop.</div>
+  let t = `<h2>Every version and option, ${mode()}</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences are noise. The small numbers compare with ${plainName}.</div>
     <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th>${live() ? `<th class="num">Compute</th>` : ""}<th class="num">Off by</th><th class="num">Average camera</th><th class="num">Worst</th></tr></thead><tbody>`;
-  for (const g of [...OPTIONS, { group: "Delivery, ball and pop, plus several ideas", rows: rest }]) {
-    const mine = g.rows.filter(([k]) => have.has(k));
-    if (mine.length) t += `<tr><th colspan="${live() ? 7 : 6}">${g.group}</th></tr>`;
+  for (const g of [...OPTIONS, { group: "plus several ideas", rows: rest }]) {
+    const plus = g.group.startsWith("plus");
+    const mine = g.group === "Versions" ? named.map(k => [k, versionOf(run, k)]) : g.rows.filter(([k]) => have.has(k) && !named.includes(k));
+    if (mine.length) t += `<tr><th colspan="${live() ? 7 : 6}">${plus ? plainName + ", " : ""}${g.group}</th></tr>`;
     for (const [k, name] of mine) {
       const s = sum(rows.filter(r => r.criterion === k));
-      const diff = s && base && g.group.startsWith("Delivery,") ? s.found - base.found : 0;
-      t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${esc(name)}</td>` + (s
+      const diff = s && base && plus ? s.found - base.found : 0;
+      t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${name.name ? `<b style="white-space:nowrap">${esc(name.name)}</b>${k === "combined" ? " (default then)" : ""}<br><span class="muted small">${esc(name.what)}</span>` : esc(name)}</td>` + (s
         ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td>${live() ? costCell(rows.filter(r => r.criterion === k)) : ""}<td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td><td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
         : `<td class="num muted" colspan="${live() ? 6 : 5}">no data</td></tr>`);
     }
@@ -254,7 +260,7 @@ function optionTable(run, set) {
 function render() {
   const run = $("run").value, set = $("set").value;
   const rows = runRows(run, set);
-  CRITERIA = ALL.filter(c => results.some(r => r.run === run && r.criterion === c.key));
+  CRITERIA = ALL.filter(c => results.some(r => r.run === run && r.criterion === c.key)).map(c => c.key === "combined" && versionOf(run, c.key) ? { ...c, name: versionOf(run, c.key).name } : c);
   const first = results.find(r => r.run === run);
   // A clip marked after a run was made has no detections there: it isn't counted, rather than counted as missed.
   const has = new Set(results.filter(r => r.run === run).map(r => r.clip)), lacks = marked.filter(c => !has.has(c));
@@ -264,7 +270,7 @@ function render() {
   let html = "";
 
   // Across videos: one tile per criterion
-  html += `<h2>Across videos</h2><div class="muted small">All ${setName(set)} clips in this run together. Goal: ${pct(GOAL)} of marked pitches found, with few false ones.</div><div class="tiles">`;
+  html += `<h2>Across videos, ${mode()}</h2><div class="muted small">All ${setName(set)} clips in this run together. Goal: ${pct(GOAL)} of marked pitches found, with few false ones.</div><div class="tiles">`;
   for (const c of CRITERIA) {
     const s = sum(rows.filter(r => r.criterion === c.key));
     if (!s) {
@@ -296,13 +302,13 @@ function render() {
   }
   html += `</tbody></table></div><div class="muted small">Score: 100% means every pitch found and nothing false; a miss and a false one cost the same. Average camera: the score of each clip by itself, averaged, so a clip with few pitches counts as much as any.</div>`;
   const paid = live() && costOf(rows);
-  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for the best mix, as slow test code).</div>`;
+  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for V4 Full, as slow test code).</div>`;
 
   html += optionTable(run, set);
 
   // Per video
   const clips = [...new Set(rows.map(r => r.clip))];
-  html += `<h2>Per video</h2><div class="muted small">${PUBLISHED ? "Click a clip to watch it on YouTube, from where the clip starts." : "Click a clip to open it in the labeller with the detector shown."} Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
+  html += `<h2>Per video, ${mode()}</h2><div class="muted small">${PUBLISHED ? "Click a clip to watch it on YouTube, from where the clip starts." : "Click a clip to open it in the labeller with the detector shown."} Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
   html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
   for (const name of clips) {
     const info = clipInfo[name] || {};
@@ -320,7 +326,7 @@ function render() {
   html += `</tbody></table></div>`;
 
   // Over time
-  html += `<h2>Over time</h2><div class="controls" style="margin-top:4px"><label>Clip <select id="trendClip"><option value="">shared clips (${setName(set)})</option>${
+  html += `<h2>Over time, ${mode()}</h2><div class="controls" style="margin-top:4px"><label>Clip <select id="trendClip"><option value="">shared clips (${setName(set)})</option>${
     marked.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
     <span class="muted small">One point per recorded run scored within ±${$("win").value} s, oldest on the left. Hover or tap for values.</span></div>
     <div class="muted small">Runs are compared only on the ${shared.length} clips they all share: ${esc(names(shared))}. So these numbers can differ from the ones above. Pick a clip to see only that one.</div>
@@ -360,7 +366,8 @@ function trends() {
   for (const d of [...data].reverse()) {
     t += `<tr><td style="white-space:nowrap">${esc(d.run.replace("T", " "))}</td><td><code>${esc(d.commit)}</code></td><td class="what">${esc(d.note)}</td><td class="num">±${d.match} s</td>${CRITERIA.map(c => {
       const s = d[c.key];
-      return `<td class="num">${s ? `${pct(s.rate)}<br><span class="muted small">${s.per10 == null ? "–" : s.per10.toFixed(1)} false/10 min</span>` : `<span class="muted">no data</span>`}</td>`;
+      const v = c.key === "combined" && versionOf(d.run, c.key);
+      return `<td class="num">${v ? `<b>${esc(v.name)}</b><br>` : ""}${s ? `${pct(s.rate)}<br><span class="muted small">${s.per10 == null ? "–" : s.per10.toFixed(1)} false/10 min</span>` : `<span class="muted">no data</span>`}</td>`;
     }).join("")}</tr>`;
   }
   $("runsTable").innerHTML = t + `</tbody></table>`;
@@ -413,7 +420,7 @@ function lineChart(el, data, get, opt) {
     const d = data[i];
     cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
     tip.innerHTML = `<b>${esc(d.run.replace("T", " "))}</b> <code>${esc(d.commit)}</code><div class="muted" style="margin:2px 0 6px">${esc(d.note)}</div>` +
-      CRITERIA.map(c => { const v = get(d[c.key]); return `<div class="row"><span><i class="swatch" style="background:${c.color}"></i>${c.name}</span><span>${v == null ? "no data" : opt.fmt(v)}</span></div>`; }).join("");
+      CRITERIA.map(c => { const v = get(d[c.key]), n = c.key === "combined" && versionOf(d.run, c.key); return `<div class="row"><span><i class="swatch" style="background:${c.color}"></i>${n ? esc(n.name) : c.name}</span><span>${v == null ? "no data" : opt.fmt(v)}</span></div>`; }).join("");
     tip.style.display = "block";
     const left = x(i) * box.width / W + 12;
     tip.style.left = Math.min(left, box.width - tip.offsetWidth) + "px";
@@ -437,6 +444,7 @@ document.addEventListener("pointerdown", ev => hideTips(ev.target.closest(".char
 async function load() {
   const r = PUBLISHED || await (await fetch("/api/pitch-results")).json();
   if (PUBLISHED) $("labeller").remove();
+  versions = r.versions || [];
   // Every run is scored again when the marks change (history.py); one that couldn't be isn't comparable.
   const now = r.results.reduce((a, x) => x.marks && (!a || x.run > a.run) ? x : a, null)?.marks;
   const current = x => !now || (x.marks && x.marks.commit === now.commit && x.marks.pitches === now.pitches);

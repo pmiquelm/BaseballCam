@@ -1,5 +1,8 @@
 # Pitch detector: log of ideas tried
 
+The versions' names (V1 Rules to V4 Full) are in [Tools/Bench/README.md](../Tools/Bench/README.md#versions): below, "best mix" is V4 Full, `plate` V4 Lite, and `fused` V3 Pitcher
+(V2 Signals before `mound.py`).
+
 **Since Dec 31, 08:11 every idea is judged live** (`live.py`: nothing from later is known, calls at most 2.5 s after the ball) on all ten marked clips, 212
 pitches, each by models that never saw the clip, and by what it costs to run. Those rows are in the second table, *Live*. The first table was judged
 with the whole clip known:
@@ -66,6 +69,6 @@ Found + false of 212 within 0.5 s, then the average and the worst camera (F1), t
 
 | Date | Idea | Why | Result | Kept? | Variants tried |
 |---|---|---|---|---|---|
-| Dec 31 | Play each clip as a game: past only, a call 2.2 s after the ball, never taken back | The owner's rule: it has to work live | Best mix 187+24, 87%, 48% (SDBM), 9.6 min. The same models with the whole clip: 202+13. Cut short at three moments, every call stays the same (45 checks) | Kept: the way everything is judged | 1 |
-| Dec 31 | The same for the options | Which mix is best live? | `plate` 186+26 (8.6 min), `ball2` 184+34, `fused` 181+36, `fine` 176+43. `plate` is as good as the best mix within chance, and cheaper | `plate` is the starting point for a light version | 11 options |
+| Dec 31 | Play each clip as a game: past only, a call 2.2 s after the ball, never taken back | The owner's rule: it has to work live | V4 Full 187+24, 87%, 48% (SDBM), 9.6 min. The same models with the whole clip: 202+13. Cut short at three moments, every call stays the same (45 checks) | Kept: the way everything is judged | 1 |
+| Dec 31 | The same for the options | Which mix is best live? | V4 Lite 186+26 (8.6 min), `ball2` 184+34, V3 Pitcher 181+36, `fine` 176+43. V4 Lite is as good as V4 Full within chance, and cheaper | V4 Lite is the starting point for a light version | 11 options |
 | Dec 31 | The pitcher's box from a whole-clip reading, used only once the live choice had found him | One reading per clip instead of one per place chosen | 73+12 against 70+10 on 4 clips; but the box itself knows the future | Dropped | 1 |

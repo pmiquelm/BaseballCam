@@ -1564,7 +1564,7 @@ scores enough, is a pitch. A clip without the scans these need falls back to an 
 learned, and its scores: [Tools/Bench/README.md](../Tools/Bench/README.md).
 
 It is judged **as a live game**: a clip is scored by what was seen and heard up to each moment, a call comes at most 2.5 s after the ball
-and can't be taken back (`live.py`). That finds 187 of 212 pitches with 24 false; knowing the whole clip it was 202 and 13. The default takes about
+and can't be taken back (`live.py`). Today's version, V4 Full, finds 187 of 212 pitches live with 24 false; with the whole clip known it was 202 and 13. It takes about
 9.6 minutes of an M4 iMac per 10 minutes of video, and a phone can probably spare 1 to 2, so a lighter version is the next step.
 
 **Plausibility** comes first: a pitch is only possible while two of umpire, batter and catcher are in place (judged over
