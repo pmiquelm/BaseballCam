@@ -41,13 +41,15 @@ def rescored(rows):
         r, truth = dict(r), truths.get(r["clip"])
         before = r.pop("marks", None)
         if truth and r.get("times") is not None:
-            det = [{"t": t} for t in r["times"]]
+            det = [dict(t=t, said=s) for t, s in zip(r["times"], r["said"])] if r.get("said") else [{"t": t} for t in r["times"]]
             real = [p for p in truth["pitches"] if p.get("kind") != "warmup"]
             at = pitches.in_windows(truth, det)
             r.pop("exactAt", None)
             r.update(at["0.5"], match=0.5, marked=len(real), exact=sum(1 for p in real if p.get("snapped")), at=at, marks=which)
             if r["exact"]:
                 r["exactAt"] = pitches.in_windows(pitches.exact_only(truth), det)
+            if r.get("live"):
+                r.update(pitches.live_extra(truth, det))
             if r.get("windupMedian") is not None and before != which:
                 r["windupMedian"] = None  # the detected windups aren't stored, so this one can't be redone
         out.append(r)

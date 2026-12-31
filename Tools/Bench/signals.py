@@ -112,6 +112,12 @@ def found_scan(name):
     return p if os.environ.get("PITCHER") != "analysis" and os.path.exists(p) else None
 
 
+def sure_place(name):
+    """False where mound.py isn't sure that the person it found is the pitcher."""
+    p = os.path.join(bench.BENCH_DIR, "pitcher", "found", name + ".json")
+    return not os.path.exists(p) or json.load(open(p)).get("sure", True)
+
+
 def cached(name, what, kind):
     """The cache file of something read from a clip's scan; the scans of places mound.py found have their own."""
     return os.path.join(CACHE, "%s%s-%s%s.json" % (name, "@found" if found_scan(name) else "", what, "" if kind == "scan" else "-" + kind))
@@ -176,6 +182,11 @@ def tracks(name, kind="scan"):
 
 def read_tracks(path, kind="scan", until=1e9):
     """until: the clip's usual sizes, place and motion are taken from before this time only."""
+    return as_tracks(read_poses(path, kind), until)
+
+
+def read_poses(path, kind):
+    """The pitcher's poses [(t, joints)] and the mound's motion (times, values) in a scan."""
     poses, mt, mv, seen = [], [], [], 0
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
@@ -192,6 +203,11 @@ def read_tracks(path, kind="scan", until=1e9):
                     poses.append((d["t"], [((j[3 * i] - ox) * asp, j[3 * i + 1] - oy, j[3 * i + 2]) for i in range(15)]))
     if kind == "fine":
         poses = steadier(poses)
+    return poses, mt, mv, kind
+
+
+def as_tracks(read, until=1e9):
+    poses, mt, mv, kind = read
     end = max(mt[-1] if mt else 0, poses[-1][0] if poses else 0)
     n = int(end * GRID) + 1
     # body height: ankles to neck while standing
@@ -445,6 +461,13 @@ def roots(name):
     cache = cached(name, "roots%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
+    out = roots_in(path)
+    os.makedirs(CACHE, exist_ok=True)
+    save(out, cache)
+    return out
+
+
+def roots_in(path):
     out = []
     with open(path, encoding="utf-8") as f:
         h = json.loads(f.readline())
@@ -457,8 +480,6 @@ def roots(name):
                 ox, oy = d.get("o", (0, 0))
                 out.append((d["t"], round((sum(j[3 * i] for i in seen) / len(seen) - ox) * asp / H, 3),
                             round((sum(j[3 * i + 1] for i in seen) / len(seen) - oy) / H, 3)))
-    os.makedirs(CACHE, exist_ok=True)
-    save(out, cache)
     return out
 
 
@@ -476,7 +497,10 @@ def standing(rt, t):
 
 def rubber(name, dels):
     """Where the pitcher stands before the clip's clearest deliveries: a pitcher always starts from the same few inches."""
-    at = roots(name)
+    return usual_place(roots(name), dels)
+
+
+def usual_place(at, dels):
     if len(at) < 50:
         return None
     gaps = sorted(b[0] - a[0] for a, b in zip(at, at[1:]))
@@ -534,6 +558,12 @@ def ball_paths(name, kind="scan"):
     cache = cached(name, "ball%d" % VERSION, kind)
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return json.load(open(cache))
+    out = paths_in(path, kind)
+    save(out, cache)
+    return out
+
+
+def paths_in(path, kind):
     fr = []
     with open(path, encoding="utf-8") as f:
         h = json.loads(f.readline())
@@ -593,9 +623,7 @@ def ball_paths(name, kind="scan"):
                         v0=vy1 - ay * dur, v1=vy1 + ay * dur, ay=ay, rx=qx[1], ry=ry,
                         fill=len(tr) / (tr[-1][0] - tr[0][0] + 1.0), peak=median([p[3] for _, p in tr]),
                         grow=median([p[2] for _, p in tr[-4:]]) / max(1.0, median([p[2] for _, p in tr[:4]]))))
-    out = [dict((k, round(v, 4)) for k, v in b.items()) for b in out]
-    save(out, cache)
-    return out
+    return [dict((k, round(v, 4)) for k, v in b.items()) for b in out]
 
 
 SHORTEST = 0.17    # s: shorter paths are mostly picture noise that happens to line up
@@ -692,11 +720,21 @@ def sounds(name, src, env, bg, onsets):
     v = bench.video_path(name) if src == "files" else None
     if os.path.exists(cache) and (not v or os.path.getmtime(cache) > os.path.getmtime(v)):
         return json.load(open(cache))
+    out = spectra(read_pcm(name, src), env, bg, onsets)
+    save(out, cache)
+    return out
+
+
+def read_pcm(name, src):
     raw = subprocess.run([bench.FFMPEG, "-nostdin", "-v", "error"] + bench.ffmpeg_input(name, "audio", src) +
                          ["-vn", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     pcm = array.array("h")
     pcm.frombytes(raw[:len(raw) // 2 * 2])
+    return pcm
+
+
+def spectra(pcm, env, bg, onsets):
     out = []
     for t, prom in onsets:
         i = int(t * RATE)
@@ -711,7 +749,6 @@ def sounds(name, src, env, bg, onsets):
         x += [tot[k] - tot[0], tot[k] - tot[5], tot[k] - tot[7], prom,
               max(0.0, max(env[max(0, e - 150):max(1, e - 5)]) - bg[e]), max(env[e + 30:e + 150] or [bg[e]]) - bg[e]]
         out.append([t, [round(a, 1) for a in x]])
-    save(out, cache)
     return out
 
 
@@ -779,7 +816,8 @@ SIGNALS = ("delivery", "ball", "pop")
 
 def candidates(sig):
     """sig: {signal: [{t, score}] or None}. One candidate per moment, timed by the ball if there is a clear one, then the
-    sound, then the delivery; with the best score of every signal near it."""
+    sound, then the delivery; with the best score of every signal near it. With sig["slack"] (live.py) only what was complete
+    (`done`) that long after the first of them counts, and `upto` says when that was."""
     delay = sig.get("delay", 0.0)
     floor = {"delivery": 0.25, "ball": -2.0, "pop": -3.0}
     ev = []
@@ -795,7 +833,17 @@ def candidates(sig):
             if j != k and (j not in near or f["score"] > near[j][1]["score"]):
                 near[j] = (u, f)
         near[k] = (t, e)
-        out.append({"t": t, "by": k, "near": near})
+        c = {"t": t, "by": k, "near": near}
+        if "slack" in sig:
+            while near:
+                c["upto"] = min(u for u, _ in near.values()) + sig["slack"]
+                late = [j for j in near if near[j][1]["done"] > c["upto"] + 1e-9]
+                if not late:
+                    break
+                del near[max(late, key=lambda j: near[j][1]["done"])]
+            if k not in near:
+                continue
+        out.append(c)
     return out
 
 
@@ -825,7 +873,7 @@ def support_part(c, use, sig, alone=False):
             x += [w, w if k in c["near"] else 0.0, w * clip_score(c, k)]
     if sig.get("plate"):   # ideas.py: what the plate looked like at that moment
         import ideas
-        x += [1.0, max(-1.0, min(2.0, ideas.plate_at(sig["plate"], c["t"])))]
+        x += [1.0, max(-1.0, min(2.0, ideas.plate_at(sig["plate"], c["t"], c.get("upto"))))]
     return x
 
 
@@ -879,8 +927,9 @@ def fused(name, sig, models, plausible, use=SIGNALS):
                 if plausible(name, e["t"])]
     m = models["fused"]["+".join(use)]
     out = []
-    for c in candidates(dict((k, v) for k, v in sig.items() if k in use or k in ("delay", "trust"))):
-        c["plausible"], c["set"] = plausible(name, c["t"]), on_rubber(sig, c["t"])
+    for c in candidates(dict((k, v) for k, v in sig.items() if k in use or k in ("delay", "trust", "slack"))):
+        c["plausible"] = plausible(name, c["t"], c["upto"]) if "upto" in c else plausible(name, c["t"])
+        c["set"] = on_rubber(sig, c["t"])
         if "delivery" in use:
             s = logit(m["delivery"], delivery_part(c))
             s += logit(m["support"], support_part(c, use, sig)) if len(use) > 1 else 0.0

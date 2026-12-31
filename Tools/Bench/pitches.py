@@ -93,6 +93,8 @@ MOUND_FPS = 30
 MOUND_PEAK = 0.6     # smallest motion peak (mean grey-level change per pixel, 48x36 crop) that can be a delivery
 MOUND_STILL = 0.35   # largest mean motion 2.0-1.2 s before the peak: the pitcher was set
 MATCH = 0.5          # s, scoring window (same as the labeller)
+LATEST = 2.5         # s after the ball: a live call made later than this doesn't find the pitch (`said`, live.py)
+WARM_UP = 60.0       # s: live scores are also kept without the first minute, which a real game spends warming up
 WARM_MATCH = 2.0     # s around an unsnapped warm-up mark where a detection isn't counted as false
 PRE_WEIGHT = 0.5     # scored: dB taken off per dB the 1.5 s before a sound stands above the background
 MOTION_WEIGHT = 2.0  # scored: points per doubling of mound motion before the sound
@@ -604,7 +606,7 @@ def score(truth, det):
     warm = [(p["t"], MATCH if p.get("snapped") else max(MATCH, WARM_MATCH))
             for p in truth.get("pitches", []) if p.get("kind") == "warmup"]
     pairs = sorted((abs(d["t"] - m["t"]), i, j) for i, m in enumerate(marked) for j, d in enumerate(det)
-                   if abs(d["t"] - m["t"]) <= MATCH)
+                   if abs(d["t"] - m["t"]) <= MATCH and d.get("said", m["t"]) - m["t"] <= LATEST)
     mi, dj, errs = set(), set(), []
     for _, i, j in pairs:
         if i in mi or j in dj:
@@ -642,7 +644,8 @@ def main():
     ap.add_argument("--record", metavar="NOTE",
                     help="score every labelled clip by each criterion and add it to the results history; "
                          "--signal is what counts as 'combined'")
-    ap.add_argument("--options", action="store_true", help="with --record: also every option of ideas.py")
+    ap.add_argument("--options", action="store_true", help="with --record: also every other detector and option")
+    ap.add_argument("--whole", action="store_true", help="with --record: read each clip whole, as until Dec 31, 2026, and not live (live.py)")
     ap.add_argument("--match", type=float, default=MATCH,
                     help="scoring window in s (default %.1f, the labeller's rule)" % MATCH)
     ap.add_argument("--no-plausible", action="store_true", help="keep detections when no pitch is plausible")
@@ -737,12 +740,35 @@ def in_windows(truth, det):
     return at
 
 
+def warmed_up(truth, det):
+    """The score without the first minute: its pitches count neither way."""
+    later = dict(truth, pitches=[p if p["t"] >= WARM_UP else dict(p, kind="warmup") for p in truth["pitches"]])
+    det = [d for d in det if d["t"] >= WARM_UP]
+    return {"marked": sum(1 for p in later["pitches"] if p.get("kind") != "warmup"), "at": in_windows(later, det)}
+
+
+def live_extra(truth, det):
+    """What a live row has besides: when the calls were made, how long after the ball, and the score after the warm-up."""
+    delays = []
+    for p in truth["pitches"]:
+        near = [d for d in det if p.get("snapped") and abs(d["t"] - p["t"]) <= 0.5]
+        if near:
+            delays.append(min(near, key=lambda d: abs(d["t"] - p["t"]))["said"] - p["t"])
+    return {"live": True, "said": [d["said"] for d in det], "warmedUp": warmed_up(truth, det),
+            "delayMedian": round(percentile(delays, 0.5), 2) if delays else None, "delayP90": round(percentile(delays, 0.9), 2) if delays else None}
+
+
 def clip_rows(job):
     """One clip's results: a row per criterion, or the row of one option of ideas.py (criterion "opt:<name>")."""
     name, option, a, common = job
     truth = json.load(open(os.path.join(TRUTH_DIR, name + ".json"), encoding="utf-8"))
     src = a.source or ("files" if bench.video_path(name) else "stream")
-    if option:
+    if option and option[:5] == "live:":
+        import live
+        dets = {option[5:]: live.called(name, option[5:])}
+        have = {k: v is not None for k, v in dets.items()}
+        dets = {k: v or [] for k, v in dets.items()}
+    elif option:
         import ideas
         det = detect(name, "scored", src)[0] if option == "before" else ideas.detect(name, option, src)
         have, dets = {"opt:" + option: det is not None}, {"opt:" + option: det or []}
@@ -763,6 +789,8 @@ def clip_rows(job):
         row.update(row["at"]["%g" % MATCH])
         if crit in ("delivery", "combined") or option:
             row["windupMedian"] = windup_error(real, det)
+        if option and option[:5] == "live:":
+            row.update(live_extra(truth, det))
         rows.append(row)
     return rows
 
@@ -790,9 +818,12 @@ def record(a):
         except (OSError, ValueError):
             continue
     options = [None]
+    import live
+    if not a.whole:
+        options = ["live:" + o for o in (live.EVERY if a.options else live.EVERY[:1])]
     try:
         import ideas
-        if a.options and os.path.exists(ideas.MODELS):
+        if a.whole and a.options and os.path.exists(ideas.MODELS):
             options += ["before"] + [o for o in ideas.EVERY if o != (BEST if a.signal == "best" else a.signal)]
     except ImportError:
         pass

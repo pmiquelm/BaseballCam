@@ -102,17 +102,27 @@
 <header>
   <h1>Pitch detection results</h1>
   <a href="/" id="labeller">← Labeller</a>
-  <span class="muted small">Each run of <code>pitches.py --record</code> scores every labelled clip by each signal alone and by all combined.</span>
+  <span class="muted small">Each run scores every labelled clip by each signal alone and by all combined.</span>
 </header>
 <p id="marks" class="small"></p>
 
+<p id="how" class="small"></p>
+
 <div class="controls">
+  <label>Judged <select id="mode">
+    <option value="live">live</option>
+    <option value="whole">whole clip, not live</option>
+  </select></label>
   <label>Run <select id="run"></select></label>
   <label>Clips <select id="set">
     <option value="all">all labelled</option>
-    <option value="tune">tuning only</option>
-    <option value="test">held out only</option>
+    <option value="tune">development only</option>
+    <option value="test">test only</option>
     <option value="exact" id="exactOnly">exact marks only</option>
+  </select></label>
+  <label id="countLabel">Count <select id="count">
+    <option value="all">from the first pitch</option>
+    <option value="warm">after the first minute</option>
   </select></label>
   <label>Found within <select id="win"></select></label>
   <span id="runInfo" class="muted small"></span>
@@ -137,7 +147,7 @@ const OPTIONS = [
     ["delivery", "Delivery"], ["opt:@follow", "Delivery, following the camera"], ["opt:@fine", "Delivery, 30 poses a second"],
     ["ball", "Ball"], ["opt:@ball-follow", "Ball, following the camera"], ["opt:@ball2", "Ball, finder for grainy video"], ["pop", "Pop"], ["opt:@plate", "Plate: batter, catcher, umpire"]] },
   { group: "All signals together", rows: [
-    ["opt:before", "Before the learned signals"], ["opt:fused", "Delivery, ball and pop (the default until Dec 31)"], ["combined", "Combined: what the detector proposes"]] },
+    ["opt:before", "Before the learned signals"], ["opt:fused", "Delivery, ball and pop (the default until Dec 31)"], ["combined", "Combined: the default"]] },
   { group: "Delivery, ball and pop, plus one idea", rows: [
     ["opt:follow", "+ following the camera"], ["opt:fine", "+ 30 poses a second"], ["opt:ball2", "+ ball finder for grainy video"],
     ["opt:plate", "+ plate"], ["opt:learn", "+ learning from the whole clip"], ["opt:live", "+ learning, looking only back"],
@@ -150,7 +160,7 @@ const PUBLISHED = window.PITCH_RESULTS || null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const pct = x => x == null ? "–" : Math.round(100 * x) + "%";
-let history = [], results = [], clipInfo = {}, runs = [], exactClips = new Set(), marked = [], shared = [];
+let everything = [], history = [], results = [], clipInfo = {}, runs = [], exactClips = new Set(), marked = [], shared = [];
 const names = l => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1];
 
 // The history as scored within the chosen window. A run holds several windows ("at"), an older one only its own.
@@ -159,11 +169,16 @@ function windowsOf(run) {
   return f.at ? Object.keys(f.at).map(Number).sort((a, b) => a - b) : [f.match];
 }
 function useWindow(w) {
-  results = history.filter(r => r.at ? r.at[w] : r.match === w).map(r => r.at ? { ...r, ...r.at[w], match: w } : r);
+  const warm = live() && $("count").value === "warm";
+  results = history.filter(r => r.at ? r.at[w] : r.match === w).map(r => !r.at ? r
+    : warm ? { ...r, ...r.warmedUp.at[w], marked: r.warmedUp.marked, minutes: Math.max(0, r.minutes - 1), exactAt: null, match: w } : { ...r, ...r.at[w], match: w });
   runs = [...new Set(results.map(r => r.run))].sort();
 }
+const live = () => $("mode").value === "live";
+// 1 = every pitch found and nothing false; what is missed and what is false count alike.
+const scoreOf = (marked, found, extra) => 2 * found / Math.max(1, marked + found + (extra || 0));
 function inSet(r, set) { return set === "all" || (set === "exact" ? exactClips.has(r.clip) : r.set === set); }
-const setName = set => ({ all: "labelled", tune: "tuning", test: "held-out", exact: "exactly marked" })[set];
+const setName = set => ({ all: "labelled", tune: "development", test: "test", exact: "exactly marked" })[set];
 
 function clipLink(name, run) {
   const info = clipInfo[name];
@@ -184,7 +199,11 @@ function sum(rows) {  // one criterion over some clips
   const late = have.reduce((a, r) => a + (r.late || 0), 0), early = have.reduce((a, r) => a + (r.early || 0), 0);
   // median of per-clip medians, weighted by found: good enough for a summary, exact per clip below
   const meds = errs.flatMap(r => Array(r.found).fill(r.errMedian)).sort((a, b) => a - b);
-  return { marked, found, rate: marked ? found / marked : null, extra: counted.length ? extra : null,
+  const each = have.map(r => ({ clip: r.clip, v: scoreOf(r.marked, r.found, r.extra) })).sort((a, b) => a.v - b.v);
+  const waits = have.filter(r => r.delayMedian != null).flatMap(r => Array(r.found).fill(r.delayMedian)).sort((a, b) => a - b);
+  return { score: scoreOf(marked, found, extra), average: each.reduce((a, e) => a + e.v, 0) / each.length, worst: each[0],
+           wait: waits.length ? waits[waits.length >> 1] : null, waitMost: waits.length ? Math.max(...have.map(r => r.delayP90 || 0)) : null,
+           marked, found, rate: marked ? found / marked : null, extra: counted.length ? extra : null,
            per10: counted.length && minutes ? 10 * extra / minutes : null, clips: have.length,
            med: meds.length ? meds[meds.length >> 1] : null, late, early };
 }
@@ -207,16 +226,16 @@ function optionTable(run, set) {
   const plain = have.has("opt:fused") ? "opt:fused" : "combined";   // until Dec 31, 2026 Combined was delivery, ball and pop
   const base = sum(rows.filter(r => r.criterion === plain));
   let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences are noise. The small numbers compare with delivery, ball and pop.</div>
-    <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th></tr></thead><tbody>`;
+    <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th><th class="num">Average camera</th><th class="num">Worst</th></tr></thead><tbody>`;
   for (const g of [...OPTIONS, { group: "Delivery, ball and pop, plus several ideas", rows: rest }]) {
     const mine = g.rows.filter(([k]) => have.has(k));
-    if (mine.length) t += `<tr><th colspan="4">${g.group}</th></tr>`;
+    if (mine.length) t += `<tr><th colspan="6">${g.group}</th></tr>`;
     for (const [k, name] of mine) {
       const s = sum(rows.filter(r => r.criterion === k));
       const diff = s && base && g.group.startsWith("Delivery,") ? s.found - base.found : 0;
       t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${esc(name)}</td>` + (s
-        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td></tr>`
-        : `<td class="num muted" colspan="3">no data</td></tr>`);
+        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td><td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
+        : `<td class="num muted" colspan="5">no data</td></tr>`);
     }
   }
   return t + `</tbody></table></div>`;
@@ -230,7 +249,7 @@ function render() {
   // A clip marked after a run was made has no detections there: it isn't counted, rather than counted as missed.
   const has = new Set(results.filter(r => r.run === run).map(r => r.clip)), lacks = marked.filter(c => !has.has(c));
   const only = first && lacks.length ? ` · <b>covers ${has.size} of the ${marked.length} marked clips</b>: ${esc(names(lacks))} ${lacks.length > 1 ? "aren't" : "isn't"} in this run and ${lacks.length > 1 ? "don't" : "doesn't"} count as missed` : "";
-  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · scored within ±${first.match} s${only}` : "";
+  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · found = within ±${first.match} s${live() ? " and called at most 2.5 s after the ball" : ""}${only}` : "";
   if (!rows.length) { $("content").innerHTML = `<div class="panel empty">No results for these clips in this run.</div>`; return; }
   let html = "";
 
@@ -251,22 +270,21 @@ function render() {
       <div class="sub">${s.found} of ${s.marked} pitches found · ${s.clips} clip${s.clips > 1 ? "s" : ""}</div>
       <div class="sub">${s.extra == null ? "false triggers not counted" : `${s.extra} false triggers (${s.per10.toFixed(1)} per 10 min)`}</div>
       <div class="sub">${s.med == null ? "" : `timing: median ${s.med.toFixed(2)} s off · ${s.late} late / ${s.early} early`}</div>
+      ${s.wait == null ? "" : `<div class="sub">called ${s.wait.toFixed(1)} s after the ball</div>`}
       <div class="goal ${met ? "met" : "muted"}">${met ? "✓ Goal met" : `Goal not met (${pct(GOAL)})`}</div></div>`;
   }
   html += `</div>`;
 
-  // Across videos, tuning vs held out
-  html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Tuning: found</th><th class="num">false / 10 min</th><th class="num">Held out: found</th><th class="num">false / 10 min</th><th class="num">Median timing</th><th class="num">Late / early</th></tr></thead><tbody>`;
-  const all = runRows(run, set === "exact" ? "exact" : "all");
+  // Across videos: every camera counts the same
+  html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Found</th><th class="num">False</th><th class="num">Score</th><th class="num">Average camera</th><th class="num">Worst camera</th><th class="num">Median timing</th>${live() ? `<th class="num">Called after</th>` : ""}</tr></thead><tbody>`;
   for (const c of CRITERIA) {
-    const t = sum(all.filter(r => r.criterion === c.key && r.set === "tune")), h = sum(all.filter(r => r.criterion === c.key && r.set === "test"));
-    const b = sum(all.filter(r => r.criterion === c.key));
-    const f = s => s ? `${pct(s.rate)} <span class="muted small">(${s.found}/${s.marked})</span>` : `<span class="muted">no data</span>`;
-    const e = s => s && s.per10 != null ? s.per10.toFixed(1) : "–";
-    html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td><td class="num">${f(t)}</td><td class="num">${e(t)}</td><td class="num">${f(h)}</td><td class="num">${e(h)}</td>
-      <td class="num">${b && b.med != null ? b.med.toFixed(2) + " s" : "–"}</td><td class="num">${b ? b.late + " / " + b.early : "–"}</td></tr>`;
+    const b = sum(rows.filter(r => r.criterion === c.key));
+    html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td>` + (!b ? `<td class="muted" colspan="${live() ? 7 : 6}">no data</td></tr>`
+      : `<td class="num">${pct(b.rate)} <span class="muted small">(${b.found}/${b.marked})</span></td><td class="num">${b.extra ?? "–"}</td><td class="num">${pct(b.score)}</td>
+      <td class="num">${pct(b.average)}</td><td class="num">${pct(b.worst.v)} <span class="muted small">${esc(b.worst.clip)}</span></td><td class="num">${b.med != null ? b.med.toFixed(2) + " s" : "–"}</td>${
+      live() ? `<td class="num">${b.wait == null ? "–" : `${b.wait.toFixed(1)} s <span class="muted small">up to ${b.waitMost.toFixed(1)}</span>`}</td>` : ""}</tr>`);
   }
-  html += `</tbody></table></div>`;
+  html += `</tbody></table></div><div class="muted small">Score: 100% means every pitch found and nothing false; a miss and a false one cost the same. Average camera: the score of each clip by itself, averaged, so a clip with few pitches counts as much as any.</div>`;
 
   html += optionTable(run, set);
 
@@ -276,7 +294,7 @@ function render() {
   html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
   for (const name of clips) {
     const info = clipInfo[name] || {};
-    html += `<tr><td>${clipLink(name, run)} <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "held out" : "tuning"}</span>${exactClips.has(name) ? "" : ` <span class="tag" title="Marked while watching: up to a second or so off, so a narrow window isn't a fair test">loose marks</span>`}</td>
+    html += `<tr><td>${clipLink(name, run)} <span class="tag">${(rows.find(r => r.clip === name) || {}).set === "test" ? "test" : "development"}</span>${exactClips.has(name) ? "" : ` <span class="tag" title="Marked while watching: up to a second or so off, so a narrow window isn't a fair test">loose marks</span>`}</td>
       <td class="muted small" style="min-width:200px;max-width:320px">${esc(info.camera || "")}</td>`;
     for (const c of CRITERIA) {
       const r = rows.find(x => x.clip === name && x.criterion === c.key);
@@ -413,7 +431,25 @@ async function load() {
   const left = new Set(r.results.filter(x => !current(x)).map(x => x.run)).size;
   if (now) $("marks").innerHTML = `Every run is scored on today's marks: <b>${now.pitches} pitches in ${now.clips} clips</b>, ${now.exact === now.pitches ? "all marked to the frame" : `${now.exact} of them marked to the frame`} (commit <code>${esc(now.commit)}</code>${now.edited ? ", with changes since" : ""}). Older runs keep what they detected then.` +
     (left ? ` ${left} run${left > 1 ? "s are" : " is"} left out: scored on older marks.` : "");
-  history = r.results.filter(current); clipInfo = Object.fromEntries(r.clips.map(c => [c.name, c]));
+  clipInfo = Object.fromEntries(r.clips.map(c => [c.name, c]));
+  // Which clips are for development and which for testing is today's split: old runs count by it too.
+  everything = r.results.filter(current).map(x => clipInfo[x.clip] ? { ...x, set: clipInfo[x.clip].set } : x);
+  if (!everything.some(x => x.live)) $("mode").value = "whole";
+  else $("mode").value = sessionStorage.getItem("mode") || "live";
+  $("mode").onchange = () => { sessionStorage.setItem("mode", $("mode").value); start(now); };
+  start(now);
+}
+
+// Live and whole-clip runs are never compared with each other: the page shows one kind at a time.
+function start(now) {
+  history = everything.filter(x => !!x.live === live());
+  $("countLabel").style.display = live() ? "" : "none";
+  const tests = everything.some(x => x.set === "test");
+  $("how").innerHTML = (live()
+    ? `<b>Live:</b> each clip is played as in a game. Every step knows only what came before, the call comes at most 2.5 s after the ball, and nothing is taken back. Pitches before the detector is ready count as missed.`
+    : `<b>Whole clip, not live:</b> the detector read each clip to its end before deciding, which a game doesn't allow. Kept to compare with; these aren't the detector's real scores.`)
+    + ` Each clip is scored by models that never learned from it.`
+    + (tests ? "" : ` Since Dec 31, 2026 all ten marked clips are used to develop the detector (SDBM, edR, EHYt and 4uVR were held out before), so a fair test needs marks on clips kept aside: 7pFP, S3Cg, eG63, gWPd, n-yl and xgf2.`);
   const all = [...new Set(history.map(x => x.run))].sort();
   const newest = {};
   for (const x of history) if (x.exact != null && !(newest[x.clip]?.run > x.run)) newest[x.clip] = x;
@@ -423,7 +459,7 @@ async function load() {
   const pairs = new Set(history.map(x => x.run + " " + x.clip));
   shared = marked.filter(c => full.every(run => pairs.has(run + " " + c)));
   const allExact = !!now && now.exact === now.pitches;   // then "exact marks only" is every clip
-  if (allExact) $("exactOnly").remove();
+  if (allExact && $("exactOnly")) $("exactOnly").remove();
   if (!all.length) {
     $("content").innerHTML = `<div class="panel empty">No results yet. Run <code>python3 Tools/Bench/pitches.py --record "what changed"</code>.</div>`;
     return;
@@ -444,11 +480,12 @@ async function load() {
   };
   $("run").onchange = () => pickWindow(Number(sessionStorage.getItem("win")) || 0.5);
   $("win").onchange = () => { sessionStorage.setItem("win", $("win").value); pickWindow(Number($("win").value)); };
+  $("count").onchange = () => pickWindow(Number($("win").value));
   $("set").onchange = () => { sessionStorage.setItem("set", $("set").value); render(); };
-  let width = innerWidth;  // phones also send "resize" when scrolling hides the address bar
-  window.addEventListener("resize", () => { if (innerWidth !== width && $("trendClip")) { width = innerWidth; trends(); } });
   $("run").onchange();
 }
+let width = innerWidth;  // phones also send "resize" when scrolling hides the address bar
+window.addEventListener("resize", () => { if (innerWidth !== width && $("trendClip")) { width = innerWidth; trends(); } });
 load();
 </script>
 </body>
