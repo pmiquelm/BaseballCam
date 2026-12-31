@@ -169,8 +169,8 @@ case, and power it with a cable rather than a battery pack strapped to it.
 
 ## Speed test (pitch detection)
 
-**Settings › Speed test** measures whether this phone could detect pitches live: on a saved clip, and while filming. It only does the
-work and times it; nothing is detected. What it measures and how to compare with the Mac: [docs/SpeedTest.md](docs/SpeedTest.md).
+**Settings › Speed test** runs the live pitch detector (V4 Lite or V4 Full) on a saved clip or while filming, lists the pitches it calls and
+measures if this phone keeps up. The stream doesn't show them. What it measures, what's missing and how to compare with the Mac: [docs/SpeedTest.md](docs/SpeedTest.md).
 
 ## Recording to an external SSD
 
@@ -675,8 +675,8 @@ BaseballCam/
   Capture/    CameraDiscovery (find wide+tele pair), FormatSelector, MultiCamController (AVCaptureMultiCamSession)
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
-  Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic), PitchVision and SpeedTest
-              (the pitch detector's steps and their speed test) (shared by the app and DirectorLab)
+  Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic), the live pitch detector (Pitch*.swift, see
+              docs/SpeedTest.md) and its SpeedTest (shared by the app and DirectorLab)
   Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching),
               OverlayTimeline (score and speed graphic, for the stream and the files),

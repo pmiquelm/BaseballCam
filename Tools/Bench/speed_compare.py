@@ -14,7 +14,7 @@ def key(s):
 
 
 def per_ten(r):
-    """{stage: seconds of work per 10 minutes of video} in the whole mix, without reading the file."""
+    """{stage: seconds of work per 10 minutes of video} in the whole detector, without reading the file."""
     length = (r.get("video") or {}).get("seconds")
     return {s["stage"]: s["mean"] * s["count"] / 1000 / length * 600
             for s in r["mix"] if s["stage"] != "decode"} if length and r["kind"] == "clip" else {}
@@ -35,17 +35,20 @@ def main():
     first, second = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
     for name, r in (("first", first), ("second", second)):
         v = r.get("video") or {}
-        print("%-7s %s, %s, %s: %s %sx%s %.0f fps" % (name, r["machine"]["model"], r["kind"], r["load"]["label"], v.get("name", "camera"),
+        print("%-7s %s, %s, %s: %s %sx%s %.0f fps" % (name, r["machine"]["model"], r["kind"], r.get("detector") or "filming only", v.get("name", "camera"),
                                                       v.get("width", "?"), v.get("height", "?"), v.get("fps", 0)))
+    for name, r in (("first", first), ("second", second)):
+        s = r.get("score")
+        print("%-7s called %d pitches%s" % (name, len(r["calls"]), ": %d of %d found, %d false" % (s["found"], s["pitches"], s["wrong"]) if s else ""))
     if (first.get("video") or {}).get("name") != (second.get("video") or {}).get("name"):
         print("Careful: not the same clip.")
-    table("Each step alone, median", {key(s): s["median"] for s in first["steps"]}, {key(s): s["median"] for s in second["steps"]}, "ms")
-    if first["load"]["id"] == second["load"]["id"]:
+    table("Vision on each part of the chip, median", {key(s): s["median"] for s in first["steps"]}, {key(s): s["median"] for s in second["steps"]}, "ms")
+    if first.get("detector") == second.get("detector"):
         a, b = per_ten(first), per_ten(second)
         for d in (a, b):
             if d:
                 d["all but the director"] = sum(v for k, v in d.items() if k != "director")
-        table("Whole mix, work per 10 minutes of video", a, b, "s")
+        table("The detector, work per 10 minutes of video", a, b, "s")
 
 
 if __name__ == "__main__":

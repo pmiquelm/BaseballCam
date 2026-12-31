@@ -2,7 +2,7 @@ import AVFoundation
 import Combine
 import UIKit
 
-/// Runs the pitch detection speed test (Shared/SpeedTest.swift) on the phone: on a saved clip, or while filming.
+/// Runs the live pitch detector and times it (Shared/SpeedTest.swift) on the phone: on a saved clip, or while filming.
 /// Results go to Files › On My iPhone › BaseballCam › SpeedTest. Main thread only.
 final class SpeedTestRunner: ObservableObject {
     enum Running: Equatable { case clip, filming }
@@ -21,7 +21,7 @@ final class SpeedTestRunner: ObservableObject {
     private var scoped: URL?
 
     // While filming.
-    private var live: LiveLoad?
+    private var live: LivePitches?
     private var player: ClipPlayer?
     private var liveResult: SpeedResult?
     private var sampler: ClipSpeedTest.Sampler?
@@ -61,11 +61,12 @@ final class SpeedTestRunner: ObservableObject {
     /// Heat at the start changes the result: say so before a test.
     var isWarm: Bool { SpeedMachine.heat > 0 }
 
-    private func newFile(_ kind: String, _ load: PitchLoad) -> URL {
+    private func newFile(_ kind: String, _ detector: PitchVersion?) -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd-HHmmss"
-        return Self.folder.appendingPathComponent("speedtest-\(f.string(from: Date()))-\(kind)-\(load.id).json")
+        let what = detector?.rawValue.replacingOccurrences(of: " ", with: "-") ?? "filming-only"
+        return Self.folder.appendingPathComponent("speedtest-\(f.string(from: Date()))-\(kind)-\(what).json")
     }
 
     private static func battery(_ s: inout SpeedResult.Sample) {
@@ -77,7 +78,7 @@ final class SpeedTestRunner: ObservableObject {
 
     // MARK: - A saved clip
 
-    func runClip(_ url: URL, load: PitchLoad) {
+    func runClip(_ url: URL, detector: PitchVersion) {
         guard running == nil else { return }
         guard !model.isRecording, !model.isFinishing, !model.isStreaming, !model.isPreparingStream else {
             problem = "Stop recording first."
@@ -91,7 +92,7 @@ final class SpeedTestRunner: ObservableObject {
         if url.startAccessingSecurityScopedResource() { scoped = url } // picked in Files
         model.camera.stop() // the cameras would take their share; the test while filming measures that
         model.updateIdleTimer()
-        let test = ClipSpeedTest(url: url, load: load)
+        let test = ClipSpeedTest(url: url, detector: detector)
         test.decorate = SpeedTestRunner.battery
         clip = test
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -111,7 +112,7 @@ final class SpeedTestRunner: ObservableObject {
                 switch outcome {
                 case .success(let r):
                     self.result = r
-                    self.save(r, to: self.newFile("clip", load))
+                    self.save(r, to: self.newFile("clip", detector))
                 case .failure(let error): self.problem = error.localizedDescription
                 }
             }
@@ -136,12 +137,19 @@ final class SpeedTestRunner: ObservableObject {
 
     // MARK: - While filming
 
-    /// Starts recording too if it isn't running. `minutes` nil = until stopped. With a `clip`, the detector's work is done
-    /// on that, played at normal speed, instead of on the camera's picture; the cameras film all the same.
-    func startFilming(_ load: PitchLoad, minutes: Double?, clip: URL? = nil) {
+    /// Starts recording too if it isn't running. `minutes` nil = until stopped. With a `clip`, the detector watches
+    /// that, played at normal speed, instead of the camera's picture; the cameras film all the same.
+    /// `detector` nil: only films.
+    func startFilming(_ detector: PitchVersion?, minutes: Double?, clip: URL? = nil) {
         guard running == nil else { return }
         problem = nil
         result = nil
+        let test: LivePitches
+        // The app analyses the camera anyway; a clip needs an analysis of its own.
+        do { test = try LivePitches(detector: detector, clip: clip?.lastPathComponent, analyses: clip != nil || !model.analysesPicture) } catch {
+            problem = error.localizedDescription
+            return
+        }
         startedRecording = false
         if !model.isRecording {
             model.startRecording()
@@ -151,10 +159,9 @@ final class SpeedTestRunner: ObservableObject {
             }
             startedRecording = true
         }
-        let test = LiveLoad(load: load, playsClip: clip != nil)
         let now = SpeedMachine.now
         var s = ClipSpeedTest.Sampler(began: now)
-        var r = SpeedResult(kind: "filming", load: load)
+        var r = SpeedResult(kind: "filming", detector: detector)
         r.samples.append(s.sample(decorate))
         live = test
         liveResult = r
@@ -164,17 +171,17 @@ final class SpeedTestRunner: ObservableObject {
         lost = 0
         lastWork = (0, 0)
         lastSaved = now
-        file = newFile("filming", load)
+        file = newFile("filming", detector)
         progress = 0
         status = "Starting"
         running = .filming
-        model.speedLoad.set(test)
+        model.watchPitches(test)
         if let clip { play(clip, into: test) }
         model.updateIdleTimer()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
     }
 
-    private func play(_ url: URL, into test: LiveLoad) {
+    private func play(_ url: URL, into test: LivePitches) {
         if url.startAccessingSecurityScopedResource() { scoped = url }
         let player = ClipPlayer(url: url, into: test)
         self.player = player
@@ -195,9 +202,9 @@ final class SpeedTestRunner: ObservableObject {
         player?.stop()
         timer?.invalidate()
         timer = nil
-        model.speedLoad.set(nil)
+        model.watchPitches(nil)
         takeSample()
-        live.finish() // at most a few body readings
+        live.finish() // at most a few body readings and a lesson
         update(finished: true, note: note)
         if let r = liveResult, let file {
             self.file = nil
@@ -270,7 +277,8 @@ final class SpeedTestRunner: ObservableObject {
         result = r
         let share = r.samples.last?.inTime.map { String(format: " · %.0f%% in time", 100 * $0) } ?? ""
         let heat = SpeedResult.heatNames[SpeedMachine.heat]
-        status = String(format: "%d:%02d", Int(r.seconds) / 60, Int(r.seconds) % 60) + share + " · \(heat)"
+        let pitches = r.detector == nil ? "" : r.pitcher.isEmpty ? " · looking for the pitcher" : " · \(r.calls.count) pitches"
+        status = String(format: "%d:%02d", Int(r.seconds) / 60, Int(r.seconds) % 60) + pitches + share + " · \(heat)"
         if let until { progress = min(1, r.seconds / max(1, until - sampler.began)) }
     }
 

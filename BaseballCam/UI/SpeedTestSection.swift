@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 struct SpeedTestSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var runner: SpeedTestRunner
-    @State private var clipLoad = PitchLoad.middle.id
-    @State private var liveLoad = PitchLoad.middle.id
+    @State private var clipDetector = PitchVersion.lite
+    @State private var liveDetector: PitchVersion? = .lite
     @State private var minutes = 10.0
     @State private var clipFilms = true
     @State private var photo: PhotosPickerItem?
@@ -54,7 +54,7 @@ struct SpeedTestSection: View {
 
     private var clipSection: some View {
         Section {
-            versionPicker($clipLoad, PitchLoad.detectors)
+            Picker("Version", selection: $clipDetector) { ForEach(PitchVersion.allCases) { Text($0.rawValue).tag($0) } }
             Picker("Cameras", selection: $clipFilms) {
                 Text("Filming, as in a game").tag(true)
                 Text("Off, to compare with the Mac").tag(false)
@@ -74,23 +74,26 @@ struct SpeedTestSection: View {
             Text("1. On a saved clip")
         } footer: {
             Text(clipFilms
-                 ? "Records with the cameras as in a game, while pitch detection's work is done on the clip, played at normal speed and repeated if it's short. The test starts, and stops, the recording. Unplug the phone, or the battery says nothing."
-                 : "Times each step of pitch detection, then runs all of it on up to 10 minutes of the clip, as fast as the phone can. Use a clip that's also on the Mac.")
+                 ? "Records with the cameras as in a game, while the clip is played at normal speed and its pitches are detected live. The test starts, and stops, the recording. A labelled clip that keeps its name (Tke.mp4) also gets a score. This build doesn't search for the pitcher yet: it uses the place where the app sees him."
+                 : "Detects the pitches of up to 10 minutes of the clip as fast as the phone can, missing nothing, and times each step. Use a clip that's also on the Mac.")
         }
     }
 
     private var filmingSection: some View {
         Section {
-            versionPicker($liveLoad, [PitchLoad.off] + PitchLoad.detectors)
+            Picker("Version", selection: $liveDetector) {
+                Text("Filming only").tag(PitchVersion?.none)
+                ForEach(PitchVersion.allCases) { Text($0.rawValue).tag(PitchVersion?.some($0)) }
+            }
             lengthPicker
-            Button { runner.startFilming(load(liveLoad), minutes: minutes > 0 ? minutes : nil) } label: {
+            Button { runner.startFilming(liveDetector, minutes: minutes > 0 ? minutes : nil) } label: {
                 Label(model.isRecording ? "Start the test" : "Start recording and the test", systemImage: "record.circle")
             }
             .disabled(model.configuration == nil || model.isFinishing)
         } header: {
             Text("2. On the cameras' picture")
         } footer: {
-            Text("Films as in a game, with pitch detection's work on top, and notes speed, heat, lost frames and battery. Unplug the phone, or the battery says nothing. “Filming only” is the same without the detection, to see what the detection adds. Nothing is detected or shown: only the work is done.")
+            Text("Films as in a game, detects pitches in the wide camera's picture, and notes the calls, speed, heat, lost frames and battery. Unplug the phone, or the battery says nothing. “Filming only” is the same without the detection, to see what the detection adds. The calls are only listed here: the stream doesn't show them.")
         }
     }
 
@@ -110,9 +113,9 @@ struct SpeedTestSection: View {
 
     private func start(_ url: URL) {
         if clipFilms {
-            runner.startFilming(load(clipLoad), minutes: minutes > 0 ? minutes : nil, clip: url)
+            runner.startFilming(clipDetector, minutes: minutes > 0 ? minutes : nil, clip: url)
         } else {
-            runner.runClip(url, load: load(clipLoad))
+            runner.runClip(url, detector: clipDetector)
         }
     }
 
@@ -134,12 +137,6 @@ struct SpeedTestSection: View {
             Text("Open one to share it. They're also in the Files app: On My iPhone › BaseballCam › SpeedTest.")
         }
     }
-
-    private func versionPicker(_ selection: Binding<String>, _ loads: [PitchLoad]) -> some View {
-        Picker("Version", selection: selection) { ForEach(loads) { Text($0.label).tag($0.id) } }
-    }
-
-    private func load(_ id: String) -> PitchLoad { ([PitchLoad.off] + PitchLoad.detectors).first { $0.id == id } ?? .middle }
 
     private func fetch(_ item: PhotosPickerItem) {
         pickProblem = nil

@@ -34,11 +34,16 @@ final class PitchView {
 
     /// Frames must come in order.
     func add(_ f: PitchFrame) {
+        add(bodies: f)
+        balls.add(f.t, f.balls, f.shift, global: f.global)
+        quiet?.add(f.t, f.quietBalls, f.shift, global: f.global)
+    }
+
+    /// Only what isn't about the ball: bodies may be read later than the rest of their frame.
+    func add(bodies f: PitchFrame) {
         if f.pitcher != nil { seen += 1 }
         pitcher.add(f, aspect: aspect, height: height, asTrack: !thirdPoses || seen % 3 == 0)
         plate.add(f, aspect: aspect, height: height)
-        balls.add(f.t, f.balls, f.shift, global: f.global)
-        quiet?.add(f.t, f.quietBalls, f.shift, global: f.global)
     }
 
     func finish() { balls.finish(); quiet?.finish() }

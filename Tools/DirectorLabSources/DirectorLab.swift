@@ -40,10 +40,15 @@ USAGE
       Compares the director's cuts with a clip's ground truth: plays caught and missed, false
       cuts to wide, how late each cut was and how soon it went back. See Tools/Bench/README.md.
 
-  directorlab speedtest <video> [--load light|middle|full] [--duration s] [--live] [--out <file.json>]
-      The app's speed test of pitch detection (Settings > Speed test) on this Mac, to compare with a phone.
+  directorlab speedtest <video> [--detector lite|full] [--duration s] [--live] [--out <file.json>]
+      The app's speed test (Settings > Speed test) on this Mac: detects the pitches of a video as in a live game, with
+      V4 Lite or V4 Full, and times it. On a labelled clip it also gives the score. Run it from the repo.
       --live plays the video at normal speed and counts what's done in time, like the test while filming.
+      --pitcher x,feet,height  says where the pitcher is instead of asking the analysis (fractions of the frame)
       See docs/SpeedTest.md.
+
+  directorlab calls <folder> [--detector lite|full] [--clip <name>]
+      The same detector on readings saved by Tools/Bench/live.py, to check that it makes the lab's calls (see CallsLab.swift).
 
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
@@ -108,7 +113,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--load", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -575,16 +580,22 @@ func run() async throws {
 
     case "speedtest":
         guard let input = args.input else { throw LabError("speedtest needs a saved video") }
-        let id = args.options["--load"] ?? "full"
-        guard let load = ([PitchLoad.off] + PitchLoad.detectors).first(where: { $0.id == id }) else { throw LabError("--load is light, middle or full") }
+        let detector = try pitchVersion(args)
         let url = URL(fileURLWithPath: (input as NSString).expandingTildeInPath)
         let seconds = try args.double("--duration") ?? 600
+        let place = args.options["--pitcher"]?.split(separator: ",").compactMap { Double($0) }
+        if let place, place.count != 3 { throw LabError("--pitcher needs x,feet,height") }
+        let told = place.map { p in
+            PitchRegion(x: p[0], feet: p[1], height: p[2], plates: [CGRect(x: p[0] - 1.5 * p[2], y: p[1] + p[2], width: 3 * p[2], height: 2 * p[2])])
+        }
         let result: SpeedResult
         if args.flags.contains("--live") {
-            result = try await SpeedTestLab.live(url, load: load, seconds: seconds)
+            result = try await SpeedTestLab.live(url, detector: detector, seconds: seconds, told: told)
         } else {
             let bar = progressBar("Speed test")
-            result = try await ClipSpeedTest(url: url, load: load, seconds: seconds).run { fraction, _ in bar(fraction) }
+            let test = ClipSpeedTest(url: url, detector: detector, seconds: seconds)
+            test.told = told
+            result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
         }
         print(result.summary)
@@ -592,6 +603,15 @@ func run() async throws {
             try result.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
             print("Wrote \(out)")
         }
+
+    case "calls":
+        guard let input = args.input else { throw LabError("calls needs a clip's folder") }
+        let models = URL(fileURLWithPath: args.options["--models"] ?? "Tools/Bench/idea_models.json")
+        let options = CallsLab.Options(version: try pitchVersion(args), clip: args.options["--clip"])
+        let calls = try CallsLab.calls(URL(fileURLWithPath: (input as NSString).expandingTildeInPath), models: models, options: options).calls
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        print(String(decoding: try encoder.encode(calls), as: UTF8.self))
 
     case "smartcoach-selftest":
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }
@@ -611,6 +631,14 @@ func run() async throws {
 
     default:
         print(usage)
+    }
+}
+
+private func pitchVersion(_ args: Arguments) throws -> PitchVersion {
+    switch args.options["--detector"] ?? "full" {
+    case "lite": return .lite
+    case "full": return .full
+    default: throw LabError("--detector is lite or full")
     }
 }
 

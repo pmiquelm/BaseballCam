@@ -102,8 +102,14 @@ final class AppModel: NSObject, ObservableObject {
     private(set) lazy var scheduler = GameScheduler(model: self)
     /// Settings › Speed test: could this phone detect pitches live?
     private(set) lazy var speedTest = SpeedTestRunner(model: self)
-    /// Its work while filming; nil when no test is running.
-    let speedLoad = Locked<LiveLoad?>(nil)
+    /// The pitch detector it runs while filming; nil when no test is running.
+    private let pitches = Locked<LivePitches?>(nil)
+    var analysesPicture: Bool { analyzeFrames.get() }
+
+    func watchPitches(_ test: LivePitches?) {
+        analyzer.recordBoxes = test.map { $0.detector != nil && !$0.analyses } ?? false
+        pitches.set(test)
+    }
     private var uiThrottle: Double = 0
 
     override init() {
@@ -592,7 +598,12 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Director
 
     /// Analysis queue.
-    private func handleFeatures(_ f: FrameFeatures) {
+    private func handleFeatures(_ features: FrameFeatures) {
+        var f = features
+        if f.personBoxes != nil {              // only there for the pitch detector: the recording's log stays small
+            pitches.get()?.analysis(features)
+            f.personBoxes = nil; f.teleRegion = nil; f.teleSamples = nil
+        }
         directorLock.lock()
         let decision = director.process(f)
         let state = director.state
@@ -744,7 +755,7 @@ extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
         if analyzeFrames.get() { analyzer.submit(sampleBuffer, role: role) }
-        if let test = speedLoad.get() {
+        if let test = pitches.get() {
             // The detector watches the wide camera, or the only one.
             if !test.playsClip, role == .wide || !analyzeFrames.get(), let buffer = sampleBuffer.imageBuffer {
                 test.submit(buffer, time: sampleBuffer.presentationTimeStamp.seconds)
@@ -762,7 +773,7 @@ extension AppModel: MultiCamControllerDelegate {
 
     func multiCam(_ controller: MultiCamController, didOutputAudio sampleBuffer: CMSampleBuffer) {
         recording.get()?.appendAudio(sampleBuffer)
-        speedLoad.get()?.submitAudio(sampleBuffer)
+        pitches.get()?.submitAudio(sampleBuffer)
         if let buffer = delayBuffer.get() {
             buffer.pushAudio(sampleBuffer)
         } else {

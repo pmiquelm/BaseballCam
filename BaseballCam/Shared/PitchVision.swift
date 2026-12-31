@@ -212,3 +212,79 @@ final class Gray {
         try pgm(d, "corridor-diff.pgm")
     }
 }
+
+/// The edges in a small copy of the frame, to measure how far the camera has turned since another one: patches all over the
+/// picture are looked for nearby, and the shift most of them agree on counts. People move, but they are few patches.
+struct Outline {
+    let w: Int, h: Int, fine: [Int32]
+    let cw: Int, ch: Int, coarse: [Int32]
+
+    init?(_ image: CGImage) {
+        w = 640; h = 360; cw = 160; ch = 90
+        guard let a = Outline.edges(image, w, h), let b = Outline.edges(image, cw, ch) else { return nil }
+        fine = a; coarse = b
+    }
+
+    static func edges(_ image: CGImage, _ w: Int, _ h: Int) -> [Int32]? {
+        var px = [UInt8](repeating: 0, count: w * h)
+        let ok = px.withUnsafeMutableBytes { p -> Bool in
+            guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.interpolationQuality = .medium
+            c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+        var out = [Int32](repeating: 0, count: w * h)
+        for y in 1..<(h - 1) {
+            for x in 1..<(w - 1) {
+                let i = y * w + x
+                out[i] = Int32(min(80, abs(Int(px[i + 1]) - Int(px[i - 1])) + abs(Int(px[i + w]) - Int(px[i - w]))))
+            }
+        }
+        return out
+    }
+
+    /// The best place for a patch near (gx, gy) shifts away, with its cost as a share of the usual cost there.
+    private static func find(_ a: [Int32], _ b: [Int32], _ w: Int, _ h: Int, x: Int, y: Int, bw: Int, bh: Int,
+                             gx: Int, gy: Int, rx: Int, ry: Int) -> (dx: Int, dy: Int, share: Double)? {
+        var best = Int.max, bx = 0, by = 0, total = 0, count = 0
+        a.withUnsafeBufferPointer { a in b.withUnsafeBufferPointer { b in
+            for dy in (gy - ry)...(gy + ry) where y + dy >= 0 && y + dy + bh <= h {
+                for dx in (gx - rx)...(gx + rx) where x + dx >= 0 && x + dx + bw <= w {
+                    var c = 0
+                    for j in 0..<bh {
+                        let p = (y + j) * w + x, q = (y + dy + j) * w + x + dx
+                        for i in 0..<bw { c += Int(abs(a[p + i] - b[q + i])) }
+                    }
+                    total += c; count += 1
+                    if c < best { best = c; bx = dx; by = dy }
+                }
+            }
+        } }
+        guard count > 0, total > 0 else { return nil }
+        return (bx, by, Double(best) / (Double(total) / Double(count)))
+    }
+
+    /// (dx, dy) in the frame, y down: where this picture's things are in the other one. nil if the patches don't agree.
+    func moved(to o: Outline) -> (Double, Double)? {
+        var got: [(Int, Int)] = []
+        for y in stride(from: 4, to: ch - 20, by: 14) {
+            for x in stride(from: 4, to: cw - 28, by: 25) {
+                var energy = 0
+                for j in 0..<16 { for i in 0..<24 { energy += Int(coarse[(y + j) * cw + x + i]) } }
+                guard energy > 24 * 16 * 6,
+                      let a = Outline.find(coarse, o.coarse, cw, ch, x: x, y: y, bw: 24, bh: 16, gx: 0, gy: 0, rx: 24, ry: 10),
+                      a.share < 0.7,
+                      let b = Outline.find(fine, o.fine, w, h, x: x * 4, y: y * 4, bw: 96, bh: 64, gx: a.dx * 4, gy: a.dy * 4, rx: 4, ry: 4)
+                else { continue }
+                got.append((b.dx, b.dy))
+            }
+        }
+        guard got.count >= 5 else { return nil }
+        let votes = got.map { g in got.filter { abs($0.0 - g.0) <= 3 && abs($0.1 - g.1) <= 3 } }
+        let most = votes.max { $0.count < $1.count }!
+        guard most.count * 5 >= got.count * 2, most.count >= 4 else { return nil }
+        return (Double(most.map { $0.0 }.reduce(0, +)) / Double(most.count * w), Double(most.map { $0.1 }.reduce(0, +)) / Double(most.count * h))
+    }
+}
