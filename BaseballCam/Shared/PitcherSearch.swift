@@ -42,7 +42,10 @@ struct PitcherSearch {
     }
     private(set) var following: [Followed] = []
     private(set) var settled = false
-    private(set) var next = first[0]
+    /// The game's second at which this search began, and when it looks next.
+    let began: Double
+    private var due = first[0]
+    var next: Double { began + due }
     private(set) var region: PitchRegion?
 
     private struct Seen { var t: Double, place: PitchPlace, role: Character? }
@@ -55,9 +58,15 @@ struct PitcherSearch {
     /// For the lab: every place judged, at each look.
     private(set) var judged: [String] = []
     private var now: PitchPlace?
+    /// A second search, because nothing happened for long: the last place is kept unless another is clearly a mound.
+    private let kept: PitchPlace?
+    static let second = 300.0
 
     /// delivery: the general model for 10 poses a second.
-    init(delivery: PitchModel, aspect: Double) { self.delivery = delivery; self.aspect = aspect }
+    init(delivery: PitchModel, aspect: Double, began: Double = 0, keeping r: PitchRegion? = nil) {
+        self.delivery = delivery; self.aspect = aspect; self.began = began
+        kept = r?.place; now = r?.place; region = r
+    }
 
     // MARK: what it is given, in order of time
 
@@ -107,13 +116,13 @@ struct PitcherSearch {
 
     /// The look that was due at `next`: the region to read from now on, or nil as long as nobody is known. Everything up to then has been added.
     mutating func look() -> PitchRegion? {
-        let t = next, early = Self.first.contains(t)
-        next = t < 10 ? 10 : t < 20 ? 20 : (t / Self.every).rounded(.down) * Self.every + Self.every
+        let t = next, past = due, early = Self.first.contains(past)
+        due = past < 20 ? 20 : (past / Self.every).rounded(.down) * Self.every + Self.every
         let usual = roles(), old = usual["P"].map { Self.place($0) }
         var home: PitchPlace?, likely: [(place: PitchPlace, share: Double)] = []
         if !settled { (likely, home) = follow(at: t) }
         var chosen: PitchPlace?, good = -Double.infinity
-        if early { chosen = old } else if settled { chosen = now } else {
+        if early { chosen = kept ?? old } else if settled { chosen = now } else {
             var best: (grade: Double, place: PitchPlace)?
             for (p, share) in likely {
                 guard let f = following.first(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
@@ -123,8 +132,8 @@ struct PitcherSearch {
                 if let now, p.alike(now) { g += Self.stay }
                 if best == nil || g > best!.grade { best = (g, p) }
             }
-            chosen = best?.place ?? now ?? old
             good = best?.grade ?? good
+            chosen = kept != nil && good < Self.certain ? now : best?.place ?? now ?? old
         }
         if let given = Self.given {
             settled = false
@@ -132,7 +141,7 @@ struct PitcherSearch {
             return region
         }
         guard let p = chosen else { return region }
-        if !early, !settled { settled = (t >= Self.least && good >= Self.certain) || t >= Self.longest }
+        if !early, !settled { settled = (past >= Self.least && good >= Self.certain) || past >= (kept == nil ? Self.longest : Self.second) }
         var plates = ["C", "B", "U"].compactMap { usual[Character($0)] }
         if plates.isEmpty {
             // Nobody known at the plate: where the umpire or catcher often stands, else below the pitcher.
@@ -175,7 +184,7 @@ struct PitcherSearch {
 
     /// The places where somebody often stands, most used first, with the share of the time; and the umpire's or catcher's.
     private func places(_ t: Double) -> ([(place: PitchPlace, share: Double)], PitchPlace?) {
-        let looks = t / 3, theirs = analysed.filter { $0.t < t }
+        let looks = (t - began) / 3, theirs = analysed.filter { $0.t < t }
         var plate = theirs.filter { $0.role == "U" || $0.role == "C" }, home: PitchPlace?
         if Double(plate.count) > 0.1 * looks {
             let u = plate.filter { $0.role == "U" }

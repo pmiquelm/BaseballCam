@@ -1084,8 +1084,8 @@ final class ClipSpeedTest {
                 game.add(place: f, from: p)
             }
             if due(.camera) {
-                let s = try numbers("camera", t) { game.look(try picture()); return [game.shift.x, game.shift.y] }
-                game.move((s[0], s[1]))
+                let s = try numbers("camera2", t) { let new = game.look(try picture()); return [game.shift.x, game.shift.y, new ? 1 : 0] }
+                game.move((s[0], s[1]), elsewhere: s[2] > 0)
             }
             if t - analysedAt >= 0.095 { // 10 a second, like the app
                 analysedAt = t

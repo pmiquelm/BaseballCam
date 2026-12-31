@@ -705,6 +705,8 @@ func run() async throws {
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v
+                case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
+                case "moved": PitchGame.watchesCamera = v > 0
                 case "shrink": ClipSpeedTest.shrink = v
                 case "late": ClipSpeedTest.late = v
                 case "most": PitcherSearch.most = Int(v)

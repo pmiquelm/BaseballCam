@@ -50,13 +50,13 @@ struct PitchRegion {
 
 /// Reads one place where the pitcher may be standing, for PitcherSearch: the motion in every frame, the body now and then.
 final class PlaceSight {
-    let index: Int, place: PitchPlace, from: Double
+    let index: Int, place: PitchPlace, from: Double, round: Int
     private let size: CGSize, home: CGRect, grey: Gray, request = PitchPose.request()
     private let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var turned = (x: 0.0, y: 0.0)
 
-    init(index: Int, place p: PitchPlace, from: Double, size: CGSize) {
-        self.index = index; self.from = from; place = p; self.size = size
+    init(index: Int, place p: PitchPlace, from: Double, round: Int, size: CGSize) {
+        self.round = round; self.index = index; self.from = from; place = p; self.size = size
         home = PitchRegion.mound(x: p.x, feet: p.feet, height: p.height)
         grey = Gray(region: home, frame: size, maxWidth: 96)
     }
@@ -237,18 +237,29 @@ struct CameraWatch {
     private var seen: [(x: Double, y: Double)] = []
     private(set) var shift = (x: 0.0, y: 0.0)
 
-    mutating func look(_ image: CIImage, _ ctx: CIContext) {
+    private var other: Outline?, strange = 0
+
+    /// True if the camera was moved so far, or zoomed, that the first picture isn't in this one any more: five looks in a row that don't match
+    /// it but match each other. From then on this is the first picture.
+    mutating func look(_ image: CIImage, _ ctx: CIContext) -> Bool {
         let e = image.extent
         guard e.width > 0, let small = ctx.createCGImage(image.transformed(by: CGAffineTransform(scaleX: 640 / e.width, y: 360 / e.height)),
-                                                         from: CGRect(x: 0, y: 0, width: 640, height: 360)), let now = Outline(small) else { return }
-        guard let first else { self.first = now; seen = [(0, 0)]; return }
-        guard let m = first.moved(to: now) else { return }
+                                                         from: CGRect(x: 0, y: 0, width: 640, height: 360)), let now = Outline(small) else { return false }
+        guard let first else { self.first = now; seen = [(0, 0)]; return false }
+        guard let m = first.moved(to: now), abs(m.0) < 0.3, abs(m.1) < 0.3 else {
+            if let o = other, let d = o.moved(to: now), hypot(d.0, d.1) < 0.02 { strange += 1 } else { other = now; strange = 0 }
+            guard strange >= 4 else { return false }
+            self.first = now; seen = [(0, 0)]; shift = (0, 0); other = nil; strange = 0
+            return true
+        }
+        other = nil; strange = 0
         seen = seen.suffix(2) + [(m.0, m.1)]
-        guard seen.count == 3 else { return }
+        guard seen.count == 3 else { return false }
         // The median of three, so that one bad match doesn't count.
         let x = PitchMath.median(seen.map(\.x)), y = PitchMath.median(seen.map(\.y))
-        guard abs(x) < 0.3, abs(y) < 0.3, hypot((x - shift.x) * 16 / 9, y - shift.y) > 0.01 else { return }
+        guard abs(x) < 0.3, abs(y) < 0.3, hypot((x - shift.x) * 16 / 9, y - shift.y) > 0.01 else { return false }
         shift = (PitchMath.round(x, 4), PitchMath.round(y, 4))
+        return false
     }
 }
 
@@ -265,7 +276,8 @@ final class PitchGame {
     private var current: PitchSight?
     private var leaving: (sight: PitchSight, until: Double)?        // the last place, for the pitches before the change
     private var searched: [PlaceSight] = []
-    private var looks: [(place: Int, f: PitchFrame)] = []
+    private var looks: [(place: Int, f: PitchFrame)] = [], round = 0, began = 0.0      // of the search under way
+    private var elsewhere = false
     private var turned = (x: 0.0, y: 0.0)
     private var newest = 0.0, fps = 30.0
     private var frames: [(sight: Int, f: PitchFrame)] = [], bodies: [(sight: Int, f: PitchFrame)] = []
@@ -351,13 +363,13 @@ final class PitchGame {
     func wantsPeople(at t: Double) -> Bool {
         locked {
             guard PeopleSight.on, looking, t >= crowdDue else { return false }
-            crowdDue = PeopleSight.after(t)
+            crowdDue = began + PeopleSight.after(t - began)
             return true
         }
     }
     private(set) var searching: Bool { get { locked { looking } } set { locked { looking = newValue } } }
 
-    func add(place f: PitchFrame, from s: PlaceSight) { locked { looks.append((s.index, f)) } }
+    func add(place f: PitchFrame, from s: PlaceSight) { locked { if s.round == round { looks.append((s.index, f)) } } }
 
     /// A frame nobody had time to look at: the ball's path has a hole there.
     func missed(_ t: Double, from s: PitchSight) {
@@ -370,11 +382,34 @@ final class PitchGame {
     func add(analysis f: PitchSeen, at t: Double) { locked { analysed.append((f, t, turned)) } }
 
     /// Every 2 s.
-    func look(_ image: CIImage) {
-        clock.time(.camera) { watch.look(image, watchCtx) }
-        move(watch.shift)
+    @discardableResult
+    func look(_ image: CIImage) -> Bool {
+        let new = clock.time(.camera) { watch.look(image, watchCtx) }
+        move(watch.shift, elsewhere: new)
+        return new
     }
-    func move(_ s: (x: Double, y: Double)) { locked { turned = s } }
+    /// elsewhere: the camera now looks at something else, and nothing seen before says where the pitcher is.
+    func move(_ s: (x: Double, y: Double), elsewhere new: Bool = false) { locked { turned = s; elsewhere = elsewhere || new } }
+
+    /// Seconds without a call after which the place may be the wrong one.
+    static var quiet = 300.0
+    static var watchesCamera = true
+    private var busyAt = 0.0, gone = 0
+    /// When the search began again, and why.
+    private(set) var again: [(t: Double, why: String)] = []
+
+    /// Searches from the beginning. keeping: the place so far is read on until another is clearly a mound.
+    private func searchAgain(_ now: Double, keeping r: PitchRegion?, why: String) {
+        again.append((now, why))
+        busyAt = now
+        search = PitcherSearch(delivery: models.mound, aspect: Double(size.width / size.height), began: now, keeping: r)
+        if r == nil { gone = used.count }
+        locked {
+            round += 1; began = now; crowdDue = now + 5; looking = true
+            searched = []; looks = []
+            if r == nil { current = nil; leaving = nil }
+        }
+    }
 
     /// Mono sound that begins at second t.
     func add(sound: [Float], rate: Double, at t: Double) {
@@ -452,9 +487,14 @@ final class PitchGame {
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
         if locked({ defer { resized = false }; return resized }) {
             follow(now)
-            if let r = regions.last?.region { begin(r, now) }
+            if gone < used.count, let r = regions.last?.region { begin(r, now) }
         }
         let calls = detector.step(now, last: last)
+        if !calls.isEmpty || !search.settled { busyAt = now }
+        if told == nil, !last {
+            if locked({ defer { elsewhere = false }; return elsewhere }), Self.watchesCamera { searchAgain(now, keeping: nil, why: "the camera moved") }
+            else if now - busyAt >= Self.quiet, gone < used.count { searchAgain(now, keeping: regions.last?.region, why: "nothing happens") }
+        }
         var spent = video
         for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.0001 { clock.add(.learning, l.took); spent += l.took }
         learned = detector.lessonTimes.count
@@ -466,7 +506,7 @@ final class PitchGame {
             spent += SpeedMachine.now - from
             searching = !search.settled
             follow(now)
-            if let r = told ?? r, regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
+            if let r = told ?? r, gone == used.count || regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
         }
         if now >= forgotten + 30 { forgotten = now; forget(before: now - Self.memory, now) }
         clock.add(.deciding, SpeedMachine.now - from - spent)
@@ -476,7 +516,7 @@ final class PitchGame {
     /// Someone to read each place the search follows.
     private func follow(_ now: Double) {
         let places = search.settled ? [] : search.following.map(\.place)
-        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, size: size) } }
+        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, round: round, size: size) } }
     }
 
     private func forget(before old: Double, _ now: Double) {
@@ -498,7 +538,7 @@ final class PitchGame {
         current = s
         lock.unlock()
         let keep = PitchDetector.rule.history
-        let same = keep ? used.filter { $0.sight.region.place.alike(r.place) && !($0.frames.isEmpty && $0.bodies.isEmpty) } : []
+        let same = keep ? used[gone...].filter { $0.sight.region.place.alike(r.place) && !($0.frames.isEmpty && $0.bodies.isEmpty) } : []
         let before = keep ? search.history(of: r.place) : nil
         let zero = max(now - Self.memory, min(s.from, same.map(\.sight.from).min() ?? s.from, before?.since ?? s.from))
         let v = PitchView(version: version, mound: r.mound, height: r.height, size: size, fps: s.fps, zero: zero)
@@ -510,7 +550,7 @@ final class PitchGame {
             f.t += before!.since
             if f.t >= zero, !own.contains(where: { $0.0 <= f.t && f.t <= $0.1 }) { rows.append((f.t, true, true, f)) }
         }
-        for u in used {
+        for u in used[gone...] {
             let mine = u.sight.region.place.alike(r.place)
             for (list, body) in [(u.frames, false), (u.bodies, true)] {
                 for f in list where f.t >= zero && f.t < s.from {

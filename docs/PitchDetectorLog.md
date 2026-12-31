@@ -123,4 +123,14 @@ Tried on the way:
 
 **Calls never wait for the look for everybody.** It counts from when it's done, at the next choice of the pitcher's place. Done at once or 3 s late the calls are the same on all ten clips; 6 s late, so after the choice it was meant for, 187+11 instead of 190+13.
 
+**Searching again** (V4 Lite + video). The search stops for good once it's sure, so it has to begin again when the camera is moved (five looks in a row, 10 s, that don't match the first picture but match each other), or after 5 minutes without a call; then the last place is kept unless another is clearly a mound. On a clip joined from two cameras, Tke's first 5 minutes and then EHYt (a video model that saw neither):
+
+| | First camera, of 13 | Second camera, of 23 | |
+|---|---|---|---|
+| Never again | 11+0 | 0+0 | |
+| After 5 minutes without a call | 11+0 | 6+0 | place found 6 min 20 s after the change |
+| When the camera is moved, too | 11+0 | 22+0 | place found 20 s after the change |
+
+The ten clips stay as they were: 190+12 against 190+13. Kept.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
