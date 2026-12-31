@@ -132,8 +132,9 @@ def evidence(name, i, sounds):
 
 
 def grade(e):
-    """Deliveries count for as much of the time as a body could be read there: a place seen now and then looks wild when it is."""
-    return e["clear"] * e["here"] + 4 * e["sound"] + 2 * e["share"]
+    """The analysis's own pitcher gets a point: it is right on most cameras, and this decides where little else does.
+    Deliveries count for as much of the time as a body could be read there: a place seen now and then looks wild when it is."""
+    return e["clear"] * e["here"] + 4 * e["sound"] + 2 * e["share"] + (1 if e["analysis"] else 0)
 
 
 def box_of(rs):
@@ -171,16 +172,18 @@ def choose(name):
     """Scores the places tried and writes the best with its regions. Also says whether the analysis had the same place."""
     j = json.load(open(os.path.join(DIR, "places", name, "tried.json")))
     snd, roles = heard(name), analysis_boxes(name)
-    every = [dict(evidence(name, i, snd), place=p[:3], share=p[3]) for i, p in enumerate(j["places"])]
+    old, plates = roles.pop("P", None), list(roles.values())
+
+    def same(x, feet, h):
+        return bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
+    every = [dict(evidence(name, i, snd), place=p[:3], share=p[3], analysis=same(*p[:3])) for i, p in enumerate(j["places"])]
     every.sort(key=lambda e: -grade(e))
     best = every[0]
     x, feet, h = best["place"]
-    old, plates = roles.pop("P", None), list(roles.values())
-    same = bool(old) and abs(old[0] + old[2] / 2 - x) < 0.6 * h and abs(old[1] + old[3] - feet) < 0.5 * h and 0.71 < old[3] / h < 1.4
     # Behind a net at night hardly anybody is seen, and whoever is found may be an umpire: better to say so.
     sure = best["here"] >= 0.5 and best["share"] >= 0.15
     out = {"place": best["place"], "sure": sure, "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
-           "same": same, "tried": every}
+           "same": best["analysis"], "tried": every}
     if not plates:   # the analysis saw nobody at the plate either: whoever stands nearer the camera, below the pitcher
         near_ = [p for p in places(name)[0] if p[2] > 1.4 * h and p[1] > feet + 0.5 * h and abs(p[0] - x) < 0.25]
         if near_:
@@ -192,7 +195,7 @@ def choose(name):
     with open(os.path.join(DIR, "found", name + ".json"), "w") as f:
         json.dump(out, f, indent=1)
     print("%-5s %s grade %5.2f, next %s, %s%s" % (name, best["place"], out["grade"], out["second"],
-                                                  "as the analysis" if same else "NEW", "" if sure else ", UNSURE"))
+                                                  "as the analysis" if best["analysis"] else "NEW", "" if sure else ", UNSURE"))
     for e in every:
         print("      ", e)
 
