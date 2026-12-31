@@ -702,6 +702,7 @@ func run() async throws {
             for r in (args.options["--rule"] ?? "").split(separator: ",") {
                 let v = Double(r.split(separator: "=").last ?? "") ?? 0
                 switch r.split(separator: "=")[0] {
+                case "skip": ClipSpeedTest.skip = Int(v)
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v

@@ -930,6 +930,8 @@ final class ClipSpeedTest {
     var savedAnalysis: PitchReadings?
     /// For the lab: only every so many looks of a step; 0 is none.
     static var fewer: [SpeedStage: Int] = [:]
+    /// For the lab: leaves out the first frames, so that every reading falls on another frame.
+    static var skip = 0
     /// For the lab: from this second on the pictures are two thirds as large, as when heat lowers the camera's resolution.
     static var shrink = Double.infinity
     /// For the lab: the look for everybody is done so many seconds late, as on a slow phone.
@@ -1025,11 +1027,12 @@ final class ClipSpeedTest {
         func kept(_ kind: String, _ place: String, _ from: Double, _ t: Double, _ make: () throws -> PitchFrame) throws -> PitchFrame {
             try readings?.frame(kind, place, from, t, make) ?? make()
         }
-        var minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
+        var skipped = 0, minutes = SpeedMinutes(), seen: [SpeedStage: Int] = [:]
         var crowds: [(at: Double, t: Double, shift: (x: Double, y: Double), people: [CGRect])] = []
         while try autoreleasepool(invoking: { () throws -> Bool in
             if isCancelled { throw Failure.stopped }
             guard let frame = clock.time(.decode, { frames.next() }) else { return false }
+            if skipped < Self.skip { skipped += 1; return true }
             t = frame.t
             if minutes.isOver(at: t) { minutes.close(at: t, spent: clock.spent) }
             var size = frames.size

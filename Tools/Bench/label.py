@@ -124,7 +124,7 @@ def recorded_runs(name):
     """The recorded runs that have this clip's detection times, newest first."""
     runs = {}
     for r in recorded_results():
-        if r["clip"] == name and "times" in r:
+        if r["clip"] == name and "times" in r and not r.get("skip"):
             run = runs.setdefault(r["run"], {"run": r["run"], "note": r["note"], "match": r["match"], "times": {}})
             if r["available"]:
                 run["times"][r["criterion"]] = r["times"]
