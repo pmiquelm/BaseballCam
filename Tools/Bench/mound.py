@@ -3,6 +3,7 @@
 
     python3 Tools/Bench/mound.py people [clip ...]    everybody in the picture, every 3 s
     python3 Tools/Bench/mound.py places [clip ...]    body and motion at each place where the pitcher could be standing
+    python3 Tools/Bench/mound.py scan [clip ...]      after choose: a new pitch scan where the pitcher is not the analysis's
     python3 Tools/Bench/mound.py choose [clip ...]    scores the places and keeps the best: ~/DirectorLab/bench/pitcher/found/<clip>.json
 
 A place is somewhere people often stand: the detections of `people` and of the analysis, grouped (each corrected for the
@@ -179,6 +180,11 @@ def choose(name):
     sure = best["here"] >= 0.5 and best["share"] >= 0.15
     out = {"place": best["place"], "sure": sure, "grade": round(grade(best), 2), "second": round(grade(every[1]), 2) if every[1:] else None,
            "same": same, "tried": every}
+    if not plates:   # the analysis saw nobody at the plate either: whoever stands nearer the camera, below the pitcher
+        near_ = [p for p in places(name)[0] if p[2] > 1.4 * h and p[1] > feet + 0.5 * h and abs(p[0] - x) < 0.25]
+        if near_:
+            a, b, c, _ = max(near_, key=lambda p: p[3])
+            plates = [[a - 0.6 * c, b - c, 1.2 * c, c]]
     if plates:
         out.update(regions(x, feet, h, plates))
     os.makedirs(os.path.join(DIR, "found"), exist_ok=True)
@@ -188,6 +194,18 @@ def choose(name):
                                                   "as the analysis" if same else "NEW", "" if sure else ", UNSURE"))
     for e in every:
         print("      ", e)
+
+
+def scan(name, lab):
+    """The wide pitch scan of the place found, where the analysis had another (or none)."""
+    found = os.path.join(DIR, "found", name + ".json")
+    j, out = json.load(open(found)), os.path.join(DIR, "scan", name)
+    if j["same"] or not j["sure"] or "mound" not in j or os.path.exists(out):
+        return
+    os.makedirs(out + ".part", exist_ok=True)
+    subprocess.check_call([lab, "pitchscan", bench.video_path(name), "--regions", found, "--wide", "--out", out + ".part"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.rename(out + ".part", out)
 
 
 def main():
@@ -200,6 +218,8 @@ def main():
                 subprocess.check_call([lab, "people", bench.video_path(n), "--every", "3", "--out", out])
         elif what == "places":
             read_places(n, lab)
+        elif what == "scan":
+            scan(n, lab)
         elif what == "choose":
             choose(n)
 
