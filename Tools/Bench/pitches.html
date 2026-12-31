@@ -95,6 +95,9 @@
     .options th, .options td { padding: 6px 5px; }
     select { font-size: 16px; }  /* smaller, and iPhones zoom in when it's tapped */
   }
+.cost{font-size:12px;border-radius:4px;padding:1px 5px;margin-left:4px;white-space:nowrap;border:1px solid currentColor}
+.cost.fits{color:#1f7a3f}.cost.tight{color:#9a6700}.cost.tooheavy{color:#b3261e}
+@media (prefers-color-scheme:dark){.cost.fits{color:#6fd08c}.cost.tight{color:#e3b341}.cost.tooheavy{color:#ff8a80}}
 </style>
 </head>
 <body>
@@ -217,6 +220,13 @@ function runRows(run, set) {
   return results.filter(r => r.run === run && inSet(r, set)).map(r => pick(r, set));
 }
 
+// What a version takes to run, against what an iPhone 18 Pro can spare over a whole game (cost.py). Older runs: not measured.
+function costOf(rows) {
+  const r = rows.find(r => r.cost), c = r && r.cost;
+  return c && { ...c, verdict: c.min <= c.limits[0] ? "fits" : c.min <= c.limits[1] ? "tight" : "too heavy" };
+}
+const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" title="${esc(`${c.bodies} looks for a body per second of video`)}">${c.min.toFixed(1)} min <span class="cost ${c.verdict.replace(" ", "")}">${c.verdict}</span></td>` : `<td class="num muted small">not measured</td>`; };
+
 function optionTable(run, set) {
   const have = new Set(results.filter(r => r.run === run).map(r => r.criterion));
   if (![...have].some(k => k.startsWith("opt:"))) return "";
@@ -226,16 +236,16 @@ function optionTable(run, set) {
   const plain = have.has("opt:fused") ? "opt:fused" : "combined";   // until Dec 31, 2026 Combined was delivery, ball and pop
   const base = sum(rows.filter(r => r.criterion === plain));
   let t = `<h2>Every option compared</h2><div class="muted small">All ${setName(set)} clips in this run. Chance in the learning can move a score by up to about five pitches: smaller differences are noise. The small numbers compare with delivery, ball and pop.</div>
-    <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th><th class="num">Average camera</th><th class="num">Worst</th></tr></thead><tbody>`;
+    <div class="panel tablewrap"><table class="options"><thead><tr><th>Option</th><th class="num">Found</th><th class="num">False</th><th class="num">Off by</th>${live() ? `<th class="num">Compute</th>` : ""}<th class="num">Average camera</th><th class="num">Worst</th></tr></thead><tbody>`;
   for (const g of [...OPTIONS, { group: "Delivery, ball and pop, plus several ideas", rows: rest }]) {
     const mine = g.rows.filter(([k]) => have.has(k));
-    if (mine.length) t += `<tr><th colspan="6">${g.group}</th></tr>`;
+    if (mine.length) t += `<tr><th colspan="${live() ? 7 : 6}">${g.group}</th></tr>`;
     for (const [k, name] of mine) {
       const s = sum(rows.filter(r => r.criterion === k));
       const diff = s && base && g.group.startsWith("Delivery,") ? s.found - base.found : 0;
       t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${esc(name)}</td>` + (s
-        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td><td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
-        : `<td class="num muted" colspan="5">no data</td></tr>`);
+        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td><td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td>${live() ? costCell(rows.filter(r => r.criterion === k)) : ""}<td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
+        : `<td class="num muted" colspan="${live() ? 6 : 5}">no data</td></tr>`);
     }
   }
   return t + `</tbody></table></div>`;
@@ -276,15 +286,17 @@ function render() {
   html += `</div>`;
 
   // Across videos: every camera counts the same
-  html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Found</th><th class="num">False</th><th class="num">Score</th><th class="num">Average camera</th><th class="num">Worst camera</th><th class="num">Median timing</th>${live() ? `<th class="num">Called after</th>` : ""}</tr></thead><tbody>`;
+  html += `<div class="panel tablewrap"><table><thead><tr><th>Criterion</th><th class="num">Found</th><th class="num">False</th><th class="num">Score</th><th class="num">Average camera</th><th class="num">Worst camera</th><th class="num">Median timing</th>${live() ? `<th class="num">Compute</th><th class="num">Called after</th>` : ""}</tr></thead><tbody>`;
   for (const c of CRITERIA) {
     const b = sum(rows.filter(r => r.criterion === c.key));
-    html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td>` + (!b ? `<td class="muted" colspan="${live() ? 7 : 6}">no data</td></tr>`
+    html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td>` + (!b ? `<td class="muted" colspan="${live() ? 8 : 6}">no data</td></tr>`
       : `<td class="num">${pct(b.rate)} <span class="muted small">(${b.found}/${b.marked})</span></td><td class="num">${b.extra ?? "–"}</td><td class="num">${pct(b.score)}</td>
       <td class="num">${pct(b.average)}</td><td class="num">${pct(b.worst.v)} <span class="muted small">${esc(b.worst.clip)}</span></td><td class="num">${b.med != null ? b.med.toFixed(2) + " s" : "–"}</td>${
-      live() ? `<td class="num">${b.wait == null ? "–" : `${b.wait.toFixed(1)} s <span class="muted small">up to ${b.waitMost.toFixed(1)}</span>`}</td>` : ""}</tr>`);
+      live() ? `${costCell(rows.filter(r => r.criterion === c.key))}<td class="num">${b.wait == null ? "–" : `${b.wait.toFixed(1)} s <span class="muted small">up to ${b.waitMost.toFixed(1)}</span>`}</td>` : ""}</tr>`);
   }
   html += `</tbody></table></div><div class="muted small">Score: 100% means every pitch found and nothing false; a miss and a false one cost the same. Average camera: the score of each clip by itself, averaged, so a clip with few pitches counts as much as any.</div>`;
+  const paid = live() && costOf(rows);
+  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for the best mix, as slow test code).</div>`;
 
   html += optionTable(run, set);
 

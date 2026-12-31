@@ -791,6 +791,8 @@ def clip_rows(job):
             row["windupMedian"] = windup_error(real, det)
         if option and option[:5] == "live:":
             row.update(live_extra(truth, det))
+            import cost
+            row["cost"] = cost.cost(crit)      # what running it takes (cost.py); older rows have none: "not measured"
         rows.append(row)
     return rows
 
