@@ -230,7 +230,7 @@ function costOf(rows) {
   const r = rows.find(r => r.cost), c = r && r.cost;
   return c && { ...c, verdict: c.min <= c.limits[0] ? "fits" : c.min <= c.limits[1] ? "tight" : "too heavy" };
 }
-const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" title="${esc(`${c.bodies} looks for a body per second of video`)}">${c.min < 0.05 ? "under 0.1" : c.min.toFixed(1)} min<br><span class="cost ${c.verdict.replace(" ", "")}">${c.verdict}</span></td>` : `<td class="num muted small">not measured</td>`; };
+const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" title="${esc(c.engine === "Swift" ? Object.entries(c.clips).map(([k, v]) => `${k} ${v} min`).join(", ") + (c.note ? "; " + c.note : "") : `${c.bodies} looks for a body per second of video`)}">${c.min < 0.05 ? "under 0.1" : c.min.toFixed(1)} min<br><span class="cost ${c.verdict.replace(" ", "")}">${c.verdict}</span></td>` : `<td class="num muted small">not measured</td>`; };
 
 function optionTable(run, set) {
   const have = new Set(results.filter(r => r.run === run).map(r => r.criterion));
@@ -304,7 +304,7 @@ function render() {
   }
   html += `</tbody></table></div><div class="muted small">Score: 100% means every pitch found and nothing false; a miss and a false one cost the same. Average camera: the score of each clip by itself, averaged, so a clip with few pitches counts as much as any.</div>`;
   const paid = live() && costOf(rows);
-  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for V4 Full, as slow test code).</div>`;
+  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway${paid.engine === "Swift" ? "." : ` (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for V4 Full, as slow test code).`}</div>`;
 
   html += optionTable(run, set);
 

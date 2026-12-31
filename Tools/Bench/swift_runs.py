@@ -2,16 +2,16 @@
 """Scores the Swift pitch detector, the code the phone runs, live over the marked clips, for the results page.
 
     LAB=<directorlab> python3 Tools/Bench/swift_runs.py "what changed" [--versions "V4 Lite,V4 Full"] [--clips Tke,keR0]
-                      [--parallel 4] [--read-again] [--costs costs-swift.json] [--trial]
+                      [--parallel 4] [--read-again] [--costs <file>] [--readings <folder>] [--trial]
 
 directorlab does everything that detects: it plays each clip from start to end, finds the pitcher, learns and calls, with models
 that never learned from that clip. What it reads from the video is kept (~/DirectorLab/bench/swift/readings), so trying another
 rule takes seconds; a replay is given the readings in the same order and never looks ahead. --read-again reads the video anew
-and checks that its calls are the same as the replay's. This script only compares the calls with the marks and adds a line per
+and checks that its calls are the same as the replay's. --readings: use readings kept in another folder. This script only compares the calls with the marks and adds a line per
 clip and version to pitch_results.jsonl. --trial prints the scores and records nothing.
 
 Compute times aren't measured here, where several clips run at once: time a clip alone with nothing else running, and give the
-minutes per 10 minutes of video in --costs: {"V4 Lite": {"min": 1.9, "at": "2026-12-31", ...}}. Without it they show as not measured."""
+minutes per 10 minutes of video in costs-swift.json. A version that isn't in it shows as not measured."""
 import argparse
 import datetime
 import json
@@ -27,7 +27,7 @@ import bench      # noqa: E402
 import history    # noqa: E402
 import pitches    # noqa: E402
 
-DETECTOR = {"V4 Lite": "lite", "V4 Full": "full"}
+DETECTOR = {"V4 Lite": "lite", "V4 Full": "full", "V4 Lite + video": "video"}
 LAB = os.environ.get("LAB", os.path.join(ROOT, "Tools", "directorlab"))
 KEPT = os.path.join(bench.BENCH_DIR, "swift")
 
@@ -76,13 +76,14 @@ def main():
     ap.add_argument("--clips")
     ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--read-again", action="store_true")
-    ap.add_argument("--costs")
+    ap.add_argument("--costs", default=os.path.join(HERE, "costs-swift.json"))
+    ap.add_argument("--readings", default=os.path.join(KEPT, "readings"))
     ap.add_argument("--trial", action="store_true")
     a = ap.parse_args()
     truths, marks = history.marks()
     names = a.clips.split(",") if a.clips else sorted(truths)
     versions = [v.strip() for v in a.versions.split(",")]
-    costs = json.load(open(a.costs, encoding="utf-8")) if a.costs else {}
+    costs = json.load(open(a.costs, encoding="utf-8")) if os.path.exists(a.costs) else {}
     git = lambda *x: subprocess.run(["git", "-C", ROOT] + list(x), stdout=subprocess.PIPE).stdout.decode().strip()
     at = datetime.datetime.now()
     common = {"run": at.strftime("%Y-%m-%dT%H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"), "note": a.note, "marks": marks,
@@ -94,7 +95,7 @@ def main():
     def one(job):
         version, clip = job
         name = os.path.join(folder, DETECTOR[version], clip)
-        det = calls(play(version, clip, os.path.join(KEPT, "readings", clip), name + ".json"))
+        det = calls(play(version, clip, os.path.join(a.readings, clip), name + ".json"))
         if a.read_again:
             again = calls(play(version, clip, os.path.join(folder, "readings", DETECTOR[version], clip), name + "-again.json"))
             if again != det:

@@ -11,6 +11,8 @@
   {"name": "V4 Lite", "id": "plate", "what": "+ batter, catcher, umpire",
    "rows": [{"criterion": "opt:plate", "from": "2026-12-31T05:20:46"}]},
   {"name": "V4 Full", "id": "fine+ball2+plate", "what": "+ 30 bodies a second, second ball finder",
-   "rows": [{"criterion": "combined", "from": "2026-12-31T09:00:25"}, {"criterion": "opt:fine+ball2+plate", "from": "2026-12-31T05:20:46"}]}
+   "rows": [{"criterion": "combined", "from": "2026-12-31T09:00:25"}, {"criterion": "opt:fine+ball2+plate", "from": "2026-12-31T05:20:46"}]},
+  {"name": "V4 Lite + video", "id": "video", "what": "+ a small video model that watches the pitcher and the plate",
+   "rows": [{"criterion": "opt:video", "from": "2026-12-31T18:00:00"}]}
  ]
 }
