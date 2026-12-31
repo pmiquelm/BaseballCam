@@ -40,6 +40,11 @@ USAGE
       Compares the director's cuts with a clip's ground truth: plays caught and missed, false
       cuts to wide, how late each cut was and how soon it went back. See Tools/Bench/README.md.
 
+  directorlab speedtest <video> [--load light|middle|full] [--duration s] [--live] [--out <file.json>]
+      The app's speed test of pitch detection (Settings > Speed test) on this Mac, to compare with a phone.
+      --live plays the video at normal speed and counts what's done in time, like the test while filming.
+      See docs/SpeedTest.md.
+
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
@@ -106,7 +111,7 @@ struct Arguments {
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
-                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften"]
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften", "--load"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
@@ -560,6 +565,26 @@ func run() async throws {
         let url = URL(fileURLWithPath: (input as NSString).expandingTildeInPath)
         try await TestVideo.write(to: url)
         print("Wrote \(url.path)")
+
+    case "speedtest":
+        guard let input = args.input else { throw LabError("speedtest needs a saved video") }
+        let id = args.options["--load"] ?? "full"
+        guard let load = ([PitchLoad.off] + PitchLoad.detectors).first(where: { $0.id == id }) else { throw LabError("--load is light, middle or full") }
+        let url = URL(fileURLWithPath: (input as NSString).expandingTildeInPath)
+        let seconds = try args.double("--duration") ?? 600
+        let result: SpeedResult
+        if args.flags.contains("--live") {
+            result = try await SpeedTestLab.live(url, load: load, seconds: seconds)
+        } else {
+            let bar = progressBar("Speed test")
+            result = try await ClipSpeedTest(url: url, load: load, seconds: seconds).run { fraction, _ in bar(fraction) }
+            FileHandle.standardError.write("\n".data(using: .utf8)!)
+        }
+        print(result.summary)
+        if let out = args.options["--out"] {
+            try result.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
+            print("Wrote \(out)")
+        }
 
     case "smartcoach-selftest":
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }

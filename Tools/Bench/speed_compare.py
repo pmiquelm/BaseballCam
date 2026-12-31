@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Compares two speed tests of pitch detection, usually the phone's and the iMac's on the same clip.
+
+    python3 Tools/Bench/speed_compare.py phone.json imac.json
+
+The files come from the app (Settings > Speed test > Share) and from `Tools/directorlab speedtest <clip> --out imac.json`.
+The last column is how many times longer the first machine takes. See docs/SpeedTest.md."""
+import json
+import sys
+
+
+def key(s):
+    return s["stage"], s.get("crop") or "", s.get("engine") or ""
+
+
+def per_ten(r):
+    """{stage: seconds of work per 10 minutes of video} in the whole mix, without reading the file."""
+    length = (r.get("video") or {}).get("seconds")
+    return {s["stage"]: s["mean"] * s["count"] / 1000 / length * 600
+            for s in r["mix"] if s["stage"] != "decode"} if length and r["kind"] == "clip" else {}
+
+
+def table(title, a, b, unit):
+    both = [k for k in a if k in b]
+    if both:
+        print("\n%s\n%-46s %9s %9s %7s" % (title, "", "first", "second", "ratio"))
+    for k in both:
+        name = " ".join(x for x in k if x) if isinstance(k, tuple) else k
+        print("%-46s %9.1f %9.1f %6.2fx  %s" % (name, a[k], b[k], a[k] / b[k] if b[k] else 0, unit))
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    first, second = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
+    for name, r in (("first", first), ("second", second)):
+        v = r.get("video") or {}
+        print("%-7s %s, %s, %s: %s %sx%s %.0f fps" % (name, r["machine"]["model"], r["kind"], r["load"]["label"], v.get("name", "camera"),
+                                                      v.get("width", "?"), v.get("height", "?"), v.get("fps", 0)))
+    if (first.get("video") or {}).get("name") != (second.get("video") or {}).get("name"):
+        print("Careful: not the same clip.")
+    table("Each step alone, median", {key(s): s["median"] for s in first["steps"]}, {key(s): s["median"] for s in second["steps"]}, "ms")
+    if first["load"]["id"] == second["load"]["id"]:
+        a, b = per_ten(first), per_ten(second)
+        for d in (a, b):
+            if d:
+                d["all but the director"] = sum(v for k, v in d.items() if k != "director")
+        table("Whole mix, work per 10 minutes of video", a, b, "s")
+
+
+if __name__ == "__main__":
+    main()
