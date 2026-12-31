@@ -110,8 +110,8 @@ struct Arguments {
         command = args.removeFirst()
         let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
-                                   "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
-                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften", "--load"]
+                                   "--load", "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
+                                   "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--regions", "--soften"]
         while !args.isEmpty {
             let a = args.removeFirst()
             if a == "--set" {
