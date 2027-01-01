@@ -175,4 +175,16 @@ Of the false calls, two in QmSA are marked pickoffs, one in elON a warm-up throw
 
 Much better from 3 to 6; from 6 to 9 three more found and three more false, which is chance. Each step up in size comes with one random pick of clips, so it's a rough curve.
 
+**Stronger variety in the video model's training** (Jan 1, 213 pitches). Light, zoom, shifts, tilt, mirroring and people in front were in it already; this is how strong they are. Each row is a training of its own for all ten clips, with its own random start.
+
+| Variety | As filmed | Shifted | Average |
+|---|---|---|---|
+| 1, in V5 | 194+12 | 192+9 | 193+10.5 |
+| 1, another start | 192+12 | 194+13 | 193+12.5 |
+| 1.6 | 199+13 | 197+10 | 198+11.5 |
+| 1.6, another start | 197+17 | 196+17 | 196.5+17 |
+| 2.2 | 198+15 | 197+15 | 197.5+15 |
+
+About 4 more found and 3 more false than at 1: a trade, not a gain. V5 stays as it is. From one start to another the false calls move by up to 5.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
