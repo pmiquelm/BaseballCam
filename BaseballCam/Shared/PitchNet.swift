@@ -18,6 +18,8 @@ final class PitchNet {
     private let mix: Conv
     private var blocks: [(Conv, Norm, Conv)] = []
     private let last: (Norm, Conv, Float)
+    /// Another one that watches the same pictures: what counts is their average.
+    var second: PitchNet?
     private let width: Int
 
     /// halves: as kept for the app, in half precision.
@@ -150,6 +152,7 @@ final class PitchWatch {
     private let net: PitchNet
     private var before: [[UInt8]] = [], seen = 0
     private var sums: [(x: Double, y: Double, n: Double)]
+    private var other: [[Float]] = []
     private var rows: [[Float]] = []                    // the last 48 steps, 64 numbers a stream
     /// One number a step; the first is for step 0.
     private(set) var curve: [Float] = []
@@ -158,7 +161,7 @@ final class PitchWatch {
 
     /// The next step's pictures, one a stream.
     func add(_ pictures: [[UInt8]]) {
-        var row: [Float] = []
+        var row: [Float] = [], also: [Float] = []
         for (s, p) in pictures.enumerated() {
             // The brightness so far, from a sample of each picture.
             for i in stride(from: (seen * 37) % 61, to: p.count, by: 61) { let v = Double(p[i]); sums[s].x += v; sums[s].y += v * v; sums[s].n += 1 }
@@ -167,12 +170,16 @@ final class PitchWatch {
             var x = [Float](repeating: 0, count: 2 * p.count)
             for i in 0..<p.count { x[2 * i] = (Float(p[i]) - mean) * k; x[2 * i + 1] = (Float(p[i]) - Float(old[i])) * k * 2 }
             row += net.see(s, x)
+            if let o = net.second { also += o.see(s, x) }
         }
         before = pictures
         if rows.isEmpty { rows = [[Float]](repeating: row, count: PitchNet.steps) } else { rows.removeFirst(); rows.append(row) }
+        if net.second != nil { if other.isEmpty { other = [[Float]](repeating: also, count: PitchNet.steps) } else { other.removeFirst(); other.append(also) } }
         seen += 1
         if seen % 3 == 0 {
-            let v = net.judge(rows.flatMap { $0 }), at = PitchNet.steps - 1 - PitchNet.ahead
+            var v = net.judge(rows.flatMap { $0 })
+            if let o = net.second { v = zip(v, o.judge(other.flatMap { $0 })).map { ($0 + $1) / 2 } }
+            let at = PitchNet.steps - 1 - PitchNet.ahead
             for j in at - 2...at where seen - PitchNet.steps + j >= 0 { curve.append(v[j]) }
         }
     }

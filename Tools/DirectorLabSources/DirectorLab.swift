@@ -115,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--second", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -702,10 +702,20 @@ func run() async throws {
             for r in (args.options["--rule"] ?? "").split(separator: ",") {
                 let v = Double(r.split(separator: "=").last ?? "") ?? 0
                 switch r.split(separator: "=")[0] {
-                case "skip": ClipSpeedTest.skip = Int(v)
                 case "wait": PitchDetector.rule.wait = v
                 case "drop": PitchDetector.rule.history = false
                 case "certain": PitcherSearch.certain = v
+                case "stay": PitcherSearch.stay = v
+                case "shows": PitchGame.shows = v > 0; PitcherSearch.trust = v
+                case "patience": PitcherSearch.patience = Int(v)
+                case "gap": PitchDetector.gap = v
+                case "over": PitchDetector.over = v
+                case "floor": PitchDetector.floor = v
+                case "keeps": PitchGame.keeps = v > 0
+                case "likely": PitcherSearch.likely = v
+                case "skip": ClipSpeedTest.skip = Int(v)
+                case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
+                case "moved": PitchGame.watchesCamera = v > 0
                 case "shrink": ClipSpeedTest.shrink = v
                 case "late": ClipSpeedTest.late = v
                 case "most": PitcherSearch.most = Int(v)
@@ -716,9 +726,11 @@ func run() async throws {
                 case "videoonly": PitchDetector.videoOnly = true
                 case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
+                case "slowwatch": WatchSight.direct = false
                 default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }
+            if let f = args.options["--second"] { ClipSpeedTest.second = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--mix"] { test.mix = try JSONDecoder().decode(PitchDetector.Mix.self, from: Data(contentsOf: URL(fileURLWithPath: f))) }
             if let f = args.options["--given"] {
@@ -733,9 +745,9 @@ func run() async throws {
             if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
             FileHandle.standardError.write("\n".data(using: .utf8)!)
-            if args.options["--net"] != nil, let out = args.options["--out"] {
+            if args.options["--net"] != nil || detector.watches, let out = args.options["--out"] {
                 let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
-                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
+                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged, "again": test.again.map { [$0.t, $0.why] as [Any] }, "places": test.shownThere] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
             }
         }
         print(result.summary)

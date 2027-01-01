@@ -1,3 +1,4 @@
+import Accelerate
 import CoreImage
 import Foundation
 import Vision
@@ -50,13 +51,19 @@ struct PitchRegion {
 
 /// Reads one place where the pitcher may be standing, for PitcherSearch: the motion in every frame, the body now and then.
 final class PlaceSight {
-    let index: Int, place: PitchPlace, from: Double
+    let index: Int, place: PitchPlace, from: Double, round: Int
     private let size: CGSize, home: CGRect, grey: Gray, request = PitchPose.request()
     private let ctx = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var turned = (x: 0.0, y: 0.0)
 
-    init(index: Int, place p: PitchPlace, from: Double, size: CGSize) {
-        self.index = index; self.from = from; place = p; self.size = size
+    let region: PitchRegion, fps: Double
+    private(set) lazy var watch = WatchSight(region: region, size: size)
+    var watched = 0
+    fileprivate var seer: PitchWatch?, told = 0             // of `advance`
+
+    init(index: Int, place p: PitchPlace, from: Double, round: Int, size: CGSize, region: PitchRegion, fps: Double) {
+        self.region = region; self.fps = fps
+        self.round = round; self.index = index; self.from = from; place = p; self.size = size
         home = PitchRegion.mound(x: p.x, feet: p.feet, height: p.height)
         grey = Gray(region: home, frame: size, maxWidth: 96)
     }
@@ -134,8 +141,73 @@ final class WatchSight {
                  (CGRect(x: Double(r.plate.midX) * W - side / 2, y: Double(r.plate.midY) * H - side / 2, width: side, height: side), 72, 72)]
     }
 
+    /// Core Image waits for the graphics chip; off only to compare.
+    static var direct = true
+    private struct Taps { var at: [Int], w: [Float], n: Int }            // for each pixel: its first one in the frame, and n weights
+    private var taps: [(x: Double, y: Double, across: Taps, down: Taps)?] = [nil, nil]
+
+    /// Lanczos over 3 pixels of the smaller picture, as Core Image's own scaling.
+    private static func lanczos(from a: Double, scale s: Double, _ count: Int) -> Taps {
+        let r = max(1, 1 / s), reach = 3 * r, n = Int((2 * reach).rounded(.up)) + 1
+        var t = Taps(at: [], w: [], n: n)
+        for i in 0..<count {
+            let mid = a + (Double(i) + 0.5) / s - 0.5, first = Int((mid - reach).rounded(.up))
+            var w = (0..<n).map { k -> Double in
+                let u = Double.pi * (Double(first + k) - mid) / r
+                return abs(u) >= 3 * Double.pi ? 0 : abs(u) < 1e-9 ? 1 : 3 * sin(u) * sin(u / 3) / (u * u)
+            }
+            let sum = w.reduce(0, +)
+            for k in 0..<n { w[k] /= sum }
+            t.at.append(first)
+            t.w += w.map(Float.init)
+        }
+        return t
+    }
+
+    /// The same picture taken straight from the frame's grey plane.
+    private func plain(_ i: Int, _ b: CVPixelBuffer, _ x: Double, _ y: Double, _ s: Double) -> [UInt8] {
+        let w = boxes[i].w, h = boxes[i].h
+        if taps[i].map({ $0.x != x || $0.y != y }) ?? true { taps[i] = (x, y, Self.lanczos(from: x, scale: s, w), Self.lanczos(from: y, scale: s, h)) }
+        let (_, _, across, down) = taps[i]!
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let p = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        let W = CVPixelBufferGetWidthOfPlane(b, 0), H = CVPixelBufferGetHeightOfPlane(b, 0)
+        let left = across.at[0], n = across.at[w - 1] + across.n - left, top = down.at[0], rows = down.at[h - 1] + down.n - top
+        // The part of the frame it needs, the border going on outside it.
+        var part = [Float](repeating: 0, count: n * rows)
+        let a = min(max(0, left), W - 1), z = max(a + 1, min(W, left + n)), lead = min(n - 1, max(0, a - left)), count = min(z - a, n - lead)
+        part.withUnsafeMutableBufferPointer { o in
+            for r in 0..<rows {
+                let from = p + min(H - 1, max(0, top + r)) * row, to = o.baseAddress! + r * n
+                vDSP_vfltu8(from + a, 1, to + lead, 1, vDSP_Length(count))
+                for k in 0..<lead { to[k] = to[lead] }
+                for k in (lead + count)..<max(lead + count, n) { to[k] = to[lead + count - 1] }
+            }
+        }
+        var line = [Float](repeating: 0, count: n), out = [UInt8](repeating: 0, count: w * h)
+        for yy in 0..<h {
+            part.withUnsafeBufferPointer { q in down.w.withUnsafeBufferPointer { d in
+                vDSP_mmul(d.baseAddress! + yy * down.n, 1, q.baseAddress! + (down.at[yy] - top) * n, 1, &line, 1, 1, vDSP_Length(n), vDSP_Length(down.n))
+            } }
+            line.withUnsafeBufferPointer { l in across.w.withUnsafeBufferPointer { c in
+                for xx in 0..<w {
+                    var v: Float = 0
+                    vDSP_dotpr(l.baseAddress! + across.at[xx] - left, 1, c.baseAddress! + xx * across.n, 1, &v, vDSP_Length(across.n))
+                    out[yy * w + xx] = UInt8(max(0, min(255, v + 0.5)))
+                }
+            } }
+        }
+        return out
+    }
+
     func read(_ image: CIImage, shift: (x: Double, y: Double)) -> [[UInt8]] {
-        boxes.map { b, w, h in
+        if Self.direct, let b = image.pixelBuffer, CVPixelBufferIsPlanar(b) {
+            return boxes.indices.map { i in
+                let q = boxes[i].box
+                return plain(i, b, Double(q.minX) + shift.x * Double(size.width), Double(q.minY) + shift.y * Double(size.height), Double(boxes[i].w) / Double(q.width))
+            }
+        }
+        return boxes.map { b, w, h in
             let s = Double(w) / Double(b.width), W = Double(size.width), H = Double(size.height)
             let x = Double(b.minX) + shift.x * W, y = H - (Double(b.minY) + shift.y * H) - Double(b.height)
             let img = image.clampedToExtent()
@@ -237,18 +309,43 @@ struct CameraWatch {
     private var seen: [(x: Double, y: Double)] = []
     private(set) var shift = (x: 0.0, y: 0.0)
 
-    mutating func look(_ image: CIImage, _ ctx: CIContext) {
+    private var other: Outline?, strange = 0
+    /// The first picture of every view so far, and which one it's in.
+    private var views: [(id: Int, first: Outline)] = []
+    private(set) var view = 0
+
+    /// True if the camera was moved so far, or zoomed, that the first picture isn't in this one any more: five looks in a row that don't match
+    /// it but match each other, or two that match an earlier view. From then on that is the first picture.
+    mutating func look(_ image: CIImage, _ ctx: CIContext) -> Bool {
         let e = image.extent
         guard e.width > 0, let small = ctx.createCGImage(image.transformed(by: CGAffineTransform(scaleX: 640 / e.width, y: 360 / e.height)),
-                                                         from: CGRect(x: 0, y: 0, width: 640, height: 360)), let now = Outline(small) else { return }
-        guard let first else { self.first = now; seen = [(0, 0)]; return }
-        guard let m = first.moved(to: now) else { return }
+                                                         from: CGRect(x: 0, y: 0, width: 640, height: 360)), let now = Outline(small) else { return false }
+        guard let first else { self.first = now; views = [(0, now)]; seen = [(0, 0)]; return false }
+        guard let m = first.moved(to: now), abs(m.0) < 0.3, abs(m.1) < 0.3 else {
+            if let o = other, let d = o.moved(to: now), hypot(d.0, d.1) < 0.02 { strange += 1 } else { other = now; strange = 0 }
+            if strange >= 1 {
+                for (i, v) in views where i != view {
+                    guard let m = v.moved(to: now), abs(m.0) < 0.3, abs(m.1) < 0.3 else { continue }
+                    view = i; self.first = v; seen = [(m.0, m.1)]; other = nil; strange = 0
+                    shift = hypot(m.0 * 16 / 9, m.1) > 0.01 ? (PitchMath.round(m.0, 4), PitchMath.round(m.1, 4)) : (0, 0)
+                    return true
+                }
+            }
+            guard strange >= 4 else { return false }
+            view = views.last!.id + 1
+            views.append((view, now))
+            if views.count > 8 { views.remove(at: 1) }
+            self.first = now; seen = [(0, 0)]; shift = (0, 0); other = nil; strange = 0
+            return true
+        }
+        other = nil; strange = 0
         seen = seen.suffix(2) + [(m.0, m.1)]
-        guard seen.count == 3 else { return }
+        guard seen.count == 3 else { return false }
         // The median of three, so that one bad match doesn't count.
         let x = PitchMath.median(seen.map(\.x)), y = PitchMath.median(seen.map(\.y))
-        guard abs(x) < 0.3, abs(y) < 0.3, hypot((x - shift.x) * 16 / 9, y - shift.y) > 0.01 else { return }
+        guard abs(x) < 0.3, abs(y) < 0.3, hypot((x - shift.x) * 16 / 9, y - shift.y) > 0.01 else { return false }
         shift = (PitchMath.round(x, 4), PitchMath.round(y, 4))
+        return false
     }
 }
 
@@ -265,7 +362,9 @@ final class PitchGame {
     private var current: PitchSight?
     private var leaving: (sight: PitchSight, until: Double)?        // the last place, for the pitches before the change
     private var searched: [PlaceSight] = []
-    private var looks: [(place: Int, f: PitchFrame)] = []
+    private var reading: [Int] = []          // of them, those still followed
+    private var looks: [(place: Int, f: PitchFrame)] = [], round = 0, began = 0.0      // of the search under way
+    private var facing = 0                                                             // the camera's view, a new number for each
     private var turned = (x: 0.0, y: 0.0)
     private var newest = 0.0, fps = 30.0
     private var frames: [(sight: Int, f: PitchFrame)] = [], bodies: [(sight: Int, f: PitchFrame)] = []
@@ -286,6 +385,16 @@ final class PitchGame {
     var net: PitchNet?
     /// The frames PitchNet gets: for each step the first one near its time, as when it was trained. A step whose frame was missed gets the next.
     func watches(_ s: PitchSight, at t: Double) -> Bool { net != nil && t - s.from >= Double(s.watched) / PitchNet.rate - 0.5 / s.fps }
+    func watches(_ s: PlaceSight, at t: Double) -> Bool { net != nil && Self.shows && t - s.from >= Double(s.watched) / PitchNet.rate - 0.5 / s.fps }
+    func add(watched p: [[UInt8]], at t: Double, from s: PlaceSight) {
+        while watches(s, at: t) { s.watched += 1; locked { shown.append((s, t, p)) } }
+    }
+    /// Whether the video model also looks at the places the search follows.
+    static var shows = true
+    /// For the lab: keeps what it said of each place: when, said at, place, x, feet, height, how much.
+    static var keeps = false
+    private(set) var shownThere: [[Double]] = []
+    private var shown: [(place: PlaceSight, t: Double, p: [[UInt8]])] = []
     func add(watched p: [[UInt8]], at t: Double, from s: PitchSight) {
         while watches(s, at: t) { s.watched += 1; add(pictures: p, at: t, from: s) }
     }
@@ -303,7 +412,7 @@ final class PitchGame {
 
     /// A place that was read, and what was read there.
     private struct Used {
-        let sight: PitchSight
+        let sight: PitchSight, at: Int   // the camera's view
         var view: PitchView?             // while it's still read
         var frames: [PitchFrame] = [], bodies: [PitchFrame] = [], watch: PitchWatch?, told = 0
     }
@@ -328,13 +437,13 @@ final class PitchGame {
         }
     }
     /// The places where the pitcher may be standing, to read as well while the search goes on.
-    var places: [PlaceSight] { locked { searched } }
+    var places: [PlaceSight] { locked { reading.map { searched[$0] } } }
     /// The camera's movement so far.
     var shift: (x: Double, y: Double) { locked { turned } }
 
     /// The pictures have another size from now on: heat lowers the camera's resolution in the middle of a game. Everything known is in
     /// fractions of the picture and stays; only what reads the pictures is made anew. Call from the queue that asks for `sights`.
-    func resize(_ s: CGSize) { locked { size = s; resized = true; current = nil; leaving = nil; searched = [] } }
+    func resize(_ s: CGSize) { locked { size = s; resized = true; current = nil; leaving = nil; searched = []; reading = [] } }
 
     /// A new frame has come, whatever will be read in it.
     func arrived(_ t: Double, fps f: Double) { locked { newest = max(newest, t); fps = f } }
@@ -351,13 +460,13 @@ final class PitchGame {
     func wantsPeople(at t: Double) -> Bool {
         locked {
             guard PeopleSight.on, looking, t >= crowdDue else { return false }
-            crowdDue = PeopleSight.after(t)
+            crowdDue = began + PeopleSight.after(t - began)
             return true
         }
     }
     private(set) var searching: Bool { get { locked { looking } } set { locked { looking = newValue } } }
 
-    func add(place f: PitchFrame, from s: PlaceSight) { locked { looks.append((s.index, f)) } }
+    func add(place f: PitchFrame, from s: PlaceSight) { locked { if s.round == round { looks.append((s.index, f)) } } }
 
     /// A frame nobody had time to look at: the ball's path has a hole there.
     func missed(_ t: Double, from s: PitchSight) {
@@ -370,11 +479,48 @@ final class PitchGame {
     func add(analysis f: PitchSeen, at t: Double) { locked { analysed.append((f, t, turned)) } }
 
     /// Every 2 s.
-    func look(_ image: CIImage) {
-        clock.time(.camera) { watch.look(image, watchCtx) }
-        move(watch.shift)
+    @discardableResult
+    func look(_ image: CIImage) -> Bool {
+        let new = clock.time(.camera) { watch.look(image, watchCtx) }
+        move(watch.shift, view: watch.view)
+        return new
     }
-    func move(_ s: (x: Double, y: Double)) { locked { turned = s } }
+    /// view: another number when the camera looks at something else, and what was seen before doesn't say where the pitcher is.
+    func move(_ s: (x: Double, y: Double), view v: Int = 0) { locked { turned = s; facing = v } }
+    var view: Int { locked { facing } }
+
+    /// Seconds without a call after which the place may be the wrong one.
+    static var quiet = 300.0
+    static var watchesCamera = true
+    private var busyAt = 0.0, at = 0
+    private var left: [Int: (search: PitcherSearch, region: PitchRegion)] = [:]        // views it knew the pitcher's place in
+    private var here: [Used] { used.filter { $0.at == at } }
+    /// When the search began again, and why.
+    private(set) var again: [(t: Double, why: String)] = []
+
+    /// The camera was moved. In a view it had before, the game goes on with the place it found there.
+    private func turn(to v: Int, _ now: Double) {
+        if search.settled, let r = here.last?.sight.region { left[at] = (search, r) }
+        at = v
+        guard let l = left[v] else { return searchAgain(now, keeping: nil, why: "the camera moved") }
+        again.append((now, "the camera is back"))
+        busyAt = now
+        search = l.search
+        locked { round += 1; looking = false; searched = []; reading = []; looks = []; current = nil; leaving = nil }
+        begin(l.region, now)
+    }
+
+    /// Searches from the beginning. keeping: the place so far is read on until another is clearly a mound.
+    private func searchAgain(_ now: Double, keeping r: PitchRegion?, why: String) {
+        again.append((now, why))
+        busyAt = now
+        search = PitcherSearch(delivery: models.mound, aspect: Double(size.width / size.height), began: now, keeping: r)
+        locked {
+            round += 1; began = now; crowdDue = now + 5; looking = true
+            searched = []; reading = []; looks = []
+            if r == nil { current = nil; leaving = nil }
+        }
+    }
 
     /// Mono sound that begins at second t.
     func add(sound: [Float], rate: Double, at t: Double) {
@@ -430,6 +576,22 @@ final class PitchGame {
         for x in f { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(x.f); used[i].frames.append(x.f) } }
         for x in b { if let i = used.firstIndex(where: { $0.sight.id == x.sight }) { used[i].view?.add(bodies: x.f); used[i].bodies.append(x.f) } }
         var video = 0.0
+        if let net, Self.shows {
+            let p = locked { () -> [(place: PlaceSight, t: Double, p: [[UInt8]])] in defer { shown.removeAll { $0.t <= now } }; return shown.filter { $0.t <= now } }
+            let from = SpeedMachine.now
+            for x in p where x.place.round == round {
+                if x.place.seer == nil { x.place.seer = PitchWatch(net) }
+                x.place.seer!.add(x.p)
+                let c = x.place.seer!.curve
+                while x.place.told < c.count {
+                    let at = x.place.from + Double(x.place.told) / PitchNet.rate
+                    if Self.keeps { shownThere.append([at, now, Double(100 * x.place.round + x.place.index), x.place.place.x, x.place.place.feet, x.place.place.height, Double(c[x.place.told])]) }
+                    search.add(watched: at, Double(c[x.place.told]), place: x.place.index)
+                    x.place.told += 1
+                }
+            }
+            if !p.isEmpty { video += SpeedMachine.now - from; clock.add(.video, SpeedMachine.now - from) }
+        }
         if net != nil {
             let p = locked { () -> [(sight: Int, t: Double, p: [[UInt8]])] in
                 defer { pictures.removeAll { $0.t <= now } }
@@ -452,9 +614,14 @@ final class PitchGame {
         if n > 0 { detector.add(samples: pcm, loudness: loud) }
         if locked({ defer { resized = false }; return resized }) {
             follow(now)
-            if let r = regions.last?.region { begin(r, now) }
+            if !here.isEmpty, let r = regions.last?.region { begin(r, now) }
         }
         let calls = detector.step(now, last: last)
+        if !calls.isEmpty || !search.settled { busyAt = now }
+        if told == nil, !last {
+            if Self.watchesCamera, view != at { turn(to: view, now) }
+            else if now - busyAt >= Self.quiet, !here.isEmpty { searchAgain(now, keeping: regions.last?.region, why: "nothing happens") }
+        }
         var spent = video
         for l in detector.lessonTimes.dropFirst(learned) where l.took > 0.0001 { clock.add(.learning, l.took); spent += l.took }
         learned = detector.lessonTimes.count
@@ -466,7 +633,7 @@ final class PitchGame {
             spent += SpeedMachine.now - from
             searching = !search.settled
             follow(now)
-            if let r = told ?? r, regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
+            if let r = told ?? r, here.isEmpty || regions.last.map({ !$0.region.isLike(r) }) ?? true { begin(r, now) }
         }
         if now >= forgotten + 30 { forgotten = now; forget(before: now - Self.memory, now) }
         clock.add(.deciding, SpeedMachine.now - from - spent)
@@ -476,7 +643,8 @@ final class PitchGame {
     /// Someone to read each place the search follows.
     private func follow(_ now: Double) {
         let places = search.settled ? [] : search.following.map(\.place)
-        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, size: size) } }
+        locked { searched = places.enumerated().map { i, p in i < searched.count ? searched[i] : PlaceSight(index: i, place: p, from: now, round: round, size: size, region: search.around(p), fps: fps) }
+            reading = places.indices.filter { search.following[$0].active } }
     }
 
     private func forget(before old: Double, _ now: Double) {
@@ -487,6 +655,7 @@ final class PitchGame {
             if i + 1 < used.count, now > used[i + 1].sight.from + Self.after + PitchDetector.rule.wait + 5 { used[i].view = nil }
         }
         search.forget(before: old)
+        for k in left.keys { left[k]!.search.forget(before: old) }
     }
 
     /// Starts reading another part of the picture. Of the time before, the detector gets what was read at the same place, or
@@ -498,7 +667,7 @@ final class PitchGame {
         current = s
         lock.unlock()
         let keep = PitchDetector.rule.history
-        let same = keep ? used.filter { $0.sight.region.place.alike(r.place) && !($0.frames.isEmpty && $0.bodies.isEmpty) } : []
+        let same = keep ? here.filter { $0.sight.region.place.alike(r.place) && !($0.frames.isEmpty && $0.bodies.isEmpty) } : []
         let before = keep ? search.history(of: r.place) : nil
         let zero = max(now - Self.memory, min(s.from, same.map(\.sight.from).min() ?? s.from, before?.since ?? s.from))
         let v = PitchView(version: version, mound: r.mound, height: r.height, size: size, fps: s.fps, zero: zero)
@@ -510,7 +679,7 @@ final class PitchGame {
             f.t += before!.since
             if f.t >= zero, !own.contains(where: { $0.0 <= f.t && f.t <= $0.1 }) { rows.append((f.t, true, true, f)) }
         }
-        for u in used {
+        for u in here {
             let mine = u.sight.region.place.alike(r.place)
             for (list, body) in [(u.frames, false), (u.bodies, true)] {
                 for f in list where f.t >= zero && f.t < s.from {
@@ -525,7 +694,7 @@ final class PitchGame {
             if x.body { v.add(bodies: x.f, followed: x.followed) } else { v.add(x.f) }
         }
         detector.use(v, from: s.from)
-        used.append(Used(sight: s, view: v, watch: net.map(PitchWatch.init)))
+        used.append(Used(sight: s, at: at, view: v, watch: net.map(PitchWatch.init)))
         regions.append((s.from, r))
     }
 }

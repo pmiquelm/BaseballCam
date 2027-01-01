@@ -26,8 +26,9 @@ struct PitcherSearch {
     static let looks = 5.0
     static let first = [10.0, 20.0], every = 30.0
     static let history = 10.0            // s: a place says nothing until it has been followed this long
-    static let stay = 0.5                // how much better another place must look
+    static var stay = 0.5                // how much better another place must look
     static var most = 6                  // places followed from one look
+    static var patience = 1              // a place not among them at so many looks in a row isn't read any more
     /// From this second on, a place this clearly a mound ends the search.
     static let least = 60.0
     static var certain = 5.0
@@ -39,10 +40,17 @@ struct PitcherSearch {
         let place: PitchPlace, since: Double
         fileprivate(set) var track = PitcherTrack(smooth: false)
         fileprivate(set) var frames: [PitchFrame] = []
+        fileprivate var video: [(t: Double, v: Double)] = []
+        /// Looks in a row at which it wasn't among the likeliest places.
+        fileprivate var out = 0
+        var active: Bool { out < PitcherSearch.patience }
     }
     private(set) var following: [Followed] = []
     private(set) var settled = false
-    private(set) var next = first[0]
+    /// The game's second at which this search began, and when it looks next.
+    let began: Double
+    private var due = first[0]
+    var next: Double { began + due }
     private(set) var region: PitchRegion?
 
     private struct Seen { var t: Double, place: PitchPlace, role: Character? }
@@ -54,10 +62,20 @@ struct PitcherSearch {
     static var given: [(t: Double, region: PitchRegion)]?
     /// For the lab: every place judged, at each look.
     private(set) var judged: [String] = []
-    private var now: PitchPlace?
+    private var now: PitchPlace?, home: PitchPlace?
+    /// How much it counts that the video model sees pitches with this place as the mound.
+    static var trust = 2.0
+    /// A second search, because nothing happened for long: the last place is kept unless another is clearly a mound.
+    private let kept: PitchPlace?
+    /// Below this grade no place looks like a mound, and the one it has is kept.
+    static var likely = -Double.infinity
+    static let second = 300.0
 
     /// delivery: the general model for 10 poses a second.
-    init(delivery: PitchModel, aspect: Double) { self.delivery = delivery; self.aspect = aspect }
+    init(delivery: PitchModel, aspect: Double, began: Double = 0, keeping r: PitchRegion? = nil) {
+        self.delivery = delivery; self.aspect = aspect; self.began = began
+        kept = r?.place; now = r?.place; region = r
+    }
 
     // MARK: what it is given, in order of time
 
@@ -107,24 +125,27 @@ struct PitcherSearch {
 
     /// The look that was due at `next`: the region to read from now on, or nil as long as nobody is known. Everything up to then has been added.
     mutating func look() -> PitchRegion? {
-        let t = next, early = Self.first.contains(t)
-        next = t < 10 ? 10 : t < 20 ? 20 : (t / Self.every).rounded(.down) * Self.every + Self.every
+        let t = next, past = due, early = Self.first.contains(past)
+        due = past < 20 ? 20 : (past / Self.every).rounded(.down) * Self.every + Self.every
         let usual = roles(), old = usual["P"].map { Self.place($0) }
         var home: PitchPlace?, likely: [(place: PitchPlace, share: Double)] = []
         if !settled { (likely, home) = follow(at: t) }
         var chosen: PitchPlace?, good = -Double.infinity
-        if early { chosen = old } else if settled { chosen = now } else {
+        if early { chosen = kept ?? old } else if settled { chosen = now } else {
             var best: (grade: Double, place: PitchPlace)?
             for (p, share) in likely {
-                guard let f = following.first(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
+                guard let f = following.last(where: { $0.place == p }), t - f.since >= Self.history, let e = evidence(f, t - f.since) else { continue }
                 var g: Double = e.clear * e.here + 4 * e.sound + 2 * share
                 judged.append(String(format: "%.0f s: %.2f %.2f %.3f clear %.2f here %.2f sound %.2f share %.2f", t, p.x, p.feet, p.height, e.clear, e.here, e.sound, share))
+                let seen = peaks(f)
+                judged[judged.count - 1] += " video " + seen.map { String(format: "%.1f", $0) }.joined(separator: " ")
+                if Self.trust > 0 { g += Self.trust * seen.prefix(3).map { max(0, min(4, $0) + 1) }.reduce(0, +) / 3 }
                 if let old, p.near(old, 0.6, 0.5, 1.4) { g += 1 }
                 if let now, p.alike(now) { g += Self.stay }
                 if best == nil || g > best!.grade { best = (g, p) }
             }
-            chosen = best?.place ?? now ?? old
             good = best?.grade ?? good
+            chosen = good < (kept != nil ? Self.certain : now != nil ? Self.likely : -.infinity) ? now : best?.place ?? now ?? old
         }
         if let given = Self.given {
             settled = false
@@ -132,17 +153,27 @@ struct PitcherSearch {
             return region
         }
         guard let p = chosen else { return region }
-        if !early, !settled { settled = (t >= Self.least && good >= Self.certain) || t >= Self.longest }
+        if !early, !settled { settled = (past >= Self.least && good >= Self.certain) || past >= (kept == nil ? Self.longest : Self.second) }
+        let new = around(p, usual, home)
+        self.home = home
+        if region.map({ !$0.isLike(new) }) ?? true { region = new; now = p }
+        return region
+    }
+
+    /// The parts of the picture to read if p is the pitcher's place.
+    private func around(_ p: PitchPlace, _ usual: [Character: CGRect], _ home: PitchPlace?) -> PitchRegion {
         var plates = ["C", "B", "U"].compactMap { usual[Character($0)] }
         if plates.isEmpty {
             // Nobody known at the plate: where the umpire or catcher often stands, else below the pitcher.
             plates = [home.map { CGRect(x: $0.x - 0.6 * $0.height, y: $0.feet - $0.height, width: 1.2 * $0.height, height: $0.height) }
                 ?? CGRect(x: p.x - 1.5 * p.height, y: p.feet - 0.2 * p.height, width: 3 * p.height, height: 2 * p.height)]
         }
-        let new = PitchRegion(x: p.x, feet: p.feet, height: p.height, plates: plates)
-        if region.map({ !$0.isLike(new) }) ?? true { region = new; now = p }
-        return region
+        return PitchRegion(x: p.x, feet: p.feet, height: p.height, plates: plates)
     }
+    func around(_ p: PitchPlace) -> PitchRegion { around(p, roles(), home) }
+
+    /// What the video model says at following[i].
+    mutating func add(watched t: Double, _ v: Double, place i: Int) { if !settled { following[i].video.append((t, v)) } }
 
     /// What was read at a place like this one while it was followed, timed by the game's clock.
     func history(of p: PitchPlace) -> Followed? {
@@ -166,16 +197,17 @@ struct PitcherSearch {
         var ps = all.filter { p in p.place.x > -0.02 && p.place.x < 1.02 && (home.map { p.place.height < 0.72 * $0.height && p.place.feet < $0.feet - 0.1 * $0.height } ?? true) }
         ps = PitchMath.best(ps.map(worth)).prefix(Self.most).map { ps[$0] }
         for i in ps.indices {
-            if let f = following.first(where: { $0.place.near(ps[i].place, 0.35, 0.25, 1.25) }) { ps[i].place = f.place } else {
+            if let f = following.last(where: { $0.active && $0.place.near(ps[i].place, 0.35, 0.25, 1.25) }) { ps[i].place = f.place } else {
                 following.append(Followed(place: ps[i].place, since: t))
             }
         }
+        for i in following.indices { following[i].out = ps.contains { $0.place == following[i].place } ? 0 : following[i].out + 1 }
         return (ps, home)
     }
 
     /// The places where somebody often stands, most used first, with the share of the time; and the umpire's or catcher's.
     private func places(_ t: Double) -> ([(place: PitchPlace, share: Double)], PitchPlace?) {
-        let looks = t / 3, theirs = analysed.filter { $0.t < t }
+        let looks = (t - began) / 3, theirs = analysed.filter { $0.t < t }
         var plate = theirs.filter { $0.role == "U" || $0.role == "C" }, home: PitchPlace?
         if Double(plate.count) > 0.1 * looks {
             let u = plate.filter { $0.role == "U" }
@@ -204,6 +236,13 @@ struct PitcherSearch {
     private static func middle(_ p: [PitchPlace], digits: Bool = false) -> PitchPlace {
         func m(_ k: (PitchPlace) -> Double) -> Double { let v = PitchMath.median(p.map(k)); return digits ? PitchMath.round(v, 4) : v }
         return PitchPlace(x: m(\.x), feet: m(\.feet), height: m(\.height))
+    }
+
+    /// The video model's highest moments, 8 s apart.
+    private func peaks(_ f: Followed) -> [Double] {
+        var out: [(t: Double, v: Double)] = []
+        for x in f.video.sorted(by: { $0.v > $1.v }) where out.allSatisfy({ abs($0.t - x.t) >= 8 }) { out.append(x); if out.count == 5 { break } }
+        return out.map(\.v)
     }
 
     /// How much a place looks like a mound after `past` seconds of following it. clear: how much its clearest moments look like deliveries; sound:

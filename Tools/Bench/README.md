@@ -24,13 +24,17 @@ code.
 | `cost.py`, `costs.json` | What each version costs to run, and whether a phone could: see *What it costs to run* |
 | `rescore.sh` | One command: learns again and scores every option live, for the results page (`--whole`: with the whole clip known) |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
-| `build_site.py` | Makes the copy of that page on https://pmiquelm.github.io/BaseballCam/, to see from any device. `.github/workflows/results-page.yml` publishes it when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
+| `build_site.py` | Makes the copies of that page and of the labelling page on https://pmiquelm.github.io/BaseballCam/ and https://pmiquelm.github.io/BaseballCam/label/, to use from any device. `.github/workflows/results-page.yml` publishes them when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
-| `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself |
+| `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself. The same page is online: see *On the phone* |
+| `auto_labels.json` | What the online page's Compare shows from the bench runs (the director's wide shots, when a pitch is plausible); `label.py --export` writes it on the Mac that has them |
 
 **Writing the live detector again elsewhere (Swift):** `docs/briefs/live-port.md` goes through V4 Lite and V4 Full step by step, and
 `portcheck.py` compares another program's numbers with the Python's, on a made-up game (`portcheck/invented.json.gz`).
+
+**These files are also in the app:** `idea_models.json`, `truth/` and `video_model/` are packed into it (`project.yml`), for the pitch detector
+and its speed test. `build.yml` ignores this folder, so a change to them alone makes no new build: put a new model in a change that builds.
 
 ## The rule
 
@@ -152,6 +156,29 @@ the mitt or on the bat) and goes on to the next; `1` and `2` set either one dire
 to the next one not done, `Space` plays slowly, `Z` undoes, `F` closes. The exact frames come from a short video
 `label.py` cuts around each pitch, saved or streamed, kept in the temporary folder (the newest 16).
 
+### On the phone
+
+https://pmiquelm.github.io/BaseballCam/label/ is this same page, published (`build_site.py`): there is one `label.html`, and a
+phone gets another layout of the same controls. Differences, because no Mac is behind it:
+
+- **Video** comes from YouTube, except on a computer that has the clips saved: *Use saved videos* there and picking
+  `DirectorLab/videos/clips` plays those files (they are read in the browser, nothing is uploaded), and clips that aren't
+  there still play from YouTube. Chrome remembers the folder; Safari asks again at every visit. YouTube's player stops on the exact frame asked for (checked in a computer browser, on a
+  60 fps clip), so fine-tuning works on it directly. Two clips, edR and xXKA, only play from saved files: their owners don't allow playing them
+  outside YouTube.
+- **Saving**: marks are kept on the device at once and committed to `main` half a minute after the last change, when changing
+  clip and when leaving the page. That needs a GitHub key made once per device (tap the status line at the top): a
+  fine-grained token for this repository only, with *Contents: read and write*. It is kept in that browser only. If the
+  same clip was marked elsewhere meanwhile, both sets of marks are kept. On a Mac, pull before labelling and push after.
+- **Compare** shows the recorded runs, and what `python3 Tools/Bench/label.py --export` last wrote into `auto_labels.json`.
+- On the picture: tap plays and pauses, pinch zooms. Drag the strip under it to move through time, frame by frame in *Exact*.
+
+**Links to a moment**: `https://pmiquelm.github.io/BaseballCam/label/?clip=EHYt&t=1:23.4` opens a clip at that time (clip time,
+as `m:ss.s` or seconds). `&tab=exact` (or `plays`, `compare`) picks the phone's tab, `&compare=1` shows the detectors. The same
+works on the Mac's page. *Copy link* makes one.
+
+A test clip (`split.tsv`) shows nothing in Compare, on either page, until every pitch in it is marked.
+
 Then commit the truth files and run the bench again (it only re-scores).
 
 Until *I watched the whole clip* is ticked, wide shots outside your plays still count as false cuts, but the
@@ -192,6 +219,10 @@ so the results page tags a clip without them *loose marks*. Every marked pitch h
 Found and false of 212 within 0.5 s. The whole-clip scores of V1 to V3 and V4 Lite are from the runs of Dec 31, 00:46 and 05:20, with the models of those runs, V4 Full's with today's models.
 
 V4 Lite and V4 Full are frozen, random draws included: a Swift port is checked against them number by number. New ideas become separate options.
+
+**The Swift detector** (`BaseballCam/Shared`) is the one in the app, and the only one scored from Dec 31 on. `swift_runs.py "what changed" --shifts 1` plays the
+clips through it and records V4 Lite, V4 Full and *V4 Lite + video*. Each clip is read twice, as filmed and without its first frame, because a few calls
+always change with the frames the readings fall on. The results page shows the average and both values. `costs-swift.json` holds its compute times.
 
 ### Options, and rescoring them all
 

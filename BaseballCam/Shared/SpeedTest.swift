@@ -678,7 +678,8 @@ final class LivePitches {
         if everybody { peopleAt = t }
         if game.net != nil, !see.isEmpty { _ = take(.videoCrops, free: watchAt == nil) }
         let film = watchAt == nil ? see.filter { game.watches($0, at: t) } : []
-        if !film.isEmpty { watchAt = t }
+        let show = watchAt == nil ? places.filter { game.watches($0, at: t) } : []
+        if !film.isEmpty || !show.isEmpty { watchAt = t }
         if ball { ballAt = t }
         if pitcher || plate { bodyAt = t }
         if look { watching = true }
@@ -715,12 +716,16 @@ final class LivePitches {
                 }
             }
         }
-        if !film.isEmpty {
+        if !film.isEmpty || !show.isEmpty {
             watchQueue.async {
                 autoreleasepool {
                     for sight in film {
                         let p = clock.time(.videoCrops) { sight.watch.read(LivePitches.image(buffer, orientation), shift: shift) }
                         game.add(watched: p, at: t, from: sight)
+                    }
+                    for place in show {
+                        let p = clock.time(.videoCrops) { place.watch.read(LivePitches.image(buffer, orientation), shift: shift) }
+                        game.add(watched: p, at: t, from: place)
                     }
                 }
                 self.lock.lock(); self.watchAt = nil; self.lock.unlock()
@@ -930,6 +935,8 @@ final class ClipSpeedTest {
     var savedAnalysis: PitchReadings?
     /// For the lab: only every so many looks of a step; 0 is none.
     static var fewer: [SpeedStage: Int] = [:]
+    /// For the lab: a second video model beside the first.
+    static var second: PitchNet?
     /// For the lab: leaves out the first frames, so that every reading falls on another frame.
     static var skip = 0
     /// For the lab: from this second on the pictures are two thirds as large, as when heat lowers the camera's resolution.
@@ -939,7 +946,7 @@ final class ClipSpeedTest {
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
-    private(set) var judged: [[Double]] = [], searchJudged: [String] = []
+    private(set) var judged: [[Double]] = [], searchJudged: [String] = [], again: [(t: Double, why: String)] = [], shownThere: [[Double]] = []
     private(set) var curves: [(from: Double, to: Double, v: [Float])] = []
 
     init(url: URL, detector: PitchVersion, seconds: Double = 600) {
@@ -976,6 +983,7 @@ final class ClipSpeedTest {
         let marks = PitchFiles.marks(for: url.lastPathComponent)
         let models = try PitchFiles.models(detector, clip: marks?.clip)
         if detector.watches, net == nil { (net, mix) = try PitchFiles.video(clip: marks?.clip) }
+        if let s = Self.second { net?.second = s }
         var times = readings?.times(), short: String?
         while true {
             let whole = try Reader(asset, track, transform, start: 0, length: seconds), sound = audio.flatMap { ClipSound(asset, $0) }
@@ -1085,10 +1093,14 @@ final class ClipSpeedTest {
                 var f = try kept("place", p.place.name, p.from, t) { p.read(try picture(), t, body: readings == nil ? body && keep[.search]! : body, shift: shift, clock) }
                 if !keep[.search]! { f.pitcher = nil }
                 game.add(place: f, from: p)
+                if game.watches(p, at: t) {
+                    let v = try numbers("show-\(p.region.name)-\(String(format: "%.2f", p.from))", t) { PitchReadings.packed(try clock.time(.videoCrops) { p.watch.read(try picture(), shift: shift) }) }
+                    game.add(watched: PitchReadings.unpacked(v), at: t, from: p)
+                }
             }
             if due(.camera) {
-                let s = try numbers("camera", t) { game.look(try picture()); return [game.shift.x, game.shift.y] }
-                game.move((s[0], s[1]))
+                let s = try numbers("camera3", t) { game.look(try picture()); return [game.shift.x, game.shift.y, Double(game.view)] }
+                game.move((s[0], s[1]), view: Int(s[2]))
             }
             if t - analysedAt >= 0.095 { // 10 a second, like the app
                 analysedAt = t
@@ -1124,6 +1136,8 @@ final class ClipSpeedTest {
         curves = game.curves
         judged = game.judged
         searchJudged = game.searchJudged
+        again = game.again
+        shownThere = game.shownThere
         result.pitcher = game.regions.map { [$0.t, $0.region.x, $0.region.feet, $0.region.height] }
     }
 

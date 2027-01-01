@@ -123,4 +123,45 @@ Tried on the way:
 
 **Calls never wait for the look for everybody.** It counts from when it's done, at the next choice of the pitcher's place. Done at once or 3 s late the calls are the same on all ten clips; 6 s late, so after the choice it was meant for, 187+11 instead of 190+13.
 
+**Searching again** (V4 Lite + video). The search stops for good once it's sure, so it has to begin again when the camera is moved (five looks in a row, 10 s, that don't match the first picture but match each other), or after 5 minutes without a call; then the last place is kept unless another is clearly a mound. On a clip joined from two cameras, Tke's first 5 minutes and then EHYt (a video model that saw neither):
+
+| | First camera, of 13 | Second camera, of 23 | |
+|---|---|---|---|
+| Never again | 11+0 | 0+0 | |
+| After 5 minutes without a call | 11+0 | 6+0 | place found 6 min 20 s after the change |
+| When the camera is moved, too | 11+0 | 22+0 | place found 20 s after the change |
+
+The ten clips stay as they were: 190+12 against 190+13. Kept.
+
+**Every idea is scored on two readings** (from Dec 31, evening). Read again without its first frame, a clip shows the same game, yet every reading falls on another frame. That alone moves the score by several pitches, so an idea has to help on both. As filmed, then shifted by one frame, V4 Lite + video, of 212:
+
+| | As filmed | Shifted | Average | Kept? |
+|---|---|---|---|---|
+| The phone build, 9973621 | 190+13 | 183+10 | 186.5+11.5 | |
+| Searching again | 190+12 | 182+9 | 186+10.5 | Yes, for when the camera moves |
+| Keep the place it has while no place has a grade of 1 | 190+10 | 184+10 | 187+10 | No: chance |
+| When the camera is back in a view it knows, go on with the place found there | 190+13 | 183+10 | 186.5+11.5 | Yes. Only SDBM's camera moves: it zooms in at 5:30 and back at 7:50 |
+| **The video model watches every place followed, and its three clearest moments count twice in the grade** | 192+12 | 186+10 | **189+11** | Yes. elON 19 of 20 on both, 17 before |
+| The same, counting 1, 3 or 4 times | 192+13, 192+12, 186+17 | 186+10, 186+10, 187+8 | 189+11.5, 189+11, 186.5+12.5 | |
+| A model of its own for that, which only sees the mound and learned from 80 wrong places too | 192+12 | 187+11 | 189.5+11.5 | No: another model, no better |
+| A second video model for each clip, trained on the pictures the app cut from the other clips too, in place of the first | 189+11 | 189+11 | 189+11 | No: chance, though the same on both |
+| Both models, averaged | 191+10 | 186+8 | 188.5+9 | No: chance |
+| The weighing learned again on both readings, for one model, the other, both | 192+11, 189+10, 190+15 | 185+9, 189+9, 187+9 | 188.5+10, 189+9.5, 188.5+12 | No: chance |
+| **The video model's pictures cut straight from the frame** (Lanczos on its grey plane), not by Core Image | 192+12 | 188+10 | **190+11** | Yes: 0.3 ms instead of 1.7 a place |
+
+| **A call 7.5 s after the last at the soonest, was 8; from 2.5 s on if it scores 0.5 more** | 194+13 | 191+11 | **192.5+12** | Yes: elON has two pitches 7.9 s apart, and a false call no longer hides the pitch after it. The same with 7, or with 0.3 or 1 |
+| The video model can't pull a moment down as far (floor -5, -3 instead of -8) | 192+13, 193+20 | 188+10, 189+18 | 190+11.5, 191+19 | No: for 4uVR's clear pitches it says no to, but the false calls come back |
+| It calls alone at the likely places before there is a pitcher | | | | No, by its readings: 4 of the 5 pitches come before a place is watched; 1 or 2 won, 1 to 3 false |
+| Batter seen at the plate, to tell warm-ups from pitches | | | | No, by its readings: at half the pitches of EHYt and elON none is seen either |
+| **The search reads only the places that are among the likeliest 6 at its last look** | 193+13 | 191+10 | **192+11.5** | Yes: elON 118 to 84 s, its busiest minute 36 to 19 s. It read up to 18 |
+| Warm-up throws taught to the video model as no pitch, instead of left out | 192+12 | 191+11 | 191.5+11.5 | No: it still calls 39 of the 102 warm-ups on both readings, was 40 |
+
+Clean timing of the version before the last five rows, 10 minutes of video on the M4 iMac, everything but the app's own analysis: Tke 67 s, zRQc 84 s, elON 118 s (phone build: Tke 73 s, elON 112 s).
+Once the search has stopped it's 5 s a minute. elON's busiest minute, in the middle of its search, is 36 s.
+
+What's still lost on either reading: 5 pitches in the first 25 s, before there's a place; 7 or 8 in SDBM, silent, at night and zooming; the rest one or two a clip.
+Of the false calls, two in QmSA are marked pickoffs, one in elON a warm-up throw, and QmSA at 258.7 s looks like a pitch that isn't marked.
+
+**From Jan 1 QmSA's pitch at 258.7 s is marked: 213 pitches.** Everything above counts 212; every run that was kept and scored again has one more found and one fewer false on each reading. The version now: 194+12 and 192+9, 193+10.5 on average; the phone build's rules 191+12 and 184+9.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.

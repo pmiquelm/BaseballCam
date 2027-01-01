@@ -20,8 +20,15 @@ What it reads (the same places as fetch.sh and run.sh; override with the same en
 
 Only the Python that comes with macOS is needed (3.8 or later), nothing to install. It only listens on this
 computer (127.0.0.1), not the network.
+
+The same page (label.html) is on https://pmiquelm.github.io/BaseballCam/label/ too, playing from YouTube and saving to
+main on GitHub, with a phone layout: build_site.py publishes it. What Compare shows there comes from auto_labels.json,
+since the analyses themselves stay on the Mac that made them. On that Mac, after a bench run:
+
+    python3 Tools/Bench/label.py --export      writes Tools/Bench/auto_labels.json (then commit it)
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -73,6 +80,41 @@ def read_json(path):
         return None
 
 
+def unseen(name):
+    """A test clip nobody has marked yet (split.tsv). What the detectors say about it isn't shown before that, so it can't
+    steer the marks."""
+    return bench.split().get(name) == "test" and not (read_json(truth_path(name)) or {}).get("pitchesComplete")
+
+
+AUTO = os.path.join(BENCH, "auto_labels.json")
+
+
+def auto_labels(name):
+    """What Compare shows besides the recorded runs: the director's wide shots, when a pitch is plausible, and the newest
+    detections. From the bench runs on this Mac, else as exported on the Mac that has them (auto_labels.json)."""
+    if unseen(name):
+        return {"director": None, "plausible": "kept", "proposals": None}
+    kept = (read_json(AUTO) or {}).get(name) or {}
+    mine = {"director": director_shots(name), "plausible": pitches.plausible_sections(name), "proposals": proposals(name)}
+    return {k: v if v is not None else kept.get(k) for k, v in mine.items()}
+
+
+def export():
+    """Writes auto_labels.json from the bench runs on this Mac; a clip without any keeps what the file had."""
+    out = {}
+    for c in clips():
+        a = auto_labels(c["name"])
+        if recorded_runs(c["name"]):
+            a["proposals"] = None  # the newest recorded run says it already
+        if a["proposals"]:  # only the times are shown
+            a["proposals"] = {"criteria": a["proposals"].get("criteria") or {}, "pitches": [{"t": p["t"]} for p in a["proposals"]["pitches"]]}
+        if any(v is not None for v in a.values()) and not unseen(c["name"]):
+            out[c["name"]] = a
+    with open(AUTO, "w", encoding="utf-8") as f:
+        f.write("{\n" + ",\n".join("%s: %s" % (json.dumps(k), json.dumps(v, separators=(",", ":"))) for k, v in sorted(out.items())) + "\n}\n")
+    print("%s: %d clips" % (AUTO, len(out)))
+
+
 def newest_run(name):
     """The clip's folder in the most recent bench run that analysed it, or None."""
     found = glob.glob(os.path.join(BENCH_DIR, "runs", "*", name, "switches.json"))
@@ -120,13 +162,18 @@ def recorded_results():
     return rows
 
 
-def recorded_runs(name):
+LANES = ("vision", "radar", "sound", "combined", "delivery", "pop")  # the criteria label.html draws
+
+
+def recorded_runs(name, rows=None):
     """The recorded runs that have this clip's detection times, newest first."""
     runs = {}
-    for r in recorded_results():
+    if unseen(name):
+        return []
+    for r in recorded_results() if rows is None else rows:
         if r["clip"] == name and "times" in r and not r.get("skip"):
             run = runs.setdefault(r["run"], {"run": r["run"], "note": r["note"], "match": r["match"], "times": {}})
-            if r["available"]:
+            if r["available"] and r["criterion"] in LANES:
                 run["times"][r["criterion"]] = r["times"]
     return [runs[k] for k in sorted(runs, reverse=True)]
 
@@ -144,6 +191,25 @@ def summary(name):
             "pitchesComplete": bool(t.get("pitchesComplete"))}
 
 
+def site_data(rows, repo):
+    """Everything the published page needs that this server would otherwise answer. rows: the results history to compare
+    with. The marks are read again from GitHub when the page opens; `sha` says which ones didn't change."""
+    out = {"repo": repo, "clips": [], "data": {}}
+    for c in clips():
+        name = c["name"]
+        out["clips"].append(dict(c, video=False, truth=summary(name)))
+        d = dict(auto_labels(name), runs=recorded_runs(name, rows), truth=None, sha=None)
+        if os.path.exists(truth_path(name)):
+            with open(truth_path(name), "rb") as f:
+                raw = f.read()
+            d["truth"] = own_labels(json.loads(raw.decode("utf-8")))[0]
+            d["sha"] = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()  # as git names it
+        out["data"][name] = d
+    return out
+
+
+# label.html has format_truth, clean_truth and summary in JavaScript too, for the published page, which saves to GitHub
+# without this server. Tools/ci/test_label_page.py checks that both write the same files.
 def format_truth(t):
     """Stable, diff-friendly JSON: one play or pitch per line."""
     def one(o):
@@ -309,11 +375,12 @@ class Handler(BaseHTTPRequestHandler):
                 truth, guesses = own_labels(saved or {"clip": name, "complete": False, "plays": []})
                 truth.setdefault("pitches", [])
                 truth.setdefault("pitchesComplete", False)
-                shots = director_shots(name)
+                auto = auto_labels(name)
+                shots = auto["director"]
                 self.send_json({"truth": truth, "saved": saved is not None, "guesses": len(guesses),
                                 "director": [{"start": g["start"], "end": g["end"]} for g in guesses] or None
-                                if shots is None else shots, "proposals": proposals(name),
-                                "runs": recorded_runs(name), "plausible": pitches.plausible_sections(name)})
+                                if shots is None else shots, "proposals": auto["proposals"],
+                                "runs": recorded_runs(name), "plausible": auto["plausible"]})
             elif path.startswith("/segment/"):
                 name = self.clip_from("/segment/")
                 if name is None:
@@ -395,6 +462,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if "--export" in sys.argv:
+        return export()
     url = "http://127.0.0.1:%d/" % PORT
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

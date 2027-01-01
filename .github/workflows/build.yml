@@ -8,9 +8,10 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    # Nothing in Tools/Bench is in the app, and the online labelling page saves marks there on main, many times in a sitting.
+    paths-ignore: ["**.md", "docs/**", "Tools/Bench/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "docs/**", "Tools/Bench/**"]
   workflow_dispatch:
 
 # A new push to a pull request cancels its older run, so only the latest commit is uploaded.

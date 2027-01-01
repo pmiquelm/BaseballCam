@@ -5,8 +5,8 @@ how often it runs, what it keeps and what the file formats are. `V4 Lite` is the
 Both are frozen: new ideas come in as separate options, and the seeds and the order of the random draws don't change without a word
 to whoever ports them.
 
-**What may still change**: how the pitcher is found (step 3). It is two thirds of the compute, and cheaper ways are being tried. Keep it
-behind one interface: *time in, region out* (`Clip.choices()` in `live.py`: a list of (second, region), each valid from that second on).
+**The Swift is the reference now** (Dec 31, 2026): `BaseballCam/Shared/Pitch*.swift` is what the phone runs and what every score comes from.
+The Python below is where V4 Lite and V4 Full came from. Where the two differ, *What the Swift does otherwise* says so.
 
 ## Files
 
@@ -33,6 +33,31 @@ score = w · features + b. `delivery:*` also has `each`, the six it is the avera
 | Sound, plate | `pop`, `plate` | the same |
 
 V4 Lite never uses `c`, so it can skip that finder. "Every 3rd one found" counts poses that Vision returned, not frames.
+
+## What the Swift does otherwise
+
+**Nothing is read back.** A place is read from the moment the search follows it, and a region from the moment it's chosen, as on a phone. The Python
+had already read both from the clip's first second, and its scores are slightly generous for it.
+
+**The search** (`PitcherSearch`, instead of step 3):
+1. It looks for everybody in the whole picture at 5, 15 and 25 s, then every 30 s. A look counts from when it's done, and no call waits for it.
+2. Up to 6 likely places are followed: motion in every frame, a body 5 times a second.
+3. At 10 and 20 s it takes the app's own pitcher. From 30 s, every 30 s, the place with the best grade: how clear its deliveries are × how much of
+   the time somebody is there + 4 × how often a sharp sound follows + 2 × the share of looks it was seen in, + 1 near the app's pitcher, + 0.5 if it's in use.
+   With the video model also 2 × the mean of its three clearest moments there, each plus 1 and between 0 and 5.
+4. It stops at a grade of 5 from 60 s on, at the latest after 660 s, and lets go of what it followed.
+5. It begins again when the camera shows another view, or after 5 minutes without a call. Another view is five looks in a row, 2 s apart, that don't
+   match the first picture but match each other. In a view it had before, it goes on with the place it found there after two looks.
+
+**A new region in the middle of a game.**
+- *Readings*: none are carried over from the old region. If the search already followed the new place, its motion and bodies are, from when it began to.
+- *Learning*: the pitcher's and the clip's lessons start from those readings. No call is made until there are 10 s of them.
+- *Pending calls*: the old region is read 3 s more, so a pitch that was under way is still judged by it. Nothing called is taken back.
+
+**Memory**: the last 660 s are kept, older readings go.
+
+**V4 Lite + video** (`PitchNet`): V4 Lite without the bodies at the plate, plus a small network that sees two little pictures, the mound (80 x 64) and the plate
+(72 x 72), 15 times a second. It judges a moment 1.6 s later. Its number is mixed with V4 Lite's (`mix.json`).
 
 ## 1. Read all the time
 
