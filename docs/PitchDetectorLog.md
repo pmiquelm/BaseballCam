@@ -164,4 +164,15 @@ Of the false calls, two in QmSA are marked pickoffs, one in elON a warm-up throw
 
 **From Jan 1 QmSA's pitch at 258.7 s is marked: 213 pitches.** Everything above counts 212; every run that was kept and scored again has one more found and one fewer false on each reading. The version now: 194+12 and 192+9, 193+10.5 on average; the phone build's rules 191+12 and 184+9.
 
+**Would more marked clips help the video model?** (Jan 1, 213 pitches.) Learned from 3, 6 or 9 of the other marked clips, picked at random, 1500 steps; the rest of the detector as it is, which learns from 9 throughout.
+
+| The video model learned from | As filmed | Shifted | Average |
+|---|---|---|---|
+| 3 marked clips | 172+8 | 170+7 | 171+7.5 |
+| 6 | 184+7 | 188+6 | 186+6.5 |
+| 9 | 189+12 | 190+8 | 189.5+10 |
+| 9, and 14 clips marked by an earlier version, 2500 steps (the one in use) | 194+12 | 192+9 | 193+10.5 |
+
+Much better from 3 to 6; from 6 to 9 three more found and three more false, which is chance. Each step up in size comes with one random pick of clips, so it's a rough curve.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
