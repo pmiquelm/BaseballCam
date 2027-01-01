@@ -171,7 +171,7 @@ def recorded_runs(name, rows=None):
     if unseen(name):
         return []
     for r in recorded_results() if rows is None else rows:
-        if r["clip"] == name and "times" in r:
+        if r["clip"] == name and "times" in r and not r.get("skip"):
             run = runs.setdefault(r["run"], {"run": r["run"], "note": r["note"], "match": r["match"], "times": {}})
             if r["available"] and r["criterion"] in LANES:
                 run["times"][r["criterion"]] = r["times"]

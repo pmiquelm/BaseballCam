@@ -167,7 +167,7 @@ const LABELLER = PUBLISHED ? "label/" : "/";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const pct = x => x == null ? "–" : Math.round(100 * x) + "%";
-let everything = [], history = [], results = [], clipInfo = {}, runs = [], exactClips = new Set(), marked = [], shared = [];
+let everything = [], history = [], results = [], again = [], clipInfo = {}, runs = [], exactClips = new Set(), marked = [], shared = [];
 const names = l => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1];
 
 // The history as scored within the chosen window. A run holds several windows ("at"), an older one only its own.
@@ -177,8 +177,10 @@ function windowsOf(run) {
 }
 function useWindow(w) {
   const warm = live() && $("count").value === "warm";
-  results = history.filter(r => r.at ? r.at[w] : r.match === w).map(r => !r.at ? r
+  const all = history.filter(r => r.at ? r.at[w] : r.match === w).map(r => !r.at ? r
     : warm ? { ...r, ...r.warmedUp.at[w], marked: r.warmedUp.marked, minutes: Math.max(0, r.minutes - 1), exactAt: null, match: w } : { ...r, ...r.at[w], match: w });
+  results = all.filter(r => !r.skip);
+  again = all.filter(r => r.skip);
   runs = [...new Set(results.map(r => r.run))].sort();
 }
 const live = () => $("mode").value === "live";
@@ -196,7 +198,22 @@ function clipLink(name, run) {
   return url ? `<a href="${esc(url)}" title="${esc(title)}"><b>${esc(name)}</b></a>` : `<b>${esc(name)}</b>`;
 }
 
-function sum(rows) {  // one criterion over some clips
+// One criterion over some clips. A run may have read each clip more than once, the frames shifted by one or two, because a score moves by
+// several pitches from that alone: then it's the average, and `readings` has each.
+function sum(rows) {
+  const first = sumOne(rows);
+  if (!first) return null;
+  const have = rows.filter(r => r.available), key = r => [r.run, r.criterion, r.clip].join("|"), mine = new Set(have.map(key));
+  const other = new Map();
+  for (const r of again) if (mine.has(key(r))) other.set(r.skip, [...(other.get(r.skip) || []), pick(r, $("set").value)]);
+  const all = [first, ...[...other.values()].filter(o => o.length === have.length).map(sumOne)];
+  if (all.length < 2) return first;
+  const mean = k => all.some(s => s[k] == null) ? null : all.reduce((a, s) => a + s[k], 0) / all.length, whole = k => Math.round(mean(k));
+  return { ...first, score: mean("score"), average: mean("average"), worst: all.map(s => s.worst).sort((a, b) => a.v - b.v)[0], found: whole("found"), rate: mean("rate"),
+           extra: whole("extra"), per10: mean("per10"), med: mean("med"), late: whole("late"), early: whole("early"), readings: all.map(s => ({ found: s.found, extra: s.extra })) };
+}
+const each = s => s.readings ? `<br><span class="muted small" title="The clips read as filmed, and with their frames shifted">average of ${s.readings.map(r => `${r.found}+${r.extra}`).join(", ")}</span>` : "";
+function sumOne(rows) {
   const have = rows.filter(r => r.available);
   if (!have.length) return null;
   const marked = have.reduce((a, r) => a + r.marked, 0), found = have.reduce((a, r) => a + r.found, 0);
@@ -229,7 +246,7 @@ function costOf(rows) {
   const r = rows.find(r => r.cost), c = r && r.cost;
   return c && { ...c, verdict: c.min <= c.limits[0] ? "fits" : c.min <= c.limits[1] ? "tight" : "too heavy" };
 }
-const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" title="${esc(`${c.bodies} looks for a body per second of video`)}">${c.min < 0.05 ? "under 0.1" : c.min.toFixed(1)} min<br><span class="cost ${c.verdict.replace(" ", "")}">${c.verdict}</span></td>` : `<td class="num muted small">not measured</td>`; };
+const costCell = rows => { const c = costOf(rows); return c ? `<td class="num" title="${esc(c.engine === "Swift" ? Object.entries(c.clips).map(([k, v]) => `${k} ${v} min`).join(", ") + (c.note ? "; " + c.note : "") : `${c.bodies} looks for a body per second of video`)}">${c.min < 0.05 ? "under 0.1" : c.min.toFixed(1)} min<br><span class="cost ${c.verdict.replace(" ", "")}">${c.verdict}</span></td>` : `<td class="num muted small">not measured</td>`; };
 
 function optionTable(run, set) {
   const have = new Set(results.filter(r => r.run === run).map(r => r.criterion));
@@ -251,7 +268,7 @@ function optionTable(run, set) {
       const s = sum(rows.filter(r => r.criterion === k));
       const diff = s && base && plus ? s.found - base.found : 0;
       t += `<tr${k === "combined" ? ` class="base"` : ""}><td>${name.name ? `<b style="white-space:nowrap">${esc(name.name)}</b>${k === "combined" ? " (default then)" : ""}<br><span class="muted small">${esc(name.what)}</span>` : esc(name)}</td>` + (s
-        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}</td><td class="num">${s.extra ?? "–"}</td>${live() ? costCell(rows.filter(r => r.criterion === k)) : ""}<td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td><td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
+        ? `<td class="num">${s.found}/${s.marked}${diff ? ` <span class="muted small">${diff > 0 ? "+" : "−"}${Math.abs(diff)}</span>` : ""}${each(s)}</td><td class="num">${s.extra ?? "–"}</td>${live() ? costCell(rows.filter(r => r.criterion === k)) : ""}<td class="num">${s.med == null ? "–" : s.med.toFixed(2) + " s"}</td><td class="num">${pct(s.average)}</td><td class="num">${pct(s.worst.v)} <span class="muted small">${esc(s.worst.clip)}</span></td></tr>`
         : `<td class="num muted" colspan="${live() ? 6 : 5}">no data</td></tr>`);
     }
   }
@@ -297,13 +314,13 @@ function render() {
   for (const c of CRITERIA) {
     const b = sum(rows.filter(r => r.criterion === c.key));
     html += `<tr><td><i class="swatch" style="background:${c.color}"></i> ${c.name}</td>` + (!b ? `<td class="muted" colspan="${live() ? 8 : 6}">no data</td></tr>`
-      : `<td class="num">${pct(b.rate)} <span class="muted small">(${b.found}/${b.marked})</span></td><td class="num">${b.extra ?? "–"}</td>${live() ? costCell(rows.filter(r => r.criterion === c.key)) : ""}<td class="num">${pct(b.score)}</td>
+      : `<td class="num">${pct(b.rate)} <span class="muted small">(${b.found}/${b.marked})</span>${each(b)}</td><td class="num">${b.extra ?? "–"}</td>${live() ? costCell(rows.filter(r => r.criterion === c.key)) : ""}<td class="num">${pct(b.score)}</td>
       <td class="num">${pct(b.average)}</td><td class="num">${pct(b.worst.v)} <span class="muted small">${esc(b.worst.clip)}</span></td><td class="num">${b.med != null ? b.med.toFixed(2) + " s" : "–"}</td>${
       live() ? `<td class="num">${b.wait == null ? "–" : `${b.wait.toFixed(1)} s <span class="muted small">up to ${b.waitMost.toFixed(1)}</span>`}</td>` : ""}</tr>`);
   }
   html += `</tbody></table></div><div class="muted small">Score: 100% means every pitch found and nothing false; a miss and a false one cost the same. Average camera: the score of each clip by itself, averaged, so a clip with few pitches counts as much as any.</div>`;
   const paid = live() && costOf(rows);
-  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for V4 Full, as slow test code).</div>`;
+  if (paid) html += `<div class="muted small">Compute: minutes of the test Mac (${esc(paid.machine)}) for everything a version reads from 10 minutes of video. Up to ${paid.limits[0]} min fits an iPhone 18 Pro for a whole game, up to ${paid.limits[1]} is tight. That limit is an estimate from benchmark scores, not measured on a phone. Not included: the app's own first analysis, which it does anyway${paid.engine === "Swift" ? "." : ` (${paid.analysis} min), and deciding from the notes (${paid.deciding} min for V4 Full, as slow test code).`}</div>`;
 
   html += optionTable(run, set);
 
