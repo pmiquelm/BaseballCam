@@ -697,8 +697,9 @@ func run() async throws {
             PitchRegion(x: p[0], feet: p[1], height: p[2], plates: [CGRect(x: p[0] - 1.5 * p[2], y: p[1] + p[2], width: 3 * p[2], height: 2 * p[2])])
         }
         let result: SpeedResult
+        var seen: [FrameFeatures] = []
         if args.flags.contains("--live") {
-            result = try await SpeedTestLab.live(url, detector: detector, seconds: seconds, told: told)
+            result = try await SpeedTestLab.live(url, detector: detector, seconds: seconds, told: told, onField: args.flags.contains("--field"))
         } else {
             let bar = progressBar("Speed test")
             let test = ClipSpeedTest(url: url, detector: detector, seconds: seconds)
@@ -731,6 +732,9 @@ func run() async throws {
                 case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
                 case "slowwatch": WatchSight.direct = false
+                case "field":         // field=<every>-<whole>-<mound>-<plate>, or field for the app's own (FieldSight.Plan)
+                    let n = r.split(separator: "=").last!.split(separator: "-").compactMap { Int($0) }
+                    test.field = n.count == 4 ? .init(every: n[0], whole: n[1], mound: n[2], plate: n[3]) : .standard
                 default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }
@@ -748,6 +752,7 @@ func run() async throws {
             if let f = args.options["--analysis"] { test.savedAnalysis = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
             result = try await test.run { fraction, _ in bar(fraction) }
+            seen = test.fieldSeen
             FileHandle.standardError.write("\n".data(using: .utf8)!)
             if args.options["--net"] != nil || detector.watches, let out = args.options["--out"] {
                 let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
@@ -755,6 +760,15 @@ func run() async throws {
             }
         }
         print(result.summary)
+        if let out = args.options["--out"], !seen.isEmpty {
+            let encoder = JSONEncoder()
+            let lines = try seen.map { f -> Data in
+                var f = f
+                f.personBoxes = nil
+                return try encoder.encode(AnalysisLine(t: f.hostTime, features: f, state: PlayState.resting.rawValue, program: .tele, why: nil))
+            }
+            try Data(lines.joined(separator: [10])).write(to: URL(fileURLWithPath: PlaysLab.field((out as NSString).expandingTildeInPath)))
+        }
         if let out = args.options["--out"] {
             try result.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
             print("Wrote \(out)")

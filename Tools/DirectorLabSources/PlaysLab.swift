@@ -2,7 +2,8 @@ import Foundation
 
 /// `directorlab plays <bench run> --calls <folder>[,<folder>]`: the director that decides once per pitch, live over the marked clips,
 /// next to today's director on the same analyses. It plays back what the app would have at each moment: the analysed frames
-/// (analysis.jsonl of the bench run) and the pitch detector's calls at the time they were made (the files swift_runs.py keeps).
+/// (FieldSight's, next to the calls, or else analysis.jsonl of the bench run) and the pitch detector's calls at the time they were made
+/// (the files swift_runs.py keeps).
 /// Each clip is judged by the model that never saw it.
 enum PlaysLab {
     private struct Calls: Decodable {
@@ -10,18 +11,36 @@ enum PlaysLab {
         var calls: [Call]
     }
 
-    static func replay(_ lines: [AnalysisLine], calls: [(t: Double, said: Double)], judge: PlayJudge?, config: DirectorConfig) -> (switches: [SwitchEvent], judged: [(t: Double, chance: Double)]) {
-        let engine = DirectorEngine(config: config)
+    /// Where `speedtest --rule field --out <file>` leaves what FieldSight saw.
+    static func field(_ result: String) -> String { result + ".field.jsonl" }
+
+    private static func lines(_ text: String) throws -> [AnalysisLine] {
+        let decoder = JSONDecoder()
+        return try text.split(separator: "\n").map { try decoder.decode(AnalysisLine.self, from: Data($0.utf8)) }
+    }
+
+    static func today(_ lines: [AnalysisLine]) -> [SwitchEvent] {
+        let engine = DirectorEngine(config: DirectorConfig())
         var collector = SwitchCollector(initialCamera: engine.programCamera)
-        let byPitch = judge.map { PitchDirector(engine: engine, judge: $0) }
+        for line in lines {
+            var f = line.features
+            f.hostTime = line.t
+            if let d = engine.process(f) { collector.add(d) }
+        }
+        return collector.switches
+    }
+
+    static func byPitch(_ lines: [AnalysisLine], calls: [(t: Double, said: Double)], judge: PlayJudge) -> (switches: [SwitchEvent], judged: [(t: Double, chance: Double)]) {
+        let director = PitchDirector(judge: judge)
+        var collector = SwitchCollector(initialCamera: director.programCamera)
         var next = calls.sorted { $0.said < $1.said }[...]
         for line in lines {
             var f = line.features
             f.hostTime = line.t
-            while let c = next.first, c.said <= line.t { byPitch?.pitch(at: c.t); next.removeFirst() }
-            for d in byPitch?.process(f) ?? engine.process(f).map({ [$0] }) ?? [] { collector.add(d) }
+            while let c = next.first, c.said <= line.t { director.pitch(at: c.t); next.removeFirst() }
+            for d in director.process(f) { collector.add(d) }
         }
-        return (collector.switches, byPitch?.judged ?? [])
+        return (collector.switches, director.judged)
     }
 
     /// calls: one folder per reading of the clips; the scores are their average.
@@ -33,7 +52,7 @@ enum PlaysLab {
         for file in names {
             let marks = try decoder.decode(Score.Truth.self, from: Data(contentsOf: truth.appendingPathComponent(file)))
             guard marks.complete, let text = try? String(contentsOf: run.appendingPathComponent(marks.clip + "/analysis.jsonl"), encoding: .utf8) else { continue }
-            let lines = try text.split(separator: "\n").map { try decoder.decode(AnalysisLine.self, from: Data($0.utf8)) }
+            let lines = try Self.lines(text)
             for p in marks.plays where p.wanted { all[p.kind, default: 0] += 1 }
             var judge = try PlayJudge(json: json, clip: marks.clip)
             if let cut { judge.cut = cut }
@@ -46,7 +65,9 @@ enum PlaysLab {
                     if let folder {
                         said = try decoder.decode(Calls.self, from: Data(contentsOf: folder.appendingPathComponent(marks.clip + ".json"))).calls.map { ($0.t, $0.t + $0.late) }
                     }
-                    let (switches, judged) = replay(lines, calls: said, judge: folder == nil ? nil : judge, config: DirectorConfig())
+                    // What the new director's own analysis saw in that reading, if it was kept; otherwise the old one's.
+                    let own = try folder.flatMap { try? String(contentsOfFile: field($0.appendingPathComponent(marks.clip + ".json").path), encoding: .utf8) }.map(Self.lines)
+                    let (switches, judged) = folder == nil ? (today(lines), []) : byPitch(own ?? lines, calls: said, judge: judge)
                     let r = Score.score(switches: switches.map { Score.Switch(t: $0.t, camera: $0.camera.rawValue, reason: $0.reason) }, truth: marks)
                     let share = 1 / Double(readings.count)
                     for d in r.details where d.cutDelay != nil {

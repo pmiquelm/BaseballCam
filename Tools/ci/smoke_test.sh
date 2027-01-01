@@ -27,6 +27,16 @@ grep -q "to wide" "$OUT/lab/summary.txt"
 # told where one would be.
 "$LAB" speedtest "$OUT/test.mov" --detector full --pitcher 0.5,0.45,0.12 --out "$OUT/speed-clip.json"
 "$LAB" speedtest "$OUT/test.mov" --detector video --pitcher 0.5,0.45,0.12 --duration 45 --live --out "$OUT/speed-live.json"
+# The same on the per-pitch director's own analysis, without the old director's.
+"$LAB" speedtest "$OUT/test.mov" --detector video --pitcher 0.5,0.45,0.12 --rule field --out "$OUT/speed-field.json"
+"$LAB" speedtest "$OUT/test.mov" --detector video --pitcher 0.5,0.45,0.12 --duration 45 --live --field --out "$OUT/speed-field-live.json"
+test -s "$OUT/speed-field.json.field.jsonl"
+python3 - "$OUT/speed-field.json" "$OUT/speed-field-live.json" <<'PY'
+import json, sys
+for p in sys.argv[1:]:
+    stages = {s["stage"] for s in json.load(open(p))["mix"]}
+    assert "field" in stages and "director" not in stages, stages
+PY
 python3 Tools/Bench/speed_compare.py "$OUT/speed-clip.json" "$OUT/speed-clip.json"
 python3 - "$OUT/speed-clip.json" "$OUT/speed-live.json" <<'PY'
 import json, sys

@@ -118,30 +118,36 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=["train"])
     ap.add_argument("--runs", help="a bench run's folder (default: the newest)")
+    ap.add_argument("--field", help="learn from what FieldSight saw instead (<clip>.json.field.jsonl in these folders, one folder per reading)")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
-    runs = a.runs or max(glob.glob(os.path.join(bench.BENCH_DIR, "runs", "*")), key=os.path.getmtime)
+    runs = "" if a.field else a.runs or max(glob.glob(os.path.join(bench.BENCH_DIR, "runs", "*")), key=os.path.getmtime)
+    folders = [os.path.expanduser(f) for f in a.field.split(",")] if a.field else []
+    sources = lambda clip: [os.path.join(f, clip + ".json.field.jsonl") for f in folders] or [os.path.join(runs, clip, "analysis.jsonl")]
+    global L2
+    L2 *= max(1, len(folders))          # the same pitches again aren't more of them
     rows = []
     for path in sorted(glob.glob(os.path.join(HERE, "truth", "*.json"))):
         with open(path, encoding="utf-8") as f:
             truth = json.load(f)
         if not (truth.get("complete") and truth.get("pitchesComplete")):
             continue
-        with open(os.path.join(runs, truth["clip"], "analysis.jsonl"), encoding="utf-8") as f:
-            lines = [json.loads(line) for line in f]
-        frames = [dict(r["features"], hostTime=r["t"]) for r in lines]
-        for p in truth["pitches"]:
-            kind = play_of(truth, p["t"])
-            x = describe(frames, p["t"])
-            if p.get("kind") != "warmup" and kind != "walk" and kind != "unsure" and x:
-                rows.append((truth["clip"], p["t"], kind, x))
+        for path in sources(truth["clip"]):
+            with open(path, encoding="utf-8") as f:
+                lines = [json.loads(line) for line in f]
+            frames = [dict(r["features"], hostTime=r["t"]) for r in lines]
+            for p in truth["pitches"]:
+                kind = play_of(truth, p["t"])
+                x = describe(frames, p["t"])
+                if p.get("kind") != "warmup" and kind != "walk" and kind != "unsure" and x:
+                    rows.append((truth["clip"], p["t"], kind, x))
     clips = sorted({r[0] for r in rows})
     teach = lambda rs: learn([r[3] for r in rs], [1.0 if r[2] in WANTED else 0.0 for r in rs])
     models = {c: teach([r for r in rows if r[0] != c]) for c in clips}
     models["all"] = teach(rows)
     with open(a.out, "w", encoding="utf-8") as f:
-        json.dump({"cut": round(CUT, 4), "run": os.path.basename(runs.rstrip("/")), "pitches": len(rows), "plays": sum(r[2] in WANTED for r in rows), "models": models},
+        json.dump({"cut": round(CUT, 4), "run": "FieldSight" if folders else os.path.basename(runs.rstrip("/")), "pitches": len(rows), "plays": sum(r[2] in WANTED for r in rows), "models": models},
                   f, sort_keys=True, indent=1)
         f.write("\n")
     print("Learned from %d pitches in %d clips, %d followed by a play: %s" % (len(rows), len(clips), sum(r[2] in WANTED for r in rows), a.out))

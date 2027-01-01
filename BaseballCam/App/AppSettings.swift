@@ -9,7 +9,7 @@ struct AppSettings: Codable, Equatable {
     var wideZoom: Double = 1.0
     var teleZoom: Double = 1.0
     var director = DirectorConfig()
-    /// The director decides once per pitch (PitchDirector) instead of from motion alone. Off until a phone has shown it can keep up.
+    /// The director that decides once per pitch (PitchDirector, FieldSight) takes the old one's place. Off until a phone has shown that it works.
     var cutByPitch = false
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()

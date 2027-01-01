@@ -12,7 +12,7 @@ import Vision
 
 /// One kind of work.
 enum SpeedStage: String, Codable, CaseIterable {
-    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, search, choosing, people, videoCrops, video, director
+    case decode, crops, motion, ball, ballNoise, pitcher, plate, camera, sound, deciding, learning, search, choosing, people, videoCrops, video, field, director
 
     var label: String {
         switch self {
@@ -32,6 +32,7 @@ enum SpeedStage: String, Codable, CaseIterable {
         case .videoCrops: return "Video model: cutting out its pictures"
         case .video: return "Video model"
         case .sound: return "Sound (per second)"
+        case .field: return "The field: motion and people"
         case .director: return "Auto director (already in the app)"
         }
     }
@@ -52,6 +53,7 @@ extension PitchVersion {
         case .camera: return 0.5
         case .search: return PitcherSearch.looks
         case .videoCrops: return watches ? PitchNet.rate : 0
+        case .field: return FieldSight.rate
         default: return 0
         }
     }
@@ -586,6 +588,16 @@ final class LivePitches {
     let playsClip: Bool
     /// It analyses the picture itself; otherwise the app hands over its own analysis of the same camera (`analysis`).
     let analyses: Bool
+    /// That analysis is FieldSight's, as in the per-pitch director, and not the old director's.
+    let onField: Bool
+    /// The phone is hot: FieldSight looks for people half as often.
+    var slower: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return hot }
+        set { lock.lock(); hot = newValue; lock.unlock() }
+    }
+    private var hot = false
+    /// What FieldSight saw in each frame, by the camera's own clock. From a queue of its own. Set before the first frame.
+    var onFeatures: ((FrameFeatures) -> Void)?
 
     /// Where the pitcher is, for tests of the lab tool. Set before the first frame.
     var told: PitchRegion?
@@ -621,7 +633,7 @@ final class LivePitches {
 
     // Only touched from the queue that calls `submit`.
     private var last = 0.0, fps = 30.0, decidedAt = -1.0, analysedAt = -1.0
-    private var analyzer: FrameAnalyzer?
+    private var analyzer: FrameAnalyzer?, field: FieldSight?
     private let turnCtx = CIContext(options: [.cacheIntermediates: false])
     private var game: PitchGame? {
         get { lock.lock(); defer { lock.unlock() }; return lockedGame }
@@ -630,9 +642,10 @@ final class LivePitches {
     private var lockedGame: PitchGame?
 
     /// clip: the name of the video it will be given.
-    init(detector: PitchVersion?, clip: String? = nil, analyses: Bool = true, fps: Double = 30) throws {
+    init(detector: PitchVersion?, clip: String? = nil, analyses: Bool = true, onField: Bool = false, fps: Double = 30) throws {
         self.detector = detector
         self.analyses = analyses
+        self.onField = onField
         self.fps = fps
         playsClip = clip != nil
         marks = clip.flatMap { PitchFiles.marks(for: $0) }
@@ -671,7 +684,7 @@ final class LivePitches {
         pass += 1
         lockedGame = nil; start = nil; newest = 0; soundUntil = 0
         lock.unlock()
-        analyzer = nil
+        analyzer = nil; field = nil
         last = 0; decidedAt = -1; analysedAt = -1
     }
 
@@ -720,6 +733,7 @@ final class LivePitches {
         let follow = !places.isEmpty && placeAt == nil
         if follow { placeAt = t }
         let analyse = analyses && analysisAt == nil && (analysedAt < 0 || t - analysedAt >= 0.095)       // 10 a second, like the app
+        if analyses, onField { _ = take(.field, free: analysisAt == nil) }
         if analyse { analysisAt = t; analysedAt = t }
         lock.unlock()
 
@@ -778,7 +792,25 @@ final class LivePitches {
                 self.lock.lock(); self.watching = false; self.lock.unlock()
             }
         }
-        if analyse {
+        if analyse, onField {
+            let field = self.field ?? FieldSight()
+            self.field = field
+            analysisQueue.async {
+                autoreleasepool {
+                    if let upright = LivePitches.upright(buffer, orientation, self.turnCtx) {
+                        field.slower = self.slower
+                        let seen = clock.time(.field) { field.read(upright, time: t) }
+                        if seen.looked { game.add(analysis: seen.features, at: t) }
+                        if let tell = self.onFeatures {
+                            var f = seen.features
+                            f.hostTime = time
+                            tell(f)
+                        }
+                    }
+                }
+                self.lock.lock(); self.analysisAt = nil; self.lock.unlock()
+            }
+        } else if analyse {
             let analyzer = self.analyzer ?? LivePitches.newAnalyzer()
             self.analyzer = analyzer
             analysisQueue.async {
@@ -982,6 +1014,10 @@ final class ClipSpeedTest {
     static var shrink = Double.infinity
     /// For the lab: the look for everybody is done so many seconds late, as on a slow phone.
     static var late = 0.0
+    /// The people come from FieldSight, as in the per-pitch director, and not from the old director's analysis.
+    var field: FieldSight.Plan?
+    /// What it saw in each frame, if it read them from the video.
+    private(set) var fieldSeen: [FrameFeatures] = []
     /// The video model, and what it said.
     var net: PitchNet?
     var mix = PitchDetector.Mix()
@@ -1063,6 +1099,8 @@ final class ClipSpeedTest {
     private func detect(_ frames: Reader, _ sound: ClipSound?, _ models: PitchModels, fps: Double, seconds: Double, result: inout SpeedResult,
                         sampler: inout Sampler, progress: (Double) -> Void) throws {
         let clock = SpeedClock(), detector = self.detector, analyzer = LivePitches.newAnalyzer(), turnCtx = CIContext(options: [.cacheIntermediates: false])
+        let sight = field.map { FieldSight(plan: $0) }
+        fieldSeen = []
         let game = PitchGame(version: detector, models: models, size: frames.size, clock: clock, told: told)
         game.net = net
         if net != nil { game.mix = mix }
@@ -1141,7 +1179,17 @@ final class ClipSpeedTest {
                 let s = try numbers("camera3", t) { game.look(try picture()); return [game.shift.x, game.shift.y, Double(game.view)] }
                 game.move((s[0], s[1]), view: Int(s[2]))
             }
-            if t - analysedAt >= 0.095 { // 10 a second, like the app
+            if t - analysedAt >= 0.095, let field, let sight {
+                analysedAt = t
+                // Nothing, where it didn't look for people.
+                let seen = try numbers("field-\(field.name)", t) {
+                    guard let upright = LivePitches.upright(try frame.buffer(), frames.orientation, turnCtx) else { return [] }
+                    let r = clock.time(.field) { sight.read(upright, time: t) }
+                    fieldSeen.append(r.features)
+                    return r.looked ? PitchSeen(r.features).numbers : []
+                }
+                if !seen.isEmpty { game.add(analysis: PitchSeen(numbers: seen), at: t) }
+            } else if t - analysedAt >= 0.095 { // 10 a second, like the app
                 analysedAt = t
                 let seen = try savedAnalysis?.numbers("analysis", t, { throw Failure.unreadable("The analysis isn't saved for this clip.") }) ?? numbers("analysis", t) {
                     guard let upright = LivePitches.upright(try frame.buffer(), frames.orientation, turnCtx) else { return [0, 0, 0] }
