@@ -25,6 +25,7 @@ code.
 | `rescore.sh` | One command: learns again and scores every option live, for the results page (`--whole`: with the whole clip known) |
 | `pitch_results.jsonl`, `pitches.html` | History of the pitch detector's scores, one line per run, clip and criterion (delivery, ball, pop, the older sound and vision, radar, combined), each within ±0.25, ±0.5 and ±2 s, added by `pitches.py --record "what changed"`; shown on the labeller's *Pitch results* page (http://127.0.0.1:8765/pitches): per video, across videos, and over time |
 | `build_site.py` | Makes the copies of that page and of the labelling page on https://pmiquelm.github.io/BaseballCam/ and https://pmiquelm.github.io/BaseballCam/label/, to use from any device. `.github/workflows/results-page.yml` publishes them when recorded results reach a pull request or `main` (runs that are only on a branch are included) |
+| `plays.py`, `play_model.json` | Learns which pitches lead to a play worth the wide shot: see *Opening wide after a pitch* |
 | `run.sh` | Runs the director over every clip, scores it, writes `docs/TestResults.md` |
 | `ledger.py` | Writes one run into `docs/TestResults.md` (called by `run.sh`) |
 | `Label.command`, `label.py`, `label.html` | The labelling page: pick a clip, label, everything saves itself. The same page is online: see *On the phone* |
@@ -330,6 +331,27 @@ minutes of video, 1 to be comfortable**: up to 1 "fits", up to 2 "tight", more "
 | First analysis: the app does it anyway, so not counted | 1.9 | 2.0 |
 
 Two thirds of V4 Full's cost is finding out who the pitcher is.
+
+## Opening wide after a pitch (`directorlab plays`)
+
+`plays.py train` learns which pitches lead to a play, from the marked pitches and plays and a bench run's analyses, and writes
+`play_model.json` (in the app too): one model for the app, and one for each clip that never saw it. `directorlab plays` plays the
+clips through the Swift director that uses it, with V5's calls at the moment they were made, next to today's director:
+
+```bash
+python3 Tools/Bench/plays.py train --check
+Tools/directorlab plays ~/DirectorLab/bench/runs/<run> --calls ~/DirectorLab/bench/swift/<run>/video
+```
+
+Jan 1, 2027, V5's calls of 20270101-024350 on both readings, today's director (`f4da92e41f`) on the same analyses:
+
+| | In play (35) | Steals (7) | Wild pitches (3) | Pickoffs (8) | False cuts | Cut after the marked start |
+|---|---|---|---|---|---|---|
+| **Once per pitch** | **32** | 1.5 | 2 | 2 | **10** | 1.0 s |
+| Today's director | 25 | 3 | 1 | 1 | 21 | 1.6 s |
+
+With `--cut 0.2` it's 37 of the 45 and 16 false, with `--cut 0.5` 31 and 7. Starts are marked about 0.8 s before contact, so a cut right
+at contact shows as about 1 s. These ten clips also chose what to look at and how the rules work, so the fair test is a clip marked later.
 
 ## Scoring (`directorlab score`)
 

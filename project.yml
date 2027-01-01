@@ -25,6 +25,8 @@ targets:
       # The pitch detector's learned models, and the labelled clips' marks to score a speed test.
       - path: Tools/Bench/idea_models.json
         buildPhase: resources
+      - path: Tools/Bench/play_model.json
+        buildPhase: resources
       - path: Tools/Bench/truth
         type: folder
         buildPhase: resources

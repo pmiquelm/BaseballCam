@@ -52,6 +52,10 @@ USAGE
   directorlab calls <folder> [--detector lite|full] [--clip <name>]
       The same detector on readings saved by Tools/Bench/live.py, to check that it makes the lab's calls (see CallsLab.swift).
 
+  directorlab plays <bench run's folder> --calls <folder>[,<folder>] [--cut <0-1>] [--details] [--out <dir>]
+      The director that decides once per pitch, live over the marked clips, scored next to today's director. Calls are the
+      files swift_runs.py keeps for V5, one folder per reading of the clips. Run it from the repo (see PlaysLab.swift).
+
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
@@ -115,7 +119,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--second", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--calls", "--model", "--cut", "--readings", "--analysis", "--rule", "--net", "--second", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -774,6 +778,13 @@ func run() async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         print(String(decoding: try encoder.encode(calls), as: UTF8.self))
+
+    case "plays":
+        guard let input = args.input, let calls = args.options["--calls"] else { throw LabError("plays needs a bench run's folder and --calls <folder>") }
+        func at(_ s: String) -> URL { URL(fileURLWithPath: (s as NSString).expandingTildeInPath) }
+        try PlaysLab.run(run: at(input), calls: calls.split(separator: ",").map { at(String($0)) }, truth: at(args.options["--truth"] ?? "Tools/Bench/truth"),
+                         model: at(args.options["--model"] ?? "Tools/Bench/play_model.json"), cut: try args.double("--cut"),
+                         details: args.flags.contains("--details"), out: args.options["--out"].map(at))
 
     case "smartcoach-selftest":
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }

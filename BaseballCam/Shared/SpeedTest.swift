@@ -82,6 +82,12 @@ enum PitchFiles {
         return (net, mix)
     }
 
+    /// What tells a pitch that led to a play from one that didn't. As with `models`, a labelled clip gets the one that never saw it.
+    static func plays(clip: String? = nil) throws -> PlayJudge {
+        guard let u = url("play_model.json") else { throw ClipSpeedTest.Failure.unreadable("The play model is missing.") }
+        return try PlayJudge(json: Data(contentsOf: u), clip: clip)
+    }
+
     /// The marks for a video called like a labelled clip (Tke.mp4), if there are any.
     static func marks(for video: String) -> PitchMarks? {
         let name = (video as NSString).deletingPathExtension
@@ -558,6 +564,9 @@ final class LivePitches {
 
     /// Where the pitcher is, for tests of the lab tool. Set before the first frame.
     var told: PitchRegion?
+    /// Told each new pitch at once, by the camera's own clock: when the ball reached the plate. Comes from a queue of its own. Set before
+    /// the first frame.
+    var onPitch: ((Double) -> Void)?
 
     private let clock = SpeedClock()
     private let models: PitchModels?, video: (net: PitchNet, mix: PitchDetector.Mix)?
@@ -784,7 +793,9 @@ final class LivePitches {
             calls += new.map { SpeedResult.Call(t: $0.t, late: max($0.said, newest) - $0.t, score: $0.score, why: $0.why) }
             if !r.isEmpty { pitcher = r }
         }
+        let from = start ?? 0, halted = stopped
         lock.unlock()
+        if let onPitch, !halted { for c in new { onPitch(from + c.t) } }
     }
 
     /// The app's own analysis of the camera the detector watches, with everybody's box.

@@ -947,7 +947,27 @@ learned, and the full set-up has been seen within `contextReliableWindow` (150 s
 roles don't work, or early in a game, the director works exactly as before, from motion and runners. `useRoles`
 turns it off. The overlay's status panel says what the context is on every frame.
 
-### 4.16 Known weaknesses
+### 4.16 Deciding once per pitch: `PitchDirector` (a trial, off by default)
+
+Everything above decides frame by frame. With *Decide once per pitch* on (Settings, Auto director), the director asks one
+question per pitch instead: did it lead to something the zoom shot would miss?
+
+1. The pitch detector (V5, `Shared/PitchGame.swift`) says when a ball reached the plate, about 2.2 s later.
+2. At 2.5 s, `PlayJudge` describes those seconds with the numbers the analysis already has: how much moves, how fast people
+   run, whether the batter left the plate and the pitcher the mound, all against the 3 s before the pitch. A small model
+   learned from the marked clips (`Tools/Bench/plays.py`) turns that into a chance of a play.
+3. From a chance of 1 in 3, the shot opens wide, back-dated to 0.15 s after the ball reached the plate. Never before it: that
+   would give the play away. 1 in 3 means that a false cut counts half as much as a missed play.
+4. It goes back to zoom when pitcher, batter and umpire are set again, as today, or 1.5 s before the next pitch if that
+   was missed.
+
+Without a pitch it stays on zoom, so pickoffs aren't shown wide. Until the first pitch is called (the detector first has to
+find the pitcher), and after 6 minutes without one, the director above makes the cuts. The chance of every pitch is saved in
+the recording's events.
+
+On the ten marked clips, each judged by a model that never saw it: see `directorlab plays` in `Tools/Bench/README.md`.
+
+### 4.17 Known weaknesses
 
 This is a rule-based director, not a trained model. Expect:
 

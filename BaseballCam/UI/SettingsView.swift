@@ -170,7 +170,12 @@ struct SettingsPageView: View {
 
     // MARK: - Director
 
-    private var directorSection: some View {
+    @ViewBuilder private var directorSection: some View {
+        Section {
+            Toggle("Decide once per pitch (trial)", isOn: $model.settings.cutByPitch)
+        } footer: {
+            Text("Finds each pitch, looks at how people move in the 2.5 seconds after it, and opens wide just after contact if there's a play. Without a pitch it stays on zoom. Works while recording or live, with both cameras. Until the first pitch is found, usually after a minute or two, the director below makes the cuts. It's extra work for the phone.")
+        }
         Section {
             Picker("Between plays", selection: $model.settings.director.restingCamera) {
                 Text("Zoom").tag(CameraRole.tele)
