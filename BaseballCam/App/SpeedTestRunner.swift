@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import os
 import UIKit
 
 /// Runs the live pitch detector and times it (Shared/SpeedTest.swift) on the phone: on a saved clip, or while filming.
@@ -28,7 +29,7 @@ final class SpeedTestRunner: ObservableObject {
     private var timer: Timer?
     private var until: Double?
     private var startedRecording = false
-    private var lastDrops = 0, lost = 0
+    private var lastDrops = 0, lost = 0, lastWhy: [String: Int] = [:], lastFrames = 0, lastPlayed = 0.0, memoryWarnings = 0
     private var lastWork = (due: 0, done: 0)
     private var lastSaved = 0.0
     private var file: URL?
@@ -44,6 +45,9 @@ final class SpeedTestRunner: ObservableObject {
             // iOS stops the cameras and the graphics chip there, so the numbers would mean nothing.
             self?.cancelClip(why: "Stopped: the app left the screen.")
             self?.stopFilming(note: "Stopped early: the app left the screen.")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.memoryWarnings += 1
         }
         reload()
     }
@@ -168,7 +172,9 @@ final class SpeedTestRunner: ObservableObject {
         sampler = s
         until = minutes.map { now + $0 * 60 }
         lastDrops = DropCounter.shared.snapshot().values.reduce(0, +)
+        lastWhy = DropCounter.shared.reasons
         lost = 0
+        lastFrames = 0; lastPlayed = 0; memoryWarnings = 0
         lastWork = (0, 0)
         lastSaved = now
         file = newFile("filming", detector)
@@ -246,10 +252,12 @@ final class SpeedTestRunner: ObservableObject {
         s.cameras = model.camera.currentTiers.sorted { $0.key.rawValue > $1.key.rawValue }
             .map { "\($0.key.label) \($0.value.shortLabel)" }.joined(separator: ", ")
         s.savings = model.thermalSteps
+        s.freeMB = Double(os_proc_available_memory()) / 1_048_576
     }
 
     private func takeSample() {
         guard let live, var s = sampler?.sample(decorate) else { return }
+        s.took = sampler?.took(live.taken)
         let work = live.progress
         let due = work.due - lastWork.due
         if due > 0 { s.inTime = Double(work.done - lastWork.done) / Double(due) }
@@ -259,6 +267,21 @@ final class SpeedTestRunner: ObservableObject {
         lastDrops = drops
         lost += more
         s.lost = more
+        let why = DropCounter.shared.reasons
+        s.lostWhy = why.reduce(into: [:]) { out, x in
+            let before = lastWhy[x.key] ?? 0, n = x.value >= before ? x.value - before : x.value
+            if n > 0 { out[x.key] = n }
+        }
+        lastWhy = why
+        s.frames = work.frames - lastFrames
+        lastFrames = work.frames
+        s.memoryWarnings = memoryWarnings
+        memoryWarnings = 0
+        if let player {
+            let now = player.state.video?.seconds ?? 0
+            s.played = max(0, now - lastPlayed)
+            lastPlayed = now
+        }
         liveResult?.samples.append(s)
     }
 
@@ -271,7 +294,11 @@ final class SpeedTestRunner: ObservableObject {
         r.note = note
         if let state = player?.state {
             r.video = state.video
-            if state.late > 0 { r.note = [note, String(format: "The clip fell %.0f s behind: the phone couldn't read it fast enough.", state.late)].compactMap { $0 }.joined(separator: " ") }
+            var notes = [note].compactMap { $0 }
+            if state.late > 0 { notes.append(String(format: "The clip fell %.0f s behind: the phone couldn't read it fast enough.", state.late)) }
+            if state.late > 10 { notes.append("That doesn't happen with the cameras' picture, so the score and the times here say little about a game.") }
+            if state.restarts > 0 { notes.append("The clip stopped and was opened again \(state.restarts) times.") }
+            r.note = notes.isEmpty ? nil : notes.joined(separator: " ")
         }
         liveResult = r
         result = r

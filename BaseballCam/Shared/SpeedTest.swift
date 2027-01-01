@@ -171,6 +171,23 @@ struct SpeedResult: Codable {
         /// Filming: camera formats, and what the app lowered because of the heat.
         var cameras: String?
         var savings: [String]?
+        /// Filming: frames the cameras delivered since the last sample, and why others were lost.
+        var frames: Int?
+        var lostWhy: [String: Int]?
+        /// What iOS still lets the app use, and how often it asked for memory back since the last sample. nil on a Mac.
+        var freeMB: Double?
+        var memoryWarnings: Int?
+        /// Seconds of the clip played since the last sample.
+        var played: Double?
+        /// What each step took since the last sample: the same work takes longer when the phone slows its chip down. nil in results of older builds.
+        var took: [Took]?
+    }
+
+    struct Took: Codable, Equatable {
+        var stage: SpeedStage
+        var count: Int
+        /// Milliseconds, all times together.
+        var ms: Double
     }
 
     /// The detector's work in one minute of the video, or of the test. The first ones are the heaviest: it looks for the pitcher.
@@ -289,7 +306,7 @@ struct SpeedResult: Codable {
             }
             if let m = delayMedian, let p = delayP95 { s.append(String(format: "Bodies read %.0f ms after the frame (slow 5%%: %.0f ms)", m, p)) }
             if let seen = framesSeen, let lost = framesLost {
-                s.append(String(format: "Camera frames lost: %d of %d (%.2f%%)", lost, seen + lost, 100 * Double(lost) / Double(max(1, seen + lost))))
+                s.append(String(format: "Camera frames lost: %d of %d (%.2f%%)", lost, seen + lost, 100 * Double(lost) / Double(max(1, seen + lost))) + lostWhy)
             }
             if !mix.isEmpty {
                 s.append("Each step while filming, ms (median / slow 5%):")
@@ -335,11 +352,11 @@ struct SpeedResult: Codable {
             let charged = samples.contains { $0.charging == true }
             s.append(String(format: "Battery: %.0f%% to %.0f%%", 100 * a, 100 * b) + (charged ? " (was plugged in, so this says nothing)" : ""))
         }
-        if let most = samples.map(\.memoryMB).max() { s.append(String(format: "Memory: up to %.0f MB", most)) }
+        if let most = samples.map(\.memoryMB).max() {
+            s.append(String(format: "Memory: up to %.0f MB", most) + (samples.compactMap(\.freeMB).min().map { String(format: ", at least %.0f MB more allowed", $0) } ?? ""))
+        }
         s.append(String(format: "Processor: %.1f cores busy on average", samples.map(\.cores).reduce(0, +) / Double(samples.count)))
-        let lowered = Set(samples.flatMap { $0.savings ?? [] }).sorted()
-        if !lowered.isEmpty { s.append("Lowered because of the heat: " + lowered.joined(separator: ", ")) }
-        return s
+        return s + heatTimeline
     }
 
     func write(to url: URL) throws {
@@ -415,6 +432,13 @@ final class SpeedClock {
     private let lock = NSLock()
     private var times: [Key: [Float]] = [:]
     private var total = 0.0
+    private var sums: [SpeedStage: (count: Int, ms: Double)] = [:]
+
+    /// What each step took so far. Without the timings of fixed sizes.
+    var taken: [SpeedResult.Took] {
+        lock.lock(); defer { lock.unlock() }
+        return SpeedStage.allCases.compactMap { s in sums[s].map { .init(stage: s, count: $0.count, ms: $0.ms) } }
+    }
 
     /// Seconds of the detector's work so far. Without the sound, which takes about a thousandth of a processor.
     var spent: Double { lock.lock(); defer { lock.unlock() }; return total }
@@ -422,6 +446,7 @@ final class SpeedClock {
     func add(_ stage: SpeedStage, engine: String? = nil, crop: String? = nil, _ seconds: Double) {
         lock.lock()
         times[Key(stage: stage, engine: engine, crop: crop), default: []].append(Float(seconds * 1000))
+        if engine == nil { sums[stage, default: (0, 0)].count += 1; sums[stage]!.ms += seconds * 1000 }
         if engine == nil, stage.isDetector, stage != .sound { total += seconds }
         lock.unlock()
     }
@@ -881,6 +906,9 @@ final class LivePitches {
         return (paces.values.reduce(0) { $0 + $1.due }, paces.values.reduce(0) { $0 + $1.done }, frames)
     }
 
+    /// What each step took so far.
+    var taken: [SpeedResult.Took] { clock.taken }
+
     /// What the test's badge shows.
     var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls.count }
 
@@ -1119,6 +1147,7 @@ final class ClipSpeedTest {
             if now - lastSample >= 5 {
                 var s = sampler.sample(decorate)
                 s.speed = (t - sampledAt) / (now - lastSample)
+                s.took = sampler.took(clock.taken)
                 result.samples.append(s)
                 lastSample = now
                 sampledAt = t
@@ -1147,7 +1176,16 @@ final class ClipSpeedTest {
         private var lastTime: Double
         private var lastCPU = SpeedMachine.cpuSeconds
 
+        private var lastTaken: [SpeedStage: SpeedResult.Took] = [:]
+
         init(began: Double) { self.began = began; lastTime = began }
+
+        /// What each step took since the last time it was asked. all: since the start.
+        mutating func took(_ all: [SpeedResult.Took]) -> [SpeedResult.Took] {
+            defer { for x in all { lastTaken[x.stage] = x } }
+            return all.map { x in .init(stage: x.stage, count: x.count - (lastTaken[x.stage]?.count ?? 0), ms: x.ms - (lastTaken[x.stage]?.ms ?? 0)) }
+                .filter { $0.count > 0 }
+        }
 
         mutating func sample(_ decorate: ((inout SpeedResult.Sample) -> Void)? = nil) -> SpeedResult.Sample {
             let now = SpeedMachine.now, cpu = SpeedMachine.cpuSeconds
@@ -1185,6 +1223,9 @@ final class ClipSpeedTest {
             size = orientation == .left || orientation == .right ? CGSize(width: natural.height, height: natural.width) : natural
         }
 
+        /// It stopped before the end.
+        var failed: Bool { reader.status == .failed }
+
         /// Frames without pictures, for a run on saved readings.
         private var times: ArraySlice<Double>?
         private(set) var given: [Double] = []
@@ -1211,25 +1252,44 @@ final class ClipSpeedTest {
 
     /// The clip's sound, piece by piece.
     fileprivate final class ClipSound {
-        private let reader: AVAssetReader, output: AVAssetReaderTrackOutput
+        private let asset: AVAsset, track: AVAssetTrack
+        private var reader: AVAssetReader, output: AVAssetReaderTrackOutput
+        private var end = 0.0
+        /// How often it stopped before the end and was opened again.
+        private(set) var restarts = 0
 
         init?(_ asset: AVAsset, _ track: AVAssetTrack) {
+            guard let (r, o) = Self.open(asset, track, from: 0) else { return nil }
+            self.asset = asset; self.track = track
+            reader = r; output = o
+        }
+
+        private static func open(_ asset: AVAsset, _ track: AVAssetTrack, from: Double) -> (AVAssetReader, AVAssetReaderTrackOutput)? {
             guard let r = try? AVAssetReader(asset: asset) else { return nil }
-            reader = r
-            output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
             ])
             guard r.canAdd(output) else { return nil }
             r.add(output)
+            if from > 0 { r.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 48000), duration: .positiveInfinity) }
             guard r.startReading() else { return nil }
+            return (r, output)
         }
 
         func next() -> (mono: [Float], rate: Double, t: Double)? {
-            while let sample = output.copyNextSampleBuffer() {
-                if let (m, rate) = LivePitches.mono(sample), !m.isEmpty { return (m, rate, sample.presentationTimeStamp.seconds) }
+            while true {
+                while let sample = output.copyNextSampleBuffer() {
+                    guard let (m, rate) = LivePitches.mono(sample), !m.isEmpty else { continue }
+                    let t = sample.presentationTimeStamp.seconds
+                    end = t + Double(m.count) / rate
+                    return (m, rate, t)
+                }
+                // A phone that's short of something can stop a reader for good: a new one goes on from there.
+                guard reader.status == .failed, restarts < 100, let (r, o) = Self.open(asset, track, from: end) else { return nil }
+                reader = r; output = o
+                restarts += 1
             }
-            return nil
         }
     }
 }
@@ -1240,7 +1300,7 @@ final class ClipPlayer {
     private let url: URL, pitches: LivePitches
     private let lock = NSLock()
     private var stopped = false
-    private var played = 0.0, late = 0.0
+    private var played = 0.0, late = 0.0, restarts = 0
     private var details: SpeedResult.Video?
 
     init(url: URL, into pitches: LivePitches) {
@@ -1252,11 +1312,12 @@ final class ClipPlayer {
     private var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 
     /// The clip and how much was played, and the seconds the machine fell behind in reading it (0 if all is well).
-    var state: (video: SpeedResult.Video?, late: Double) {
+    /// restarts: how often its picture or sound stopped and was opened again.
+    var state: (video: SpeedResult.Video?, late: Double, restarts: Int) {
         lock.lock(); defer { lock.unlock() }
         var v = details
         v?.seconds = played
-        return (v, late)
+        return (v, late, restarts)
     }
 
     /// Until `stop`, or for `most` seconds.
@@ -1268,12 +1329,21 @@ final class ClipPlayer {
         let length = try await asset.load(.duration).seconds
         var began = SpeedMachine.now, base = 0.0
         while !isStopped, base < most {
-            let reader = try ClipSpeedTest.Reader(asset, track, transform, start: 0, length: length)
+            var reader = try ClipSpeedTest.Reader(asset, track, transform, start: 0, length: length)
             let sound = audio.flatMap { ClipSpeedTest.ClipSound(asset, $0) }
             set(SpeedResult.Video(name: url.lastPathComponent, width: Int(reader.size.width), height: Int(reader.size.height),
                                   fps: nominal > 0 ? Double(nominal) : 30, seconds: 0))
-            var t = 0.0, heard = 0.0, any = false
-            while !isStopped, let frame = autoreleasepool(invoking: { reader.next() }) {
+            var t = 0.0, heard = 0.0, any = false, newest = -1.0, again = 0
+            while !isStopped {
+                guard let frame = autoreleasepool(invoking: { reader.next() }) else {
+                    guard reader.failed, any, again < 100 else { break }
+                    reader = try ClipSpeedTest.Reader(asset, track, transform, start: newest, length: length - newest)
+                    again += 1
+                    restarted()
+                    continue
+                }
+                guard frame.t > newest else { continue }        // opened again: it had this one
+                newest = frame.t
                 any = true
                 t = base + frame.t
                 if t >= most { return }
@@ -1282,10 +1352,12 @@ final class ClipPlayer {
                 if wait < -0.5 { began -= wait } // too slow to play it: go on from here instead of racing to catch up
                 advance(to: t, late: wait < -0.5 ? -wait : 0)
                 autoreleasepool { if let b = try? frame.buffer() { pitches.submit(b, time: frame.t, orientation: reader.orientation, fromCamera: false) } }
+                let before = sound?.restarts ?? 0
                 while heard <= frame.t, let s = sound?.next() {
                     pitches.submit(sound: s.mono, rate: s.rate, at: s.t)
                     heard = s.t + Double(s.mono.count) / s.rate
                 }
+                if (sound?.restarts ?? 0) > before { restarted() }
             }
             guard any || isStopped else { throw ClipSpeedTest.Failure.unreadable("Couldn't read the clip's frames.") }
             base = t + 1 / (nominal > 0 ? Double(nominal) : 30)
@@ -1295,5 +1367,6 @@ final class ClipPlayer {
 
     // Locks can't be held across an await, so these are on their own.
     private func set(_ v: SpeedResult.Video) { lock.lock(); details = v; lock.unlock() }
+    private func restarted() { lock.lock(); restarts += 1; lock.unlock() }
     private func advance(to t: Double, late more: Double) { lock.lock(); played = t; late += more; lock.unlock() }
 }

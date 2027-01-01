@@ -40,4 +40,9 @@ for r in clip, live:
     # Of a clip that repeats, as in the live test, the minutes are those of the first time through.
     assert m and m[0]["work"] > 0 and abs(sum(x["seconds"] for x in m) - clip["video"]["seconds"]) < 2, m
 assert 0 < live["minutes"][0]["inTime"] <= 1, live["minutes"]
+for r in clip, live:
+    # What each step took, sample by sample: all together as much as in the whole test.
+    took = [x for s in r["samples"] for x in s.get("took") or []]
+    assert all(x["count"] > 0 and x["ms"] >= 0 for x in took), took
+assert len(live["samples"]) > 8 and sum(x["count"] for s in live["samples"] for x in s.get("took") or [] if x["stage"] == "pitcher") > 50, live["samples"]
 PY
