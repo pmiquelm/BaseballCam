@@ -30,7 +30,7 @@ import bench      # noqa: E402
 import history    # noqa: E402
 import pitches    # noqa: E402
 
-DETECTOR = {"V4 Lite": "lite", "V4 Full": "full", "V4 Lite + video": "video"}
+DETECTOR = {"V4 Lite": "lite", "V4 Full": "full", "V5": "video"}
 LAB = os.environ.get("LAB", os.path.join(ROOT, "Tools", "directorlab"))
 KEPT = os.path.join(bench.BENCH_DIR, "swift")
 
