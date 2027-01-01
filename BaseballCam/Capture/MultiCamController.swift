@@ -317,13 +317,11 @@ extension MultiCamController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        let why: String
-        switch CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String {
-        case (kCMSampleBufferDroppedFrameReason_FrameWasLate as String)?: why = "the app was busy"
-        case (kCMSampleBufferDroppedFrameReason_OutOfBuffers as String)?: why = "no free picture memory"
-        case (kCMSampleBufferDroppedFrameReason_Discontinuity as String)?: why = "the camera skipped"
-        default: why = "unknown"
-        }
+        let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String
+        let names: [(CFString, String)] = [(kCMSampleBufferDroppedFrameReason_FrameWasLate, "the app was busy"),
+                                           (kCMSampleBufferDroppedFrameReason_OutOfBuffers, "no free picture memory"),
+                                           (kCMSampleBufferDroppedFrameReason_Discontinuity, "the camera skipped")]
+        let why = names.first { ($0.0 as String) == reason }?.1 ?? "unknown"
         DropCounter.shared.increment(output === wideOutput ? .wide : .tele, why: why)
     }
 }
