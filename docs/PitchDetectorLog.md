@@ -187,4 +187,6 @@ Much better from 3 to 6; from 6 to 9 three more found and three more false, whic
 
 About 4 more found and 3 more false than at 1: a trade, not a gain. V5 stays as it is. From one start to another the false calls move by up to 5.
 
+**V5's final number** (main, 9434308): a third reading, without the first two frames, finds 191 with 9 false. Over the three readings: **192.3 of 213 found, 10 false**. Through the filming path at normal speed Tke makes the same 19 calls as its clip test; elON finds the same 20 pitches with 2 false instead of 3.
+
 The grade of 5 was set after looking at these ten clips, so it needs a clip from those kept apart like the rest.
