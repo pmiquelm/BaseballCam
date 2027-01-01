@@ -250,6 +250,7 @@ final class SpeedTestRunner: ObservableObject {
 
     private func takeSample() {
         guard let live, var s = sampler?.sample(decorate) else { return }
+        s.took = sampler?.took(live.taken)
         let work = live.progress
         let due = work.due - lastWork.due
         if due > 0 { s.inTime = Double(work.done - lastWork.done) / Double(due) }

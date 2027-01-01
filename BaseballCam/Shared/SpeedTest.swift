@@ -171,6 +171,15 @@ struct SpeedResult: Codable {
         /// Filming: camera formats, and what the app lowered because of the heat.
         var cameras: String?
         var savings: [String]?
+        /// What each step took since the last sample: the same work takes longer when the phone slows its chip down. nil in results of older builds.
+        var took: [Took]?
+    }
+
+    struct Took: Codable, Equatable {
+        var stage: SpeedStage
+        var count: Int
+        /// Milliseconds, all times together.
+        var ms: Double
     }
 
     /// The detector's work in one minute of the video, or of the test. The first ones are the heaviest: it looks for the pitcher.
@@ -337,9 +346,7 @@ struct SpeedResult: Codable {
         }
         if let most = samples.map(\.memoryMB).max() { s.append(String(format: "Memory: up to %.0f MB", most)) }
         s.append(String(format: "Processor: %.1f cores busy on average", samples.map(\.cores).reduce(0, +) / Double(samples.count)))
-        let lowered = Set(samples.flatMap { $0.savings ?? [] }).sorted()
-        if !lowered.isEmpty { s.append("Lowered because of the heat: " + lowered.joined(separator: ", ")) }
-        return s
+        return s + heatTimeline
     }
 
     func write(to url: URL) throws {
@@ -415,6 +422,13 @@ final class SpeedClock {
     private let lock = NSLock()
     private var times: [Key: [Float]] = [:]
     private var total = 0.0
+    private var sums: [SpeedStage: (count: Int, ms: Double)] = [:]
+
+    /// What each step took so far. Without the timings of fixed sizes.
+    var taken: [SpeedResult.Took] {
+        lock.lock(); defer { lock.unlock() }
+        return SpeedStage.allCases.compactMap { s in sums[s].map { .init(stage: s, count: $0.count, ms: $0.ms) } }
+    }
 
     /// Seconds of the detector's work so far. Without the sound, which takes about a thousandth of a processor.
     var spent: Double { lock.lock(); defer { lock.unlock() }; return total }
@@ -422,6 +436,7 @@ final class SpeedClock {
     func add(_ stage: SpeedStage, engine: String? = nil, crop: String? = nil, _ seconds: Double) {
         lock.lock()
         times[Key(stage: stage, engine: engine, crop: crop), default: []].append(Float(seconds * 1000))
+        if engine == nil { sums[stage, default: (0, 0)].count += 1; sums[stage]!.ms += seconds * 1000 }
         if engine == nil, stage.isDetector, stage != .sound { total += seconds }
         lock.unlock()
     }
@@ -881,6 +896,9 @@ final class LivePitches {
         return (paces.values.reduce(0) { $0 + $1.due }, paces.values.reduce(0) { $0 + $1.done }, frames)
     }
 
+    /// What each step took so far.
+    var taken: [SpeedResult.Took] { clock.taken }
+
     /// What the test's badge shows.
     var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls.count }
 
@@ -1119,6 +1137,7 @@ final class ClipSpeedTest {
             if now - lastSample >= 5 {
                 var s = sampler.sample(decorate)
                 s.speed = (t - sampledAt) / (now - lastSample)
+                s.took = sampler.took(clock.taken)
                 result.samples.append(s)
                 lastSample = now
                 sampledAt = t
@@ -1147,7 +1166,16 @@ final class ClipSpeedTest {
         private var lastTime: Double
         private var lastCPU = SpeedMachine.cpuSeconds
 
+        private var lastTaken: [SpeedStage: SpeedResult.Took] = [:]
+
         init(began: Double) { self.began = began; lastTime = began }
+
+        /// What each step took since the last time it was asked. all: since the start.
+        mutating func took(_ all: [SpeedResult.Took]) -> [SpeedResult.Took] {
+            defer { for x in all { lastTaken[x.stage] = x } }
+            return all.map { x in .init(stage: x.stage, count: x.count - (lastTaken[x.stage]?.count ?? 0), ms: x.ms - (lastTaken[x.stage]?.ms ?? 0)) }
+                .filter { $0.count > 0 }
+        }
 
         mutating func sample(_ decorate: ((inout SpeedResult.Sample) -> Void)? = nil) -> SpeedResult.Sample {
             let now = SpeedMachine.now, cpu = SpeedMachine.cpuSeconds
