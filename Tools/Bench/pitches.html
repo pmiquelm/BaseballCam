@@ -161,8 +161,9 @@ let versions = [];    // versions.json
 const versionOf = (run, key) => versions.find(v => v.rows.some(r => r.criterion === key && (!r.from || run >= r.from) && (!r.to || run <= r.to)));
 const mode = () => live() ? "live" : "whole clip";
 const GOAL = 0.95;
-// Set in the copy build_site.py publishes on GitHub Pages: the data is in the page, and there is no labeller.
+// Set in the copy build_site.py publishes on GitHub Pages: the data is in the page, and the labeller beside it.
 const PUBLISHED = window.PITCH_RESULTS || null;
+const LABELLER = PUBLISHED ? "label/" : "/";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const pct = x => x == null ? "–" : Math.round(100 * x) + "%";
@@ -190,9 +191,7 @@ const setName = set => ({ all: "labelled", tune: "development", test: "test", ex
 
 function clipLink(name, run) {
   const info = clipInfo[name];
-  const [url, title] = !PUBLISHED
-    ? [`/?clip=${encodeURIComponent(name)}&compare=1&run=${encodeURIComponent(run)}`, `Open ${name} in the labeller, comparing with this run`]
-    : info ? [`https://www.youtube.com/watch?v=${encodeURIComponent(info.youtube)}&t=${Math.floor(info.clip0)}s`, `Watch ${name} on YouTube`]
+  const [url, title] = info ? [`${LABELLER}?clip=${encodeURIComponent(name)}&compare=1&run=${encodeURIComponent(run)}`, `Open ${name} in the labeller, comparing with this run`]
     : [null];
   return url ? `<a href="${esc(url)}" title="${esc(title)}"><b>${esc(name)}</b></a>` : `<b>${esc(name)}</b>`;
 }
@@ -310,7 +309,7 @@ function render() {
 
   // Per video
   const clips = [...new Set(rows.map(r => r.clip))];
-  html += `<h2>Per video, ${mode()}</h2><div class="muted small">${PUBLISHED ? "Click a clip to watch it on YouTube, from where the clip starts." : "Click a clip to open it in the labeller with the detector shown."} Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
+  html += `<h2>Per video, ${mode()}</h2><div class="muted small">Click a clip to open it in the labeller with the detector shown. Found = marked pitches with a detection within ±${first.match} s. False = detections matching no marked pitch (counted only where every pitch is marked). The tick on each bar is the ${pct(GOAL)} goal.</div>`;
   html += `<div class="panel tablewrap"><table><thead><tr><th>Clip</th><th>Camera</th>${CRITERIA.map(c => `<th><i class="swatch" style="background:${c.color}"></i> ${c.name}: found</th><th class="num">false</th>`).join("")}</tr></thead><tbody>`;
   for (const name of clips) {
     const info = clipInfo[name] || {};
@@ -445,7 +444,7 @@ document.addEventListener("pointerdown", ev => hideTips(ev.target.closest(".char
 
 async function load() {
   const r = PUBLISHED || await (await fetch("/api/pitch-results")).json();
-  if (PUBLISHED) $("labeller").remove();
+  $("labeller").href = LABELLER;
   versions = r.versions || [];
   // Every run is scored again when the marks change (history.py); one that couldn't be isn't comparable.
   const now = r.results.reduce((a, x) => x.marks && (!a || x.run > a.run) ? x : a, null)?.marks;
