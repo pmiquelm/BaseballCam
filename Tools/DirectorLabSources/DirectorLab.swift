@@ -40,6 +40,18 @@ USAGE
       Compares the director's cuts with a clip's ground truth: plays caught and missed, false
       cuts to wide, how late each cut was and how soon it went back. See Tools/Bench/README.md.
 
+  directorlab speedtest <video> [--detector lite|full] [--duration s] [--live] [--out <file.json>]
+      The app's speed test (Settings > Speed test) on this Mac: detects the pitches of a video as in a live game, with
+      V4 Lite or V4 Full, and times it. On a labelled clip it also gives the score. Run it from the repo.
+      --live plays the video at normal speed and counts what's done in time, like the test while filming.
+      --pitcher x,feet,height  says where the pitcher is instead of asking the analysis (fractions of the frame)
+      --readings <folder>  keeps what was read from the picture there and uses it the next time, to try other rules in
+          seconds: the calls are the same, the times mean nothing
+      See docs/SpeedTest.md.
+
+  directorlab calls <folder> [--detector lite|full] [--clip <name>]
+      The same detector on readings saved by Tools/Bench/live.py, to check that it makes the lab's calls (see CallsLab.swift).
+
   directorlab retune <recording-folder | analysis.jsonl> [options]
       Re-runs only the director over saved features. Takes seconds, no video decoding.
       Use it to try different thresholds.
@@ -103,7 +115,7 @@ struct Arguments {
         var args = Array(argv.dropFirst())
         guard !args.isEmpty else { return }
         command = args.removeFirst()
-        let valued: Set<String> = ["--out", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
+        let valued: Set<String> = ["--out", "--readings", "--analysis", "--rule", "--net", "--second", "--mix", "--given", "--detector", "--pitcher", "--clip", "--models", "--start", "--duration", "--config", "--tele", "--fake-tele", "--tele-nominal", "--video",
                                    "--switches", "--codec", "--bitrate", "--size", "--cookies-from-browser",
                                    "--times", "--times-file", "--every", "--crop", "--warmup", "--truth", "--json",
                                    "--analysis", "--pose-rate", "--pose-on", "--debug-frame", "--places", "--moves", "--regions", "--soften"]
@@ -568,6 +580,201 @@ func run() async throws {
         try await TestVideo.write(to: url)
         print("Wrote \(url.path)")
 
+    case "memory-selftest":
+        // An invented game of two and a half hours, with the pitcher's place changing now and then.
+        let models = try PitchFiles.models(.full, clip: nil), size = CGSize(width: 1920, height: 1080)
+        let game = PitchGame(version: .full, models: models, size: size, clock: SpeedClock())
+        var seed: UInt64 = 7, half = 0.0, end = 0.0
+        func any() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(UInt64(1) << 31) }
+        let hours = 2.5, homes = [(0.5, 0.4), (0.3, 0.45)]
+        for i in 1...Int(hours * 36000) {
+            let t = Double(i) / 10, home = homes[Int(t / 1500) % 2]
+            autoreleasepool {
+                func body(_ x: Double, _ y: Double) -> [Double] { 
+                    var out: [Double] = []
+                    for k in 0..<15 {
+                        let down: Double = y - 0.1 + 0.007 * Double(k)
+                        out += [x + 0.01 * any(), down + 0.002 * any(), 0.8]
+                    }
+                    return out
+                }
+                func box(_ x: Double, _ y: Double, _ h: Double) -> CGRect { CGRect(x: x - 0.2 * h + 0.002 * any(), y: y - h, width: 0.4 * h, height: h) }
+                game.arrived(t, fps: 30)
+                for s in game.sights(at: t) {
+                    for k in 0..<3 {
+                        var f = PitchFrame()
+                        f.t = t - 0.066 + 0.033 * Double(k)
+                        f.mound = (any(), any(), any()); f.plate = (any(), any(), any())
+                        f.balls = (0..<6).map { _ in [any(), any(), 0.5, 40, 1, 0.5] }; f.quietBalls = f.balls
+                        if k == 2 { f.pitcher = body(home.0, home.1); f.bodies = [body(0.5, 0.8), body(0.45, 0.8)] }
+                        game.add(frame: f, from: s)
+                    }
+                }
+                if i % 2 == 0 { for p in game.places { var f = PitchFrame(); f.t = t; f.mound = (any(), any(), any()); f.pitcher = body(home.0, home.1); game.add(place: f, from: p) } }
+                var who = PitchSeen()
+                who.people = [(box(home.0, home.1, 0.12), "P"), (box(0.5, 0.8, 0.2), "C"), (box(0.45, 0.8, 0.22), "B"), (box(0.5, 0.85, 0.25), "U")]
+                who.umpire = true; who.batter = true; who.catcher = true
+                game.add(analysis: who, at: t)
+                game.add(sound: (0..<1600).map { _ in Float(any() - 0.5) * 0.02 }, rate: 16000, at: t - 0.1)
+                _ = game.advance(t)
+            }
+            if i % 9000 == 0 { print(String(format: "%3.0f minutes: %.0f MB, %d places read", t / 60, SpeedMachine.memoryMB, game.regions.count)) }
+            if t == 3600 { half = SpeedMachine.memoryMB }
+            end = SpeedMachine.memoryMB
+        }
+        if end > half + 20 { throw LabError(String(format: "it still grows: %.0f MB more after the first hour", end - half)) }
+        print("It stops growing.")
+    case "resize-selftest":
+        // Heat lowers the camera's resolution after 12 minutes: the same pitcher is read on, the search doesn't start again, and its looks don't pile up.
+        let models = try PitchFiles.models(.lite, clip: nil)
+        let game = PitchGame(version: .lite, models: models, size: CGSize(width: 1920, height: 1080), clock: SpeedClock())
+        func box(_ x: Double, _ y: Double, _ h: Double) -> CGRect { CGRect(x: x - 0.2 * h, y: y - h, width: 0.4 * h, height: h) }
+        var before: [Double] = [], gap = 0
+        for i in 1...7500 {
+            let t = Double(i) / 10, small = CGSize(width: 1280, height: 720)
+            if i == 7200 { before = game.regions.last.map { [$0.region.x, $0.region.feet, $0.region.height] } ?? []; game.resize(small) }
+            game.arrived(t, fps: 30)
+            let sights = game.sights(at: t)
+            if i > 7200, sights.isEmpty { gap += 1 }
+            if i > 7205, sights.contains(where: { $0.size != small }) || !game.places.isEmpty || game.searching { throw LabError("the game starts over at \(t) s") }
+            for s in sights {
+                var f = PitchFrame()
+                f.t = t; f.mound = (1, 1, 1); f.plate = (1, 1, 1)
+                var joints: [Double] = []
+                for k in 0..<15 {
+                    let x: Double = 0.5 + 0.01 * sin(t + Double(k)), y: Double = 0.3 + 0.007 * Double(k)
+                    joints += [x, y, 0.8]
+                }
+                f.pitcher = joints
+                game.add(frame: f, from: s)
+            }
+            var who = PitchSeen()
+            who.people = [(box(0.5, 0.4, 0.12), "P"), (box(0.5, 0.8, 0.2), "C"), (box(0.45, 0.8, 0.22), "B"), (box(0.5, 0.85, 0.25), "U")]
+            game.add(analysis: who, at: t)
+            _ = game.advance(t)
+        }
+        let after = game.regions.last.map { [$0.region.x, $0.region.feet, $0.region.height] } ?? []
+        if before.isEmpty || before != after || gap > 2 { throw LabError("not the same place: \(before) \(after), \(gap) frames without a reader") }
+        print("The game goes on where it was.")
+    case "sound-selftest":
+        // Clicks at known times must reach the detector at those times, whenever the sound starts.
+        var wrong = 0
+        let models = try PitchFiles.models(.lite, clip: nil)
+        for from in [0.0, 0.004, 0.05, 0.1, 1.234, 7.5] {
+            let rate = 48000.0, clicks = stride(from: 9.0, through: 39.0, by: 5.0).map { $0 + 0.37 }
+            let game = PitchGame(version: .lite, models: models, size: CGSize(width: 1920, height: 1080), clock: SpeedClock())
+            var sound = [Float](repeating: 0, count: Int((42 - from) * rate)), seed: UInt32 = 1
+            func noise() -> Float { seed = seed &* 1664525 &+ 1013904223; return Float(Int32(bitPattern: seed)) / Float(Int32.max) }
+            for i in sound.indices { sound[i] = 0.002 * noise() }
+            for c in clicks { let i = Int(((c - from) * rate).rounded()); for k in 0..<960 { sound[i + k] += 0.5 * noise() * exp(-Float(k) / 200) } }
+            var fed = 0
+            for step in 1...420 {                                    // a tenth of a second at a time, as in a game
+                let now = Double(step) / 10, to = min(sound.count, max(0, Int((now - from) * rate)))
+                if to > fed { game.add(sound: Array(sound[fed..<to]), rate: rate, at: from + Double(fed) / rate); fed = to }
+                _ = game.advance(now, last: step == 420)
+            }
+            let heard: [Double] = game.sounds.map { $0.t }
+            var off: [Double] = []
+            for c in clicks { off.append(heard.map { $0 - c }.min(by: { abs($0) < abs($1) }) ?? .infinity) }
+            let worst = off.max(by: { abs($0) < abs($1) })!
+            if abs(worst) > 0.03 { wrong += 1 }
+            print(String(format: "sound from %.3f s: %d of %d clicks heard within 0.03 s, furthest off %+.3f s", from, off.filter { abs($0) <= 0.03 }.count, clicks.count, worst))
+        }
+        if wrong > 0 { throw LabError("the sound reaches the detector at the wrong time") }
+        print("Sound arrives on time.")
+    case "speedtest":
+        guard let input = args.input else { throw LabError("speedtest needs a saved video") }
+        let detector = try pitchVersion(args)
+        let url = URL(fileURLWithPath: (input as NSString).expandingTildeInPath)
+        let seconds = try args.double("--duration") ?? 600
+        let place = args.options["--pitcher"]?.split(separator: ",").compactMap { Double($0) }
+        if let place, place.count != 3 { throw LabError("--pitcher needs x,feet,height") }
+        let told = place.map { p in
+            PitchRegion(x: p[0], feet: p[1], height: p[2], plates: [CGRect(x: p[0] - 1.5 * p[2], y: p[1] + p[2], width: 3 * p[2], height: 2 * p[2])])
+        }
+        let result: SpeedResult
+        if args.flags.contains("--live") {
+            result = try await SpeedTestLab.live(url, detector: detector, seconds: seconds, told: told)
+        } else {
+            let bar = progressBar("Speed test")
+            let test = ClipSpeedTest(url: url, detector: detector, seconds: seconds)
+            test.told = told
+            for r in (args.options["--rule"] ?? "").split(separator: ",") {
+                let v = Double(r.split(separator: "=").last ?? "") ?? 0
+                switch r.split(separator: "=")[0] {
+                case "wait": PitchDetector.rule.wait = v
+                case "drop": PitchDetector.rule.history = false
+                case "certain": PitcherSearch.certain = v
+                case "stay": PitcherSearch.stay = v
+                case "shows": PitchGame.shows = v > 0; PitcherSearch.trust = v
+                case "patience": PitcherSearch.patience = Int(v)
+                case "gap": PitchDetector.gap = v
+                case "over": PitchDetector.over = v
+                case "floor": PitchDetector.floor = v
+                case "keeps": PitchGame.keeps = v > 0
+                case "likely": PitcherSearch.likely = v
+                case "skip": ClipSpeedTest.skip = Int(v)
+                case "quiet": PitchGame.quiet = v > 0 ? v : .infinity
+                case "moved": PitchGame.watchesCamera = v > 0
+                case "shrink": ClipSpeedTest.shrink = v
+                case "late": ClipSpeedTest.late = v
+                case "most": PitcherSearch.most = Int(v)
+                case "plate": ClipSpeedTest.fewer[.plate] = Int(v)
+                case "pitcher": ClipSpeedTest.fewer[.pitcher] = Int(v)
+                case "looks": ClipSpeedTest.fewer[.search] = Int(v)
+                case "people": PeopleSight.on = v > 0
+                case "videoonly": PitchDetector.videoOnly = true
+                case "copy": PitchPose.direct = true
+                case "slowgrey": Gray.direct = false
+                case "slowwatch": WatchSight.direct = false
+                default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
+                }
+            }
+            if let f = args.options["--second"] { ClipSpeedTest.second = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--net"] { test.net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--mix"] { test.mix = try JSONDecoder().decode(PitchDetector.Mix.self, from: Data(contentsOf: URL(fileURLWithPath: f))) }
+            if let f = args.options["--given"] {
+                let all = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: f))) as? [[Any]] ?? []
+                PitcherSearch.given = all.compactMap { a in
+                    guard let t = a[0] as? Double, let r = a[2] as? [String: Any], let p = r["place"] as? [Double] else { return nil }
+                    func box(_ k: String) -> CGRect { let b = r[k] as? [Double] ?? [0, 0, 0, 0]; return CGRect(x: b[0], y: b[1], width: b[2], height: b[3]) }
+                    return (t, PitchRegion(x: p[0], feet: p[1], height: p[2], mound: box("mound"), plate: box("plate"), corridor: box("corridor")))
+                }
+            }
+            if let f = args.options["--analysis"] { test.savedAnalysis = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
+            if let f = args.options["--readings"] { PitchSight.everything = true; test.readings = try PitchReadings(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) }
+            result = try await test.run { fraction, _ in bar(fraction) }
+            FileHandle.standardError.write("\n".data(using: .utf8)!)
+            if args.options["--net"] != nil || detector.watches, let out = args.options["--out"] {
+                let o = test.curves.map { ["from": $0.from, "to": min(1e6, $0.to), "v": $0.v.map { Double($0) }] as [String: Any] }
+                try JSONSerialization.data(withJSONObject: ["curves": o, "judged": test.judged, "search": test.searchJudged, "again": test.again.map { [$0.t, $0.why] as [Any] }, "places": test.shownThere] as [String: Any]).write(to: URL(fileURLWithPath: out + ".net"))
+            }
+        }
+        print(result.summary)
+        if let out = args.options["--out"] {
+            try result.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
+            print("Wrote \(out)")
+        }
+
+    case "netcheck":      // netcheck <folder with mound.raw, plate.raw> --models <weights> --out <curve.f32>
+        guard let input = args.input, let w = args.options["--models"], let out = args.options["--out"],
+              let net = PitchNet(try Data(contentsOf: URL(fileURLWithPath: w))) else { throw LabError("netcheck <crops> --models <weights> --out <file>") }
+        let raw = try ["mound", "plate"].map { [UInt8](try Data(contentsOf: URL(fileURLWithPath: input).appendingPathComponent($0 + ".raw"))) }
+        let sizes = net.streams.map { $0.w * $0.h }, watch = PitchWatch(net), from = SpeedMachine.now
+        let n = zip(raw, sizes).map { $0.count / $1 }.min()!
+        for k in 0..<n { watch.add(zip(raw, sizes).map { Array($0[k * $1..<(k + 1) * $1]) }) }
+        print("\(n) steps, \((SpeedMachine.now - from) / Double(n) * 1000) ms each")
+        try watch.curve.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: URL(fileURLWithPath: out))
+
+    case "calls":
+        guard let input = args.input else { throw LabError("calls needs a clip's folder") }
+        let models = URL(fileURLWithPath: args.options["--models"] ?? "Tools/Bench/idea_models.json")
+        let options = CallsLab.Options(version: try pitchVersion(args), clip: args.options["--clip"])
+        let calls = try CallsLab.calls(URL(fileURLWithPath: (input as NSString).expandingTildeInPath), models: models, options: options).calls
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        print(String(decoding: try encoder.encode(calls), as: UTF8.self))
+
     case "smartcoach-selftest":
         guard let input = args.input else { throw LabError("smartcoach-selftest needs Tools/ci/smartcoach_vectors.json") }
         try SmartCoachSelfTest.run(URL(fileURLWithPath: (input as NSString).expandingTildeInPath))
@@ -586,6 +793,15 @@ func run() async throws {
 
     default:
         print(usage)
+    }
+}
+
+private func pitchVersion(_ args: Arguments) throws -> PitchVersion {
+    switch args.options["--detector"] ?? "full" {
+    case "lite": return .lite
+    case "full": return .full
+    case "video": return .video
+    default: throw LabError("--detector is lite, full or video")
     }
 }
 

@@ -22,3 +22,22 @@ test -s "$OUT/lab/program.mov"
 "$LAB" retune "$OUT/lab/analysis.jsonl" --out "$OUT/retune" --set actionMotionRatio=3
 cat "$OUT/lab/summary.txt"
 grep -q "to wide" "$OUT/lab/summary.txt"
+
+# The live pitch detector (the app's speed test): both ways end to end, every step timed. The video has no pitcher, so it is
+# told where one would be.
+"$LAB" speedtest "$OUT/test.mov" --detector full --pitcher 0.5,0.45,0.12 --out "$OUT/speed-clip.json"
+"$LAB" speedtest "$OUT/test.mov" --detector video --pitcher 0.5,0.45,0.12 --duration 45 --live --out "$OUT/speed-live.json"
+python3 Tools/Bench/speed_compare.py "$OUT/speed-clip.json" "$OUT/speed-clip.json"
+python3 - "$OUT/speed-clip.json" "$OUT/speed-live.json" <<'PY'
+import json, sys
+clip, live = (json.load(open(p)) for p in sys.argv[1:])
+stages = {s["stage"] for s in clip["mix"]}
+assert clip["finished"] and clip["pitcher"] and {"crops", "ball", "ballNoise", "pitcher", "plate", "camera", "deciding", "learning", "director"} <= stages, stages
+assert live["finished"] and live["pitcher"] and live["video"]["seconds"] > 44 and any(w["stage"] == "pitcher" and w["due"] > 50 for w in live["work"]), live["work"]
+assert {"videoCrops", "video"} <= {s["stage"] for s in live["mix"]}, live["mix"]
+for r in clip, live:
+    m = r["minutes"]
+    # Of a clip that repeats, as in the live test, the minutes are those of the first time through.
+    assert m and m[0]["work"] > 0 and abs(sum(x["seconds"] for x in m) - clip["video"]["seconds"]) < 2, m
+assert 0 < live["minutes"][0]["inTime"] <= 1, live["minutes"]
+PY

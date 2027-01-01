@@ -18,6 +18,7 @@ struct SettingsView: View {
                 }
                 Section {
                     row(.device, value: model.configuration?.format.description ?? "")
+                    row(.speedTest, value: "")
                 }
             }
             .navigationTitle("Settings")
@@ -42,7 +43,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPage: Hashable, CaseIterable {
-    case cameras, storage, stream, radar, liveScore, director, device
+    case cameras, storage, stream, radar, liveScore, director, device, speedTest
 
     var title: String {
         switch self {
@@ -53,6 +54,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .liveScore: return "Live score"
         case .director: return "Auto director"
         case .device: return "Device info"
+        case .speedTest: return "Speed test"
         }
     }
 
@@ -65,6 +67,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .liveScore: return "sportscourt"
         case .director: return "wand.and.stars"
         case .device: return "info.circle"
+        case .speedTest: return "gauge.with.needle"
         }
     }
 }
@@ -86,6 +89,7 @@ struct SettingsPageView: View {
             case .liveScore: LiveScoreSettingsSection(client: model.liveScore, outbox: model.sheetOutbox)
             case .director: directorSection
             case .device: infoSection
+            case .speedTest: SpeedTestSection(runner: model.speedTest)
             }
         }
         .navigationTitle(page.title)

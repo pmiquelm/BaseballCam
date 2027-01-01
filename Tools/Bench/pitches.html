@@ -182,6 +182,8 @@ function useWindow(w) {
   runs = [...new Set(results.map(r => r.run))].sort();
 }
 const live = () => $("mode").value === "live";
+// Since Dec 31, 2026 live scores come from the Swift code the phone runs. Before that a Python version of it was scored.
+const python = r => r && r.live && r.engine !== "Swift";
 // 1 = every pitch found and nothing false; what is missed and what is false count alike.
 const scoreOf = (marked, found, extra) => 2 * found / Math.max(1, marked + found + (extra || 0));
 function inSet(r, set) { return set === "all" || (set === "exact" ? exactClips.has(r.clip) : r.set === set); }
@@ -264,7 +266,7 @@ function render() {
   // A clip marked after a run was made has no detections there: it isn't counted, rather than counted as missed.
   const has = new Set(results.filter(r => r.run === run).map(r => r.clip)), lacks = marked.filter(c => !has.has(c));
   const only = first && lacks.length ? ` · <b>covers ${has.size} of the ${marked.length} marked clips</b>: ${esc(names(lacks))} ${lacks.length > 1 ? "aren't" : "isn't"} in this run and ${lacks.length > 1 ? "don't" : "doesn't"} count as missed` : "";
-  $("runInfo").innerHTML = first ? `commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · found = within ±${first.match} s${live() ? " and called at most 2.5 s after the ball" : ""}${only}` : "";
+  $("runInfo").innerHTML = first ? `${python(first) ? "<b>Python version</b>, slightly generous: when it changed its mind about where the pitcher stands, it read the new place back to the start · " : first.engine ? `<b>${esc(first.engine)}</b>, the code the phone runs · ` : ""}commit ${esc(first.commit)}${first.dirty ? " (with uncommitted changes)" : ""} · found = within ±${first.match} s${live() ? " and called at most 2.5 s after the ball" : ""}${only}` : "";
   if (!rows.length) { $("content").innerHTML = `<div class="panel empty">No results for these clips in this run.</div>`; return; }
   let html = "";
 
@@ -465,7 +467,7 @@ function start(now) {
   $("countLabel").style.display = live() ? "" : "none";
   const tests = everything.some(x => x.set === "test");
   $("how").innerHTML = (live()
-    ? `<b>Live:</b> each clip is played as in a game. Every step knows only what came before, the call comes at most 2.5 s after the ball, and nothing is taken back. Pitches before the detector is ready count as missed.`
+    ? `<b>Live:</b> each clip is played as in a game. Every step knows only what came before, the call comes at most 2.5 s after the ball, and nothing is taken back. Pitches before the detector is ready count as missed. Scores are the Swift code's, which the phone runs; runs marked "Python version" are older.`
     : `<b>Whole clip, not live:</b> the detector read each clip to its end before deciding, which a game doesn't allow. Kept to compare with; these aren't the detector's real scores.`)
     + ` Each clip is scored by models that never learned from it.`
     + (tests ? "" : ` Since Dec 31, 2026 all ten marked clips are used to develop the detector (SDBM, edR, EHYt and 4uVR were held out before), so a fair test needs marks on clips kept aside: 7pFP, S3Cg, eG63, gWPd, n-yl and xgf2.`);
@@ -485,7 +487,7 @@ function start(now) {
   }
   $("run").innerHTML = [...all].reverse().map(run => {
     const f = history.find(x => x.run === run);
-    return `<option value="${esc(run)}">${esc(run.replace("T", " ").slice(0, 16))} · ${esc(f.note)}</option>`;
+    return `<option value="${esc(run)}">${esc(run.replace("T", " ").slice(0, 16))} · ${python(f) ? "Python version · " : ""}${esc(f.note)}</option>`;
   }).join("");
   $("set").value = sessionStorage.getItem("set") || (exactClips.size && !allExact ? "exact" : "all");
   if (!$("set").value) $("set").value = "all";

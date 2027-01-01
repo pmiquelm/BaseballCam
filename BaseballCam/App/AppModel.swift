@@ -100,6 +100,16 @@ final class AppModel: NSObject, ObservableObject {
     private let analyzeFrames = Locked(true)
     private var hudTimer: Timer?
     private(set) lazy var scheduler = GameScheduler(model: self)
+    /// Settings › Speed test: could this phone detect pitches live?
+    private(set) lazy var speedTest = SpeedTestRunner(model: self)
+    /// The pitch detector it runs while filming; nil when no test is running.
+    private let pitches = Locked<LivePitches?>(nil)
+    var analysesPicture: Bool { analyzeFrames.get() }
+
+    func watchPitches(_ test: LivePitches?) {
+        analyzer.recordBoxes = test.map { $0.detector != nil && !$0.analyses } ?? false
+        pitches.set(test)
+    }
     private var uiThrottle: Double = 0
 
     override init() {
@@ -241,6 +251,7 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func startRecording() {
+        speedTest.cancelClip(why: "Stopped: a recording started.") // it has the cameras off
         guard let configuration, !isRecording, !isFinishing else { return }
         let target = storage.recordingTarget(preferDrive: settings.recordToDrive)
         if let warning = target.warning { lastMessage = warning }
@@ -587,7 +598,12 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Director
 
     /// Analysis queue.
-    private func handleFeatures(_ f: FrameFeatures) {
+    private func handleFeatures(_ features: FrameFeatures) {
+        var f = features
+        if f.personBoxes != nil {              // only there for the pitch detector: the recording's log stays small
+            pitches.get()?.analysis(features)
+            f.personBoxes = nil; f.teleRegion = nil; f.teleSamples = nil
+        }
         directorLock.lock()
         let decision = director.process(f)
         let state = director.state
@@ -715,7 +731,7 @@ final class AppModel: NSObject, ObservableObject {
 
     /// Keep the screen from auto-locking while recording, streaming or waiting for a scheduled start.
     func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = isRecording || isStreaming || settings.schedule.armed
+        UIApplication.shared.isIdleTimerDisabled = isRecording || isStreaming || settings.schedule.armed || speedTest.running != nil
     }
 
     /// Seconds of hindsight the director needs for its back-dated cuts and vetoes to reach the stream.
@@ -739,6 +755,14 @@ extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
         if analyzeFrames.get() { analyzer.submit(sampleBuffer, role: role) }
+        if let test = pitches.get() {
+            // The detector watches the wide camera, or the only one.
+            if !test.playsClip, role == .wide || !analyzeFrames.get(), let buffer = sampleBuffer.imageBuffer {
+                test.submit(buffer, time: sampleBuffer.presentationTimeStamp.seconds)
+            } else {
+                test.count()
+            }
+        }
         if let buffer = delayBuffer.get() {
             // Delayed stream: keep both cameras, pick with hindsight on the way out.
             buffer.pushVideo(sampleBuffer, role: role)
@@ -749,6 +773,7 @@ extension AppModel: MultiCamControllerDelegate {
 
     func multiCam(_ controller: MultiCamController, didOutputAudio sampleBuffer: CMSampleBuffer) {
         recording.get()?.appendAudio(sampleBuffer)
+        pitches.get()?.submitAudio(sampleBuffer)
         if let buffer = delayBuffer.get() {
             buffer.pushAudio(sampleBuffer)
         } else {

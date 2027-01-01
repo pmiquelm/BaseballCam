@@ -167,6 +167,11 @@ upload export comes out seamless, at the size of the first file.
 Shade and airflow still matter most. Keep the phone out of direct sun (a white cover helps), don't use a thick
 case, and power it with a cable rather than a battery pack strapped to it.
 
+## Speed test (pitch detection)
+
+**Settings › Speed test** runs the live pitch detector (V4 Lite or V4 Full) on a saved clip or while filming, lists the pitches it calls and
+measures if this phone keeps up. The stream doesn't show them. What it measures, what's missing and how to compare with the Mac: [docs/SpeedTest.md](docs/SpeedTest.md).
+
 ## Recording to an external SSD
 
 Pro iPhones can write straight to a USB-C SSD, which avoids filling the phone and avoids copying afterwards.
@@ -665,11 +670,13 @@ replay an encrypted login like the Smart Coach's.
 ```
 BaseballCam/
   App/        BaseballCamApp, AppModel (pipeline orchestration), AppSettings (+Keychain for stream key),
+              SpeedTestRunner (Settings > Speed test),
               LiveScore (PitchTracker live score: link, long-polling client)
   Capture/    CameraDiscovery (find wide+tele pair), FormatSelector, MultiCamController (AVCaptureMultiCamSession)
   Recording/  CameraFileWriter (AVAssetWriter per camera), RecordingSession
   Director/   FrameAnalyzer (Vision + motion), DirectorEngine (state machine)
-  Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic) (shared by the app and DirectorLab)
+  Shared/     CameraRole, switch-log types, ScoreBug (score + speed graphic), the live pitch detector (Pitch*.swift, see
+              docs/SpeedTest.md) and its SpeedTest (shared by the app and DirectorLab)
   Radar/      RadarManager (CoreBluetooth: Smart Coach login, explorer, capture log, configurable speed decoder)
   Streaming/  YouTubeStreamer (HaishinKit RTMP, program feed + audio), StreamDelayBuffer (hindsight switching),
               OverlayTimeline (score and speed graphic, for the stream and the files),

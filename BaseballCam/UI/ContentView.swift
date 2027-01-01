@@ -108,6 +108,7 @@ struct ContentView: View {
                 if model.settings.liveScore.enabled {
                     LiveScoreBadge(client: model.liveScore)
                 }
+                SpeedTestBadge(runner: model.speedTest)
             }
             .padding(8)
             .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
