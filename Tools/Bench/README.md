@@ -33,6 +33,9 @@ code.
 **Writing the live detector again elsewhere (Swift):** `docs/briefs/live-port.md` goes through V4 Lite and V4 Full step by step, and
 `portcheck.py` compares another program's numbers with the Python's, on a made-up game (`portcheck/invented.json.gz`).
 
+**These files are also in the app:** `idea_models.json`, `truth/` and `video_model/` are packed into it (`project.yml`), for the pitch detector
+and its speed test. `build.yml` ignores this folder, so a change to them alone makes no new build: put a new model in a change that builds.
+
 ## The rule
 
 Any change to `BaseballCam/Director/` (detection, roles, the director) needs a bench run before it merges:
@@ -211,11 +214,16 @@ so the results page tags a clip without them *loose marks*. Every marked pitch h
 | V2 Signals | `fused`, before `mound.py` | Learned signals: delivery, ball and pop | not scored | 165, 41 |
 | V3 Pitcher | `fused`, with `mound.py` | V2 that finds the pitcher itself | 181, 36 | 202, 22 |
 | V4 Lite | `plate` | V3 plus batter, catcher and umpire | 186, 26 | 204, 12 |
-| **V4 Full** (the default) | `fine+ball2+plate` | V4 Lite, the pitcher's body 30 times a second, a second ball finder | **187, 24** | 202, 13 |
+| V4 Full | `fine+ball2+plate` | V4 Lite, the pitcher's body 30 times a second, a second ball finder | 187, 24 | 202, 13 |
+| **V5** (the default from Jan 1, 2027) | `video` | V4 Lite without the bodies at the plate, plus a small video model; Swift only. The app still calls it *V4 Lite + video* | **193, 10.5** of 213, Swift | not scored |
 
-Found and false of 212 within 0.5 s. The whole-clip scores of V1 to V3 and V4 Lite are from the runs of Dec 31, 00:46 and 05:20, with the models of those runs, V4 Full's with today's models.
+Found and false of 212 within 0.5 s, from the Python version except V5. In Swift, under the stricter live rule and of 213: V4 Lite 182.5, 57 and V4 Full 190, 62. The whole-clip scores of V1 to V3 and V4 Lite are from the runs of Dec 31, 00:46 and 05:20, with the models of those runs, V4 Full's with today's models.
 
 V4 Lite and V4 Full are frozen, random draws included: a Swift port is checked against them number by number. New ideas become separate options.
+
+**The Swift detector** (`BaseballCam/Shared`) is the one in the app, and the only one scored from Dec 31 on. `swift_runs.py "what changed" --shifts 1` plays the
+clips through it and records V4 Lite, V4 Full and V5. Each clip is read twice, as filmed and without its first frame, because a few calls
+always change with the frames the readings fall on. The results page shows the average and both values. `costs-swift.json` holds its compute times.
 
 ### Options, and rescoring them all
 
@@ -272,7 +280,7 @@ Compute is minutes of an M4 iMac to read 10 minutes of video.
 
 | | Found | False | Average camera | Worst camera | Without the first minute (194) | Compute |
 |---|---|---|---|---|---|---|
-| **V4 Full** (`fine+ball2+plate`, the default) | **187** | **24** | 87% | 48% SDBM | 178, 20 | 9.6 |
+| **V4 Full** (`fine+ball2+plate`, the default then) | **187** | **24** | 87% | 48% SDBM | 178, 20 | 9.6 |
 | **V4 Lite** (`plate`) | 186 | 26 | 87% | 50% SDBM | 178, 18 | 8.6 |
 | V3 + second ball finder (`ball2`) | 184 | 34 | 84% | 46% SDBM | 177, 25 | 8.3 |
 | **V3 Pitcher** (`fused`) | 181 | 36 | 83% | 46% SDBM | 174, 26 | 8.1 |
