@@ -17,6 +17,9 @@ extension SpeedResult {
     var heatEvents: [HeatEvent] {
         zip(samples, samples.dropFirst()).flatMap { a, b -> [HeatEvent] in
             var out: [HeatEvent] = []
+            // While filming a sample is due every 5 s, whatever the detector does.
+            if kind == "filming", b.t - a.t > 8 { out.append(.init(t: a.t, what: String(format: "the app stood still for up to %.0f s", b.t - a.t))) }
+            if let n = b.memoryWarnings, n > 0 { out.append(.init(t: b.t, what: "iOS asked for memory back")) }
             if a.heat != b.heat { out.append(.init(t: b.t, what: "phone \(SpeedResult.heatName(b.heat))")) }
             if let x = a.cameraHeat, let y = b.cameraHeat, x != y { out.append(.init(t: b.t, what: "cameras \(SpeedResult.heatName(y))")) }
             let before = a.savings ?? [], after = b.savings ?? []
@@ -34,6 +37,8 @@ extension SpeedResult {
         /// At its end.
         var battery: Double?
         var cores: Double, inTime: Double?, speed: Double?, lost: Int
+        /// Seconds of the clip.
+        var played: Double?
         var took: [SpeedStage: Double]          // ms each time, on average
     }
 
@@ -52,15 +57,22 @@ extension SpeedResult {
             for x in g.flatMap({ $0.took ?? [] }) { sums[x.stage, default: (0, 0)].n += x.count; sums[x.stage]!.ms += x.ms }
             return HeatRow(from: from, heat: g.map(\.heat).max() ?? 0, cameraHeat: g.compactMap(\.cameraHeat).max(), battery: g.last?.battery,
                            cores: mean(g.map(\.cores)) ?? 0, inTime: mean(g.compactMap(\.inTime)), speed: mean(g.compactMap(\.speed)),
-                           lost: g.reduce(0) { $0 + ($1.lost ?? 0) }, took: sums.compactMapValues { $0.n > 0 ? $0.ms / Double($0.n) : nil })
+                           lost: g.reduce(0) { $0 + ($1.lost ?? 0) }, played: g.contains { $0.played != nil } ? g.reduce(0) { $0 + ($1.played ?? 0) } : nil, took: sums.compactMapValues { $0.n > 0 ? $0.ms / Double($0.n) : nil })
         }
+    }
+
+    /// Why the cameras lost frames, most first.
+    var lostWhy: String {
+        var n: [String: Int] = [:]
+        for s in samples { for (k, v) in s.lostWhy ?? [:] { n[k, default: 0] += v } }
+        return n.isEmpty ? "" : ": " + n.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
     }
 
     /// For the result's text.
     var heatTimeline: [String] {
         guard let first = samples.first, let last = samples.last, samples.count > 2 else { return [] }
         func clock(_ t: Double) -> String { let n = Int(t.rounded()); return String(format: "%d:%02d", n / 60, n % 60) }
-        var s = ["What the heat did (to within 5 s):"]
+        var s = ["What happened, and when (to within 5 s):"]
         var start = "  0:00 phone \(SpeedResult.heatName(first.heat))"
         if let c = first.cameraHeat { start += ", cameras \(SpeedResult.heatName(c))" }
         if let c = first.cameras, !c.isEmpty { start += "; \(c)" }
@@ -82,6 +94,7 @@ extension SpeedResult {
         if rows.contains(where: { $0.inTime != nil }) { columns.append("work in time") }
         if rows.contains(where: { $0.speed != nil }) { columns.append("playback speed") }
         if kind == "filming" { columns.append("camera frames lost") }
+        if rows.contains(where: { $0.played != nil }) { columns.append("seconds of the clip played") }
         if !steps.isEmpty { columns.append("ms for " + steps.map { names[$0]! }.joined(separator: " / ")) }
         let each = width > 60 ? "Every \(Int(width / 60)) minutes" : "Each minute"
         s.append(each + ": " + columns.joined(separator: ", "))
@@ -92,6 +105,7 @@ extension SpeedResult {
             if let i = r.inTime { p.append(String(format: "%.1f%%", 100 * i)) }
             if let x = r.speed { p.append(String(format: "%.1fx", x)) }
             if kind == "filming" { p.append("\(r.lost)") }
+            if let x = r.played { p.append(String(format: "%.0f s", x)) }
             if !steps.isEmpty { p.append(steps.map { x in r.took[x].map { String(format: "%.1f", $0) } ?? "-" }.joined(separator: " / ")) }
             s.append("  \(clock(r.from)) " + p.joined(separator: ", "))
         }

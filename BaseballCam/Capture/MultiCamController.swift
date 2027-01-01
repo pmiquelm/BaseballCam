@@ -317,7 +317,14 @@ extension MultiCamController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        DropCounter.shared.increment(output === wideOutput ? .wide : .tele)
+        let why: String
+        switch CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String {
+        case (kCMSampleBufferDroppedFrameReason_FrameWasLate as String)?: why = "the app was busy"
+        case (kCMSampleBufferDroppedFrameReason_OutOfBuffers as String)?: why = "no free picture memory"
+        case (kCMSampleBufferDroppedFrameReason_Discontinuity as String)?: why = "the camera skipped"
+        default: why = "unknown"
+        }
+        DropCounter.shared.increment(output === wideOutput ? .wide : .tele, why: why)
     }
 }
 
@@ -325,11 +332,14 @@ extension MultiCamController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
 final class DropCounter {
     static let shared = DropCounter()
     private let lock = NSLock()
-    private var counts: [CameraRole: Int] = [:]
+    private var counts: [CameraRole: Int] = [:], whys: [String: Int] = [:]
 
-    func increment(_ role: CameraRole) {
-        lock.lock(); counts[role, default: 0] += 1; lock.unlock()
+    func increment(_ role: CameraRole, why: String) {
+        lock.lock(); counts[role, default: 0] += 1; whys[why, default: 0] += 1; lock.unlock()
     }
+
+    /// How many for each reason iOS gave.
+    var reasons: [String: Int] { lock.lock(); defer { lock.unlock() }; return whys }
 
     func snapshot() -> [CameraRole: Int] {
         lock.lock(); defer { lock.unlock() }
@@ -337,6 +347,6 @@ final class DropCounter {
     }
 
     func reset() {
-        lock.lock(); counts = [:]; lock.unlock()
+        lock.lock(); counts = [:]; whys = [:]; lock.unlock()
     }
 }
