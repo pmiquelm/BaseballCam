@@ -64,6 +64,8 @@ extension SpeedResult {
         var start = "  0:00 phone \(SpeedResult.heatName(first.heat))"
         if let c = first.cameraHeat { start += ", cameras \(SpeedResult.heatName(c))" }
         if let c = first.cameras, !c.isEmpty { start += "; \(c)" }
+        // A game films with two: with one the phone has much less to do.
+        if let c = first.cameras, !c.isEmpty, !c.contains(",") { start += " (ONE CAMERA ONLY)" }
         if let x = first.savings, !x.isEmpty { start += "; already lowered: " + x.joined(separator: ", ") }
         s.append(start)
         let events = heatEvents

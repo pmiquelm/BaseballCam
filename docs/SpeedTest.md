@@ -24,7 +24,7 @@ because of the heat, and how long each step took.
 tells only these levels (normal, warm, hot, critical), not a temperature. Then it has a line for each minute (each 2 minutes in a test of over an hour,
 and so on) with the heat, the battery, the work done in time and the lost frames. The time of the pitcher's body, the video model and the auto director
 is there too: each does the same work every time, so if it takes longer once the phone is hot, iOS has slowed the chip down. The app lowers quality one
-thing at a time, at least 45 s apart, as long as the phone is hot (`ThermalGovernor.swift`). Results of older builds show all but the step times.
+thing at a time, at least 45 s apart, as long as the phone is hot (`ThermalGovernor.swift`). A test with one camera says so: a game films with two. Results of older builds show all but the step times.
 
 Every result also has the detector's work minute by minute, with the heaviest minute and, while filming, the one where the least was done in time.
 The average says little about the first minutes, when it also looks for the pitcher.
