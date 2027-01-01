@@ -1,43 +1,44 @@
 {
  "V4 Lite": {
-  "at": "2026-12-31",
+  "at": "2027-01-01",
   "machine": "Apple M4, one clip at a time, nothing else running",
   "limits": [
    1.0,
    2.0
   ],
   "engine": "Swift",
-  "min": 1.8,
+  "min": 1.9,
   "clips": {
-   "Tke": 1.8
+   "Tke": 1.8,
+   "elON": 2.0
   }
  },
  "V4 Full": {
-  "at": "2026-12-31",
+  "at": "2027-01-01",
   "machine": "Apple M4, one clip at a time, nothing else running",
   "limits": [
    1.0,
    2.0
   ],
   "engine": "Swift",
-  "min": 2.9,
+  "min": 3.0,
   "clips": {
-   "Tke": 2.9
-  },
-  "note": "worked out from the first 4 minutes"
+   "Tke": 2.9,
+   "elON": 3.1
+  }
  },
  "V4 Lite + video": {
-  "at": "2026-12-31",
+  "at": "2027-01-01",
   "machine": "Apple M4, one clip at a time, nothing else running",
   "limits": [
    1.0,
    2.0
   ],
   "engine": "Swift",
-  "min": 1.5,
+  "min": 1.2,
   "clips": {
-   "Tke": 1.2,
-   "elON": 1.9
+   "Tke": 1.1,
+   "elON": 1.4
   }
  }
 }
