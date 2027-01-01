@@ -30,6 +30,18 @@ def table(title, a, b, unit):
         print("%-46s %9.1f %9.1f %6.2fx  %s" % (name, a[k], b[k], a[k] / b[k] if b[k] else 0, unit))
 
 
+def heat(name, r):
+    """When it first got warm or hot, and when the app first lowered each thing, in seconds of the test."""
+    first = {}
+    for s in r["samples"]:
+        for what, level in (("phone", s["heat"]), ("cameras", s.get("cameraHeat") or 0)):
+            for i in range(1, level + 1):
+                first.setdefault("%s %s" % (what, ("warm", "hot", "critical")[i - 1]), s["t"])
+        for x in s.get("savings") or []:
+            first.setdefault("lowered " + x, s["t"])
+    print("%-7s %s" % (name, ", ".join("%s at %d:%02d" % (k, round(t) // 60, round(t) % 60) for k, t in first.items()) or "never got warm"))
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -43,6 +55,8 @@ def main():
         print("%-7s called %d pitches%s" % (name, len(r["calls"]), ": %d of %d found, %d false" % (s["found"], s["pitches"], s["wrong"]) if s else ""))
     if (first.get("video") or {}).get("name") != (second.get("video") or {}).get("name"):
         print("Careful: not the same clip.")
+    heat("first", first)
+    heat("second", second)
     table("Vision on each part of the chip, median", {key(s): s["median"] for s in first["steps"]}, {key(s): s["median"] for s in second["steps"]}, "ms")
     if first.get("detector") == second.get("detector"):
         a, b = per_ten(first), per_ten(second)
