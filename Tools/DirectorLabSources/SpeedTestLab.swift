@@ -2,8 +2,8 @@ import Foundation
 
 /// `directorlab speedtest --live`: a video played at normal speed into the code the app uses while filming.
 enum SpeedTestLab {
-    static func live(_ url: URL, detector: PitchVersion, seconds: Double, told: PitchRegion?) async throws -> SpeedResult {
-        let test = try LivePitches(detector: detector, clip: url.lastPathComponent), player = ClipPlayer(url: url, into: test)
+    static func live(_ url: URL, detector: PitchVersion, seconds: Double, told: PitchRegion?, onField: Bool = false) async throws -> SpeedResult {
+        let test = try LivePitches(detector: detector, clip: url.lastPathComponent, onField: onField), player = ClipPlayer(url: url, into: test)
         test.told = told
         var result = SpeedResult(kind: "filming", detector: detector)
         result.note = "On a Mac: no cameras."

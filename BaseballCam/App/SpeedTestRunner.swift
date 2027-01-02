@@ -98,6 +98,7 @@ final class SpeedTestRunner: ObservableObject {
         model.updateIdleTimer()
         let test = ClipSpeedTest(url: url, detector: detector)
         test.decorate = SpeedTestRunner.battery
+        test.field = .standard // the new system alone, whichever director is chosen for games
         clip = test
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<SpeedResult, Error>
@@ -149,8 +150,8 @@ final class SpeedTestRunner: ObservableObject {
         problem = nil
         result = nil
         let test: LivePitches
-        // The app analyses the camera anyway; a clip needs an analysis of its own.
-        do { test = try LivePitches(detector: detector, clip: clip?.lastPathComponent, analyses: clip != nil || !model.analysesPicture) } catch {
+        // On a clip: the new system alone, and nothing looks at what the cameras film. On the camera's picture: with the director chosen for games.
+        do { test = try LivePitches(detector: detector, clip: clip?.lastPathComponent, analyses: clip != nil || !model.analysesPicture, onField: clip != nil || model.settings.cutByPitch) } catch {
             problem = error.localizedDescription
             return
         }

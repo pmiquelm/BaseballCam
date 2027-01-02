@@ -88,8 +88,8 @@ extension SpeedResult {
 
         // At most 60 lines, however long the test.
         let width = max(1, (last.t / 3600).rounded(.up)) * 60, rows = heatRows(every: width)
-        let steps = [SpeedStage.pitcher, .video, .director].filter { x in rows.contains { $0.took[x] != nil } }
-        let names: [SpeedStage: String] = [.pitcher: "pitcher's body", .video: "video model", .director: "auto director"]
+        let steps = [SpeedStage.pitcher, .video, .field, .director].filter { x in rows.contains { $0.took[x] != nil } }
+        let names: [SpeedStage: String] = [.pitcher: "pitcher's body", .video: "video model", .field: "the field", .director: "auto director"]
         var columns = ["phone/cameras", "battery", "cores busy"]
         if rows.contains(where: { $0.inTime != nil }) { columns.append("work in time") }
         if rows.contains(where: { $0.speed != nil }) { columns.append("playback speed") }

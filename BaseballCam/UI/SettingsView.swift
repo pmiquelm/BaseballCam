@@ -170,28 +170,37 @@ struct SettingsPageView: View {
 
     // MARK: - Director
 
-    private var directorSection: some View {
+    @ViewBuilder private var directorSection: some View {
+        Section {
+            Toggle("Decide once per pitch (trial)", isOn: $model.settings.cutByPitch)
+        } footer: {
+            Text("A new director that works on its own; the old one is switched off. It finds each pitch, looks at how people move in the 2.5 seconds after it, and opens wide just after contact if there's a play. Without a pitch it stays on zoom, also in the first minute or two, while it looks for the pitcher. Works while recording or live, with both cameras.")
+        }
         Section {
             Picker("Between plays", selection: $model.settings.director.restingCamera) {
                 Text("Zoom").tag(CameraRole.tele)
                 Text("Wide").tag(CameraRole.wide)
             }
-            sliderRow("Motion trigger (× baseline)", value: $model.settings.director.actionMotionRatio, range: 1.5...6, format: "%.1f")
-            sliderRow("Trigger hold (s)", value: $model.settings.director.triggerHold, range: 0.1...2, format: "%.1f")
-            sliderRow("Calm before zoom back (s)", value: $model.settings.director.settleHold, range: 1...10, format: "%.1f")
-            sliderRow("Min wide shot (s)", value: $model.settings.director.minWideDuration, range: 1...15, format: "%.0f")
-            sliderRow("Min shot length (s)", value: $model.settings.director.minShotDuration, range: 0.5...6, format: "%.1f")
-            sliderRow("Ignore top of frame", value: $model.settings.director.ignoreTopFraction, range: 0...0.6, format: "%.2f")
-            sliderRow("Runner speed (body heights/s)", value: $model.settings.director.runnerSpeed, range: 0.5...4, format: "%.1f")
-            Stepper("Runners to trigger: \(model.settings.director.actionMovers)", value: $model.settings.director.actionMovers, in: 1...5)
-            sliderRow("Ignore brief dropouts (s)", value: $model.settings.director.dropoutTolerance, range: 0...1, format: "%.1f")
-            Toggle("Identify players (pitcher, catcher, umpire, batter)", isOn: $model.settings.director.identifyRoles)
-            sliderRow("False-alarm veto window (s)", value: $model.settings.director.vetoWindow, range: 0...3, format: "%.1f")
-            Button("Reset director defaults") { model.settings.director = DirectorConfig() }
+            if !model.settings.cutByPitch {
+                sliderRow("Motion trigger (× baseline)", value: $model.settings.director.actionMotionRatio, range: 1.5...6, format: "%.1f")
+                sliderRow("Trigger hold (s)", value: $model.settings.director.triggerHold, range: 0.1...2, format: "%.1f")
+                sliderRow("Calm before zoom back (s)", value: $model.settings.director.settleHold, range: 1...10, format: "%.1f")
+                sliderRow("Min wide shot (s)", value: $model.settings.director.minWideDuration, range: 1...15, format: "%.0f")
+                sliderRow("Min shot length (s)", value: $model.settings.director.minShotDuration, range: 0.5...6, format: "%.1f")
+                sliderRow("Ignore top of frame", value: $model.settings.director.ignoreTopFraction, range: 0...0.6, format: "%.2f")
+                sliderRow("Runner speed (body heights/s)", value: $model.settings.director.runnerSpeed, range: 0.5...4, format: "%.1f")
+                Stepper("Runners to trigger: \(model.settings.director.actionMovers)", value: $model.settings.director.actionMovers, in: 1...5)
+                sliderRow("Ignore brief dropouts (s)", value: $model.settings.director.dropoutTolerance, range: 0...1, format: "%.1f")
+                Toggle("Identify players (pitcher, catcher, umpire, batter)", isOn: $model.settings.director.identifyRoles)
+                sliderRow("False-alarm veto window (s)", value: $model.settings.director.vetoWindow, range: 0...3, format: "%.1f")
+                Button("Reset director defaults") { model.settings.director = DirectorConfig() }
+            }
         } header: {
             Text("Auto director")
         } footer: {
-            Text("The director watches the wide camera. A sustained burst of motion or several people running switches to wide; after things stay calm it goes back. Runner speed is measured in each person's own body heights per second, so it means the same near the plate and in the outfield (walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5). Brief dropouts, such as Vision losing a runner for a frame, don't restart the trigger or calm timers. Frames where the whole picture changes (camera shake, exposure jump) are ignored. Identify players learns where home plate and the mound are on its own and labels who is who in analysis.jsonl; it doesn't change the switching yet. Every analysed frame is saved to analysis.jsonl so you can tune these values later.")
+            if !model.settings.cutByPitch {
+                Text("The director watches the wide camera. A sustained burst of motion or several people running switches to wide; after things stay calm it goes back. Runner speed is measured in each person's own body heights per second, so it means the same near the plate and in the outfield (walking ≈ 0.8, jogging ≈ 1.7, sprinting ≈ 4.5). Brief dropouts, such as Vision losing a runner for a frame, don't restart the trigger or calm timers. Frames where the whole picture changes (camera shake, exposure jump) are ignored. Identify players learns where home plate and the mound are on its own and labels who is who in analysis.jsonl; it doesn't change the switching yet. Every analysed frame is saved to analysis.jsonl so you can tune these values later.")
+            }
         }
     }
 

@@ -89,7 +89,8 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: Pipeline (non-main)
 
     private let analyzer: FrameAnalyzer
-    private let director: DirectorEngine
+    /// Under `directorLock`.
+    private var director: DirectorEngine
     private let directorLock = NSLock()
     private let streamer = YouTubeStreamer()
     private let recording = Locked<RecordingSession?>(nil)
@@ -104,11 +105,71 @@ final class AppModel: NSObject, ObservableObject {
     private(set) lazy var speedTest = SpeedTestRunner(model: self)
     /// The pitch detector it runs while filming; nil when no test is running.
     private let pitches = Locked<LivePitches?>(nil)
-    var analysesPicture: Bool { analyzeFrames.get() }
+    /// False while the director that decides per pitch is chosen: it has its own, lighter analysis, and the old one stops altogether.
+    private let oldDirector = Locked(true)
+    var analysesPicture: Bool { analyzeFrames.get() && oldDirector.get() }
 
     func watchPitches(_ test: LivePitches?) {
+        if test != nil { endCutsByPitch() }
         analyzer.recordBoxes = test.map { $0.detector != nil && !$0.analyses } ?? false
         pitches.set(test)
+        // Back to deciding by pitch, if a recording goes on after the test.
+        if test == nil { DispatchQueue.main.async { self.updateCutsByPitch() } }
+    }
+
+    /// Decides the cuts once per pitch while recording, if that's on in Settings; otherwise nil. Under `directorLock`.
+    private var byPitch: PitchDirector?
+    /// The detector that tells it about the pitches. Main thread.
+    private var gamePitches: LivePitches?
+
+    /// Starts or stops deciding by pitch, whichever is due. Main thread.
+    private func updateCutsByPitch() {
+        oldDirector.set(!settings.cutByPitch)
+        let due = settings.cutByPitch && isRecording && analyzeFrames.get()
+        guard due else { return endCutsByPitch() }
+        guard gamePitches == nil, pitches.get() == nil else { return }
+        do {
+            let judge = try PitchFiles.plays()
+            let live = try LivePitches(detector: .video, analyses: true, onField: true)
+            live.slower = analysisReduced
+            live.onFeatures = { [weak self] f in self?.handleFeatures(f) }
+            live.onPitch = { [weak self] t in
+                guard let self else { return }
+                self.directorLock.lock()
+                self.byPitch?.pitch(at: t)
+                self.directorLock.unlock()
+            }
+            directorLock.lock()
+            byPitch = PitchDirector(judge: judge, resting: settings.director.restingCamera, mode: director.mode, on: liveProgram.get())
+            directorLock.unlock()
+            gamePitches = live
+            pitches.set(live)
+        } catch {
+            oldDirector.set(true)
+            lastMessage = "Can't decide by pitch, so the old director does: \(error.localizedDescription)"
+        }
+    }
+
+    /// Hands the cuts back to the other director.
+    private func endCutsByPitch() {
+        guard let live = gamePitches else { return }
+        gamePitches = nil
+        live.stop()
+        pitches.set(nil)
+        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        directorLock.lock()
+        let last = byPitch
+        byPitch = nil
+        var decision: DirectorDecision?
+        if let last {
+            director = DirectorEngine(config: settings.director)     // what it last saw may be hours old
+            _ = director.setMode(last.mode, at: now)
+            if director.programCamera != last.programCamera {
+                decision = DirectorDecision(camera: director.programCamera, hostTime: now, cutHostTime: now, reason: "settings", confidence: 1, isManual: true)
+            }
+        }
+        directorLock.unlock()
+        if let decision { apply(decision) }
     }
     private var uiThrottle: Double = 0
 
@@ -187,6 +248,7 @@ final class AppModel: NSObject, ObservableObject {
             if case .failed = s { self?.delayBuffer.set(nil); self?.streamFailedAt = Date() }
         }
 
+        oldDirector.set(!settings.cutByPitch)
         hudTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshHUD() }
     }
 
@@ -273,6 +335,7 @@ final class AppModel: NSObject, ObservableObject {
             recording.set(session)
             isRecording = true
             switchCount = 0
+            updateCutsByPitch()
             UIApplication.shared.isIdleTimerDisabled = true
         } catch {
             lastMessage = "Could not start recording: \(error.localizedDescription)"
@@ -289,6 +352,7 @@ final class AppModel: NSObject, ObservableObject {
         recording.set(nil)
         isRecording = false
         isFinishing = true
+        updateCutsByPitch()
         session.stop { [weak self] folder in
             self?.isFinishing = false
             self?.lastMessage = "Saved \(folder.lastPathComponent)"
@@ -584,7 +648,8 @@ final class AppModel: NSObject, ObservableObject {
     func setMode(_ newMode: DirectorMode) {
         let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         directorLock.lock()
-        let decision = director.setMode(newMode, at: now)
+        let decision: DirectorDecision?
+        if let byPitch { decision = byPitch.setMode(newMode, at: now) } else { decision = director.setMode(newMode, at: now) }
         directorLock.unlock()
         mode = newMode
         if let decision { apply(decision) }
@@ -605,14 +670,23 @@ final class AppModel: NSObject, ObservableObject {
             f.personBoxes = nil; f.teleRegion = nil; f.teleSamples = nil
         }
         directorLock.lock()
-        let decision = director.process(f)
-        let state = director.state
-        let ratio = director.lastMotionRatio
-        let program = director.programCamera
-        let why = director.lastTrace
+        let decisions: [DirectorDecision], state: PlayState, program: CameraRole, why: DirectorTrace?, ratio: Double
+        var judged: [(t: Double, chance: Double)] = []
+        if let byPitch {
+            let before = byPitch.judged.count
+            decisions = byPitch.process(f)
+            judged = Array(byPitch.judged.dropFirst(before))
+            (state, program, why, ratio) = (byPitch.state, byPitch.programCamera, byPitch.lastTrace, byPitch.lastMotionRatio)
+        } else {
+            decisions = director.process(f).map { [$0] } ?? []
+            (state, program, why, ratio) = (director.state, director.programCamera, director.lastTrace, director.lastMotionRatio)
+        }
         directorLock.unlock()
 
-        if let decision { apply(decision) }
+        for d in decisions { apply(d) }
+        for j in judged {
+            recording.get()?.recordEvent(kind: "pitch", message: String(format: "%.1f s ago, %.0f%% chance of a play", f.hostTime - j.t, j.chance * 100), tiers: camera.currentTiers)
+        }
         recording.get()?.recordAnalysis(f, state: state.rawValue, program: program, why: why)
 
         // HUD update at most ~4x/sec.
@@ -677,6 +751,7 @@ final class AppModel: NSObject, ObservableObject {
             applyAnalyzerConfig()
             directorLock.lock(); director.config = settings.director; directorLock.unlock()
         }
+        if settings.cutByPitch != old.cutByPitch { updateCutsByPitch() }
         if settings.thermal != old.thermal { governor.settings = settings.thermal }
         if settings.wideZoom != old.wideZoom { camera.setZoom(CGFloat(settings.wideZoom), for: .wide) }
         if settings.teleZoom != old.teleZoom { camera.setZoom(CGFloat(settings.teleZoom), for: .tele) }
@@ -693,6 +768,7 @@ final class AppModel: NSObject, ObservableObject {
         var config = settings.director
         if analysisReduced { config.analysisFPS = max(2, config.analysisFPS / 2) }
         analyzer.config = config
+        gamePitches?.slower = analysisReduced
     }
 
     // MARK: - HUD
@@ -739,7 +815,8 @@ final class AppModel: NSObject, ObservableObject {
         let d = settings.director
         let ballInPlayLookback = d.triggerHold + d.cutLeadTime + d.vetoWindow
         let deadBallLookback = 0.5 * d.settleHold
-        return max(ballInPlayLookback, deadBallLookback) + 0.3
+        // By pitch: a play is known 2.5 s after the ball reached the plate, and the zoom shot before a pitch begins 1.5 s earlier.
+        return max(ballInPlayLookback, deadBallLookback, settings.cutByPitch ? 4 : 0) + 0.3
     }
 
     /// Rough storage use for all files (one per camera in use), in GB per hour.
@@ -754,8 +831,10 @@ final class AppModel: NSObject, ObservableObject {
 extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
-        if analyzeFrames.get() { analyzer.submit(sampleBuffer, role: role) }
-        if let test = pitches.get() {
+        let test = pitches.get()
+        // During a speed test on a clip nothing looks at what the cameras film.
+        if analysesPicture, !(test?.analyses ?? false) { analyzer.submit(sampleBuffer, role: role) }
+        if let test {
             // The detector watches the wide camera, or the only one.
             if !test.playsClip, role == .wide || !analyzeFrames.get(), let buffer = sampleBuffer.imageBuffer {
                 test.submit(buffer, time: sampleBuffer.presentationTimeStamp.seconds)

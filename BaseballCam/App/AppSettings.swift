@@ -9,6 +9,8 @@ struct AppSettings: Codable, Equatable {
     var wideZoom: Double = 1.0
     var teleZoom: Double = 1.0
     var director = DirectorConfig()
+    /// The director that decides once per pitch (PitchDirector, FieldSight) takes the old one's place. Off until a phone has shown that it works.
+    var cutByPitch = false
     /// Stream key is NOT stored here (it goes to the Keychain).
     var stream = StreamSettings()
     /// Google sign-in and per-game titles for the stream.
@@ -37,6 +39,7 @@ struct AppSettings: Codable, Equatable {
         wideZoom = value(.wideZoom, d.wideZoom)
         teleZoom = value(.teleZoom, d.teleZoom)
         director = value(.director, d.director)
+        cutByPitch = value(.cutByPitch, d.cutByPitch)
         stream = value(.stream, d.stream)
         youtube = value(.youtube, d.youtube)
         radar = value(.radar, d.radar)
