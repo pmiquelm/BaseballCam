@@ -732,9 +732,10 @@ func run() async throws {
                 case "copy": PitchPose.direct = true
                 case "slowgrey": Gray.direct = false
                 case "slowwatch": WatchSight.direct = false
-                case "field":         // field=[s-]<every>-<whole>-<mound>-<plate> (s: all of it while the pitcher is searched), or field for the app's own (FieldSight.Plan)
+                case "field":         // field=[s-][m<ratio>-]<every>-<whole>-<mound>-<plate> (everything, s: while the pitcher is searched, m: while that much more than usual moves), or field for the app's own (FieldSight.Plan)
                     let parts = r.split(separator: "=").last!.split(separator: "-"), n = parts.compactMap { Int($0) }
-                    test.field = n.count == 4 ? .init(every: n[0], whole: n[1], mound: n[2], plate: n[3], searches: parts[0] == "s") : .standard
+                    test.field = n.count == 4 ? .init(every: n[0], whole: n[1], mound: n[2], plate: n[3], searches: parts.contains("s"),
+                                                         moves: parts.first { $0.hasPrefix("m") }.flatMap { Double($0.dropFirst()) } ?? 0) : .standard
                 default: throw LabError("--rule: wait=<s>, drop, certain=<grade>, people=0, videoonly, copy, slowgrey")
                 }
             }

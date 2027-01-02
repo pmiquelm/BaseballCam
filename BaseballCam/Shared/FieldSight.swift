@@ -21,9 +21,12 @@ final class FieldSight {
         /// While the pitcher's place isn't sure, every reading looks at everything. The search counts how often each role was seen: with half
         /// the looks it settles later and changes its mind more often, and pitches are missed meanwhile.
         var searches = false
+        /// The same while more moves in the picture than usual: this many times as much. That's when a play could be on, which PlayJudge tells
+        /// from how fast people run, and the pitch itself is only called once most of that is over. 0: never.
+        var moves = 0.0
         static var standard = Plan(searches: true)
 
-        var name: String { "\(searches ? "s-" : "")\(every)-\(whole)-\(mound)-\(plate)" }
+        var name: String { "\(searches ? "s-" : "")\(moves > 0 ? "m\(moves)-" : "")\(every)-\(whole)-\(mound)-\(plate)" }
     }
     /// Readings a second.
     static let rate = 10.0
@@ -47,7 +50,9 @@ final class FieldSight {
     var slower = false
     /// The pitcher's place isn't sure (PitchGame.searching).
     var searching = true
-    private var closely: Bool { plan.searches && searching }
+    /// Something moved a moment ago.
+    private var moving = false
+    private var closely: Bool { plan.searches && searching || moving }
     private var every: Int { (closely ? 1 : max(1, plan.every)) * (slower ? 2 : 1) }
     private var readings = 0, looks = 0, scan = 0
     private var last: FrameFeatures?
@@ -61,6 +66,7 @@ final class FieldSight {
         let m = grid.update(with: buffer), cut = m.activeFraction > rules.globalChangeFraction
         // The camera was moved or bumped: who is where no longer holds.
         if cut { tracker.reset(); roles.reset(); speeds = [:]; last = nil; readings = 0; looks = 0 }
+        moving = stirs(m.motion, cut, t)
         let look = readings % every == 0 || last == nil
         readings += 1
         var f = look ? people(buffer, t) : last!
@@ -69,6 +75,21 @@ final class FieldSight {
         f.brightnessShift = m.brightnessShift; f.globalChange = cut
         last = f
         return Reading(features: f, looked: look)
+    }
+
+    /// The motion of the last minute, and until when people are looked at closely because of it.
+    private var motions: [(t: Double, v: Double)] = [], stirred = -Double.infinity
+    private static let window = 60.0, lasts = 1.0
+
+    /// More than usual moves, or did until a second ago. Usual is the middle of the last minute.
+    private func stirs(_ v: Double, _ cut: Bool, _ t: Double) -> Bool {
+        guard plan.moves > 0 else { return false }
+        if cut { motions = []; stirred = -.infinity; return false }
+        if let last = motions.last, t < last.t { motions = []; stirred = -.infinity }
+        if motions.count >= 50, v > plan.moves * max(motions.map(\.v).sorted()[motions.count / 2], rules.baselineFloor) { stirred = t }
+        motions.append((t, v))
+        if let first = motions.first, t - first.t > Self.window { motions.removeFirst() }
+        return t - stirred < Self.lasts
     }
 
     private struct Seen { var box: CGRect, confidence: Double }        // top-left, normalised
