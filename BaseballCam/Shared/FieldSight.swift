@@ -4,16 +4,16 @@ import Vision
 
 /// What the per-pitch director needs to know about the field, and nothing else: how much of the picture moves, who stands at the plate and on the
 /// mound, and how fast people run. It takes the place of FrameAnalyzer, which reads everything ten times a second for the old director. This
-/// one measures the motion as often, which costs next to nothing, but looks for people less often, and only in the wide picture.
+/// one does without body poses and the zoom camera's picture, and looks for people less often when the phone is hot.
 ///
 /// What it says has FrameAnalyzer's form, so PitchGame, PlayJudge and GameContext can't tell the two apart. Between two looks for people it
 /// repeats what the last one found.
 final class FieldSight {
     struct Plan {
         /// Of ten readings a second, each so many-th looks for people.
-        var every = 2
+        var every = 1
         /// Of those looks, each so many-th goes over the whole field; the others only look around the plate and the mound, once those are known.
-        var whole = 2
+        var whole = 1
         /// And each so many-th looks around the mound. The pitcher is small, so the whole field often misses them.
         var mound = 1
         /// The same around the plate.
@@ -21,7 +21,10 @@ final class FieldSight {
         /// While the pitcher's place isn't sure, every reading looks at everything. The search counts how often each role was seen: with half
         /// the looks it settles later and changes its mind more often, and pitches are missed meanwhile.
         var searches = false
-        static var standard = Plan(searches: true)
+        /// As good as the old analysis on the marked clips: 190 of 212 pitches (192), 34.5 of 45 plays (34.5). The play model learned from it.
+        static let standard = Plan()
+        /// While the phone is hot. Less than half the work: 189.5 pitches, but 31.5 plays.
+        static let light = Plan(every: 2, whole: 2, searches: true)
 
         var name: String { "\(searches ? "s-" : "")\(every)-\(whole)-\(mound)-\(plate)" }
     }
@@ -35,7 +38,7 @@ final class FieldSight {
         var looked: Bool
     }
 
-    private let plan: Plan, rules = DirectorConfig()
+    private let usual: Plan, rules = DirectorConfig()
     private let grid = MotionGrid(), tracker = PersonTracker(), roles = RoleClassifier()
     private let request: VNDetectHumanRectanglesRequest = {
         let r = VNDetectHumanRectanglesRequest()
@@ -43,18 +46,19 @@ final class FieldSight {
         SpeedEngine.tie(r, to: "neural engine")
         return r
     }()
-    /// Looks for people half as often.
+    /// The phone is hot: looks for people less often.
     var slower = false
+    private var plan: Plan { slower ? .light : usual }
     /// The pitcher's place isn't sure (PitchGame.searching).
     var searching = true
     private var closely: Bool { plan.searches && searching }
-    private var every: Int { (closely ? 1 : max(1, plan.every)) * (slower ? 2 : 1) }
+    private var every: Int { closely ? 1 : max(1, plan.every) }
     private var readings = 0, looks = 0, scan = 0
     private var last: FrameFeatures?
     /// How fast each person went when last seen, for those a look around the plate and mound doesn't cover.
     private var speeds: [Int: (t: Double, v: Double, height: Double)] = [:]
 
-    init(plan: Plan = .standard) { self.plan = plan }
+    init(plan: Plan = .standard) { usual = plan }
 
     /// An upright picture, about ten a second, in order.
     func read(_ buffer: CVPixelBuffer, time t: Double) -> Reading {

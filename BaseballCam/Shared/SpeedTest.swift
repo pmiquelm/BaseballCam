@@ -590,7 +590,7 @@ final class LivePitches {
     let analyses: Bool
     /// That analysis is FieldSight's, as in the per-pitch director, and not the old director's.
     let onField: Bool
-    /// The phone is hot: FieldSight looks for people half as often.
+    /// The phone is hot: FieldSight looks for people less often (Plan.light).
     var slower: Bool {
         get { lock.lock(); defer { lock.unlock() }; return hot }
         set { lock.lock(); hot = newValue; lock.unlock() }

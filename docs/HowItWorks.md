@@ -953,7 +953,7 @@ Everything above decides frame by frame. With *Decide once per pitch* on (Settin
 question per pitch instead: did it lead to something the zoom shot would miss?
 
 1. The pitch detector (V5, `Shared/PitchGame.swift`) says when a ball reached the plate, about 2.2 s later.
-2. At 2.5 s, `PlayJudge` describes those seconds with the numbers the analysis already has: how much moves, how fast people
+2. At 2.5 s, `PlayJudge` describes those seconds with what `FieldSight` saw (below): how much moves, how fast people
    run, whether the batter left the plate and the pitcher the mound, all against the 3 s before the pitch. A small model
    learned from the marked clips (`Tools/Bench/plays.py`) turns that into a chance of a play.
 3. From a chance of 1 in 3, the shot opens wide, back-dated to 0.15 s after the ball reached the plate. Never before it: that
@@ -962,8 +962,13 @@ question per pitch instead: did it lead to something the zoom shot would miss?
    was missed.
 
 Without a pitch it stays on zoom, so pickoffs aren't shown wide. Until the first pitch is called (the detector first has to
-find the pitcher), and after 6 minutes without one, the director above makes the cuts. The chance of every pitch is saved in
-the recording's events.
+find the pitcher) it stays on zoom too. The chance of every pitch is saved in the recording's events.
+
+**It runs without the director above.** That director and its analysis (`FrameAnalyzer`) are off while it records. `Shared/FieldSight.swift`
+looks at the field instead, 10 times a second and only in the wide picture: how much moves, and who stands or runs where, from
+people found in the two halves of the field and in closer crops of the plate and the mound. It reuses the motion grid, the
+tracker and the roles (4.14), but reads no body poses and no zoom picture. When the phone is hot it looks 5 times a second, and at
+the whole field at every second look, except while the pitcher's place isn't sure: the search for it needs every look.
 
 On the ten marked clips, each judged by a model that never saw it: see `directorlab plays` in `Tools/Bench/README.md`.
 

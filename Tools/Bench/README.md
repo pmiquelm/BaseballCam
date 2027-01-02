@@ -350,7 +350,30 @@ Jan 1, 2027, V5's calls of 20270101-024350 on both readings, today's director (`
 | **Once per pitch** | **32** | 1.5 | 2 | 2 | **10** | 1.0 s |
 | Today's director | 25 | 3 | 1 | 1 | 21 | 1.6 s |
 
-With `--cut 0.2` it's 37 of the 45 and 16 false, with `--cut 0.5` 31 and 7. Starts are marked about 0.8 s before contact, so a cut right
+Jan 2, 2027, without the old director: no cuts of its before the first pitch, and the pitches and people from `FieldSight`, which looks at
+the field for the app in this mode (PR 61). Averages of both readings; each play model never saw the clip. A plan
+`<every>-<whole>-<mound>-<plate>` says at which of 10 readings a second people are looked for, and at which of those looks where. `s-`: everything
+at every reading while the pitcher is searched.
+
+| Analysis | Pitches found (212) | False | Plays (45) | False cuts | Analysis + detector, s per 10 min: QmSA (4K) | Tke (720p) |
+|---|---|---|---|---|---|---|
+| The old one | 192 | 10.5 | 34.5 | 8 | 227 | 191 |
+| **1-1-1-1**, the app's | **190** | **10.5** | **34.5** | **7.5** | **282** | **139** |
+| s-2-2-1-1, when the phone is hot | 189.5 | 10.5 | 31.5 | 7.5 | 181 | 96 |
+| 2-1-1-1 | 182.5 | 12 | 31.5 | 9.5 | | |
+| 2-2-1-1 | 179 | 13 | 33 | 9.5 | 174 | 93 |
+
+Each plan is judged with the play model trained on its own looks; the app has the one of 1-1-1-1. Fewer looks make the pitcher search settle later, which loses pitches; `s-` repairs that. Looking closely while more moves than usual didn't
+bring the plays back (31.5 at a cost between the two). The two readings of one plan differ on 3 to 7 plays, so 2 or 3 plays may be chance.
+On QmSA the app's plan costs more than the old analysis. To repeat it (one folder per reading):
+
+```bash
+Tools/directorlab speedtest <clip>.mp4 --detector video --rule field=1-1-1-1 --out <folder>/<clip>.json   # also leaves <clip>.json.field.jsonl
+python3 Tools/Bench/plays.py train --field <folder0>,<folder1>
+Tools/directorlab plays ~/DirectorLab/bench/runs/<run> --calls <folder0>,<folder1>
+```
+
+In the run of Jan 1, `--cut 0.2` gives 37 of the 45 and 16 false, `--cut 0.5` 31 and 7. Starts are marked about 0.8 s before contact, so a cut right
 at contact shows as about 1 s. These ten clips also chose what to look at and how the rules work, so the fair test is a clip marked later.
 
 ## Scoring (`directorlab score`)
