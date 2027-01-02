@@ -74,8 +74,8 @@ struct SpeedTestSection: View {
             Text("1. On a saved clip")
         } footer: {
             Text(clipFilms
-                 ? "Records with the cameras as in a game, while the clip is played at normal speed and its pitches are detected live. The test starts, and stops, the recording. A labelled clip that keeps its name (Tke.mp4) also gets a score."
-                 : "Detects the pitches of up to 10 minutes of the clip as fast as the phone can, missing nothing, and times each step. Use a clip that's also on the Mac.")
+                 ? "Records with the cameras as in a game, while the clip is played at normal speed and its pitches are detected live. Only the new system runs, and only on the clip: nothing analyses what the cameras film. The test starts, and stops, the recording. A labelled clip that keeps its name (Tke.mp4) also gets a score."
+                 : "Detects the pitches of up to 10 minutes of the clip as fast as the phone can, missing nothing, and times each step. Only the new system runs. Use a clip that's also on the Mac.")
         }
     }
 

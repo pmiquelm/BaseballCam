@@ -66,8 +66,14 @@ enum PlaysLab {
                         said = try decoder.decode(Calls.self, from: Data(contentsOf: folder.appendingPathComponent(marks.clip + ".json"))).calls.map { ($0.t, $0.t + $0.late) }
                     }
                     // What the new director's own analysis saw in that reading, if it was kept; otherwise the old one's.
-                    let own = try folder.flatMap { try? String(contentsOfFile: field($0.appendingPathComponent(marks.clip + ".json").path), encoding: .utf8) }.map(Self.lines)
-                    let (switches, judged) = folder == nil ? (today(lines), []) : byPitch(own ?? lines, calls: said, judge: judge)
+                    var switches: [SwitchEvent], judged: [(t: Double, chance: Double)] = []
+                    if let folder {
+                        let kept = field(folder.appendingPathComponent(marks.clip + ".json").path)
+                        let own = FileManager.default.fileExists(atPath: kept) ? try Self.lines(String(contentsOfFile: kept, encoding: .utf8)) : lines
+                        (switches, judged) = byPitch(own, calls: said, judge: judge)
+                    } else {
+                        switches = today(lines)
+                    }
                     let r = Score.score(switches: switches.map { Score.Switch(t: $0.t, camera: $0.camera.rawValue, reason: $0.reason) }, truth: marks)
                     let share = 1 / Double(readings.count)
                     for d in r.details where d.cutDelay != nil {

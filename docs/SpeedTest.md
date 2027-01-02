@@ -12,9 +12,12 @@ where somebody keeps making deliveries is the mound. It still picks the wrong pe
 1. **On a saved clip, cameras filming** (the default). The clip is played at normal speed into the detector while the phone records as in a
    game, so a real game is analysed under the full load. Work that isn't done in time is left out, as it would be in a game, and counted.
    A short clip repeats; the calls listed are those of the first time through.
+   Only the new system runs, and only on the clip: its own light analysis of the field (`FieldSight.swift`) instead of the old auto director,
+   whichever director is chosen for games. Nothing analyses what the cameras film. Until build 270101.2314.16 the old director ran twice here,
+   on the clip and on the cameras, and only the first was timed.
 2. **On a saved clip, cameras off.** The same as fast as the phone can, leaving nothing out, on up to 10 minutes of the clip. For comparing with
    the iMac. Before it, Vision is timed on crops of fixed sizes on each part of the chip.
-3. **On the cameras' picture.** Films as in a game and detects in the wide camera's picture. Unplug the phone.
+3. **On the cameras' picture.** Films as in a game and detects in the wide camera's picture, with the director chosen in Settings. Unplug the phone.
    Run *Filming only* for the same time too: the difference between the two is what the detection costs.
 
 Every 5 seconds the tests that film note how much was done in time, the heat, the frames the cameras lost, the battery and what the app lowered
@@ -22,7 +25,7 @@ because of the heat, and how long each step took.
 
 **Heat.** The result lists, to within 5 seconds, when the phone and its cameras got warm or hot and when the app lowered or restored something. iOS
 tells only these levels (normal, warm, hot, critical), not a temperature. Then it has a line for each minute (each 2 minutes in a test of over an hour,
-and so on) with the heat, the battery, the work done in time and the lost frames. The time of the pitcher's body, the video model and the auto director
+and so on) with the heat, the battery, the work done in time and the lost frames. The time of the pitcher's body, the video model, the field and the auto director
 is there too: each does the same work every time, so if it takes longer once the phone is hot, iOS has slowed the chip down. The app lowers quality one
 thing at a time, at least 45 s apart, as long as the phone is hot (`ThermalGovernor.swift`). A test with one camera says so: a game films with two. Results of older builds show all but the step times.
 

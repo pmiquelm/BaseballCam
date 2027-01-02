@@ -832,7 +832,7 @@ extension AppModel: MultiCamControllerDelegate {
     func multiCam(_ controller: MultiCamController, didOutputVideo sampleBuffer: CMSampleBuffer, role: CameraRole) {
         recording.get()?.appendVideo(sampleBuffer, role: role)
         let test = pitches.get()
-        // Once is enough: a speed test on a clip does the director's analysis itself, on the clip.
+        // During a speed test on a clip nothing looks at what the cameras film.
         if analysesPicture, !(test?.analyses ?? false) { analyzer.submit(sampleBuffer, role: role) }
         if let test {
             // The detector watches the wide camera, or the only one.
