@@ -799,6 +799,7 @@ final class LivePitches {
                 autoreleasepool {
                     if let upright = LivePitches.upright(buffer, orientation, self.turnCtx) {
                         field.slower = self.slower
+                        field.searching = game.searching
                         let seen = clock.time(.field) { field.read(upright, time: t) }
                         if seen.looked { game.add(analysis: seen.features, at: t) }
                         if let tell = self.onFeatures {
@@ -1184,6 +1185,7 @@ final class ClipSpeedTest {
                 // Nothing, where it didn't look for people.
                 let seen = try numbers("field-\(field.name)", t) {
                     guard let upright = LivePitches.upright(try frame.buffer(), frames.orientation, turnCtx) else { return [] }
+                    sight.searching = game.searching
                     let r = clock.time(.field) { sight.read(upright, time: t) }
                     fieldSeen.append(r.features)
                     return r.looked ? PitchSeen(r.features).numbers : []

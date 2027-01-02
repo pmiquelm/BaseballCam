@@ -18,9 +18,12 @@ final class FieldSight {
         var mound = 1
         /// The same around the plate.
         var plate = 1
-        static var standard = Plan()
+        /// While the pitcher's place isn't sure, every reading looks at everything. The search counts how often each role was seen: with half
+        /// the looks it settles later and changes its mind more often, and pitches are missed meanwhile.
+        var searches = false
+        static var standard = Plan(searches: true)
 
-        var name: String { "\(every)-\(whole)-\(mound)-\(plate)" }
+        var name: String { "\(searches ? "s-" : "")\(every)-\(whole)-\(mound)-\(plate)" }
     }
     /// Readings a second.
     static let rate = 10.0
@@ -42,7 +45,10 @@ final class FieldSight {
     }()
     /// Looks for people half as often.
     var slower = false
-    private var every: Int { max(1, plan.every) * (slower ? 2 : 1) }
+    /// The pitcher's place isn't sure (PitchGame.searching).
+    var searching = true
+    private var closely: Bool { plan.searches && searching }
+    private var every: Int { (closely ? 1 : max(1, plan.every)) * (slower ? 2 : 1) }
     private var readings = 0, looks = 0, scan = 0
     private var last: FrameFeatures?
     /// How fast each person went when last seen, for those a look around the plate and mound doesn't cover.
@@ -70,7 +76,7 @@ final class FieldSight {
     private func people(_ buffer: CVPixelBuffer, _ t: Double) -> FrameFeatures {
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)), aspect = Double(size.width / max(size.height, 1))
         let image = CIImage(cvPixelBuffer: buffer), top = rules.ignoreTopFraction
-        func due(_ n: Int) -> Bool { n > 0 && looks % n == 0 }
+        func due(_ n: Int) -> Bool { closely || n > 0 && looks % n == 0 }
         let plate = plateCrop(aspect), whole = plate == nil || due(plan.whole)
         var found: [FrameAnalyzer.Detection] = []
         func add(_ r: CGRect, _ keep: (CGRect) -> Bool = { _ in true }) {
@@ -91,7 +97,7 @@ final class FieldSight {
         let tracked = tracker.update(boxes: boxes, time: t, aspect: aspect)
         for (b, p) in zip(boxes, tracked) { if let v = p.speed { speeds[p.id] = (t, v, Double(b.height)) } }
         // Runners in the outfield are only looked for with the whole field: until the next time they're taken to go on.
-        let hold = (Double(every * max(1, plan.whole)) - 0.5) / Self.rate
+        let hold = (Double(every * (closely ? 1 : max(1, plan.whole))) - 0.5) / Self.rate
         speeds = speeds.filter { t - $0.value.t < hold && t >= $0.value.t }
         // Someone far taller than the people at the plate is right in front of the camera.
         let near = roles.plateSamples >= RoleClassifier.samplesNeeded && roles.plateHeight > 0 ? rules.nearCameraFactor * roles.plateHeight : .infinity
